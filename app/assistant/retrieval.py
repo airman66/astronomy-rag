@@ -75,7 +75,7 @@ def image_for(record: dict, section: dict, locale: str) -> dict | None:
 EVIDENCE_LIMIT = 8
 FRAGMENT_LIMIT = 1800
 CONTEXT_LIMIT = 8500
-PACKING_VERSION = "2026-11-27.9"
+PACKING_VERSION = "2026-11-28.11"
 ARTICLE_PASSAGES_REQUEST = re.compile(
     r"\b(?:по статье|из статьи|use (?:the |an? )?(?:article|pdf|document)|"
     r"from (?:the |an? )?(?:article|pdf|document))\b",
@@ -195,6 +195,7 @@ def _page_evidence(record_id: str, locale: str) -> tuple[dict, Evidence] | None:
         number = int(record_id[5:])
         if number > 2**63 - 1:
             return None
+        number = storage.canonical_term_number(number)
         record = storage.get_term(number)
     elif (
         record_id.startswith("article:")
@@ -246,7 +247,11 @@ def evidence_for(
         else []
     )
     hits, search_mode = search_with_mode(
-        question, locale, limit=80, allow_index_load=allow_index_load
+        question,
+        locale,
+        limit=80,
+        allow_index_load=allow_index_load,
+        preserve_chunks=True,
     )
     if direct_term_hits:
         direct_keys = {
@@ -257,6 +262,7 @@ def evidence_for(
             for hit in hits
             if (hit["record_id"], hit["section_id"]) not in direct_keys
         ]
+    hits = _canonicalize_term_hits(hits)
     glossary_ranks: dict[str, int] = {}
     if scope:
         hits = _scoped_hits(hits, question, locale, scope)
@@ -382,7 +388,6 @@ def evidence_for(
             ordered.remove(definition)
             ordered.insert(0, definition)
     article = next((item for item in ordered if item.kind == "article"), None)
-    prioritize_article = prefer_article or ARTICLE_REQUEST.search(question) is not None
     lead = ordered[:4]
     if article and (prefer_article or ARTICLE_PASSAGES_REQUEST.search(question)):
         record, localized, sections, _ = records[article.record["id"]]
@@ -406,8 +411,6 @@ def evidence_for(
             if len(direct) == 3:
                 break
         lead = [*direct, *(item for item in ordered if item is not article)][:4]
-    elif article and prioritize_article:
-        lead = [article, *(item for item in ordered if item is not article)][:4]
     elif article and article not in lead:
         lead = [*lead[:3], article]
     lead_ids = {item.record["id"] for item in lead}
@@ -419,8 +422,6 @@ def evidence_for(
         for key, item in extras.items()
         if item.record["id"] in lead_ids and key not in lead_passages
     ]
-    if article and prioritize_article:
-        supporting.sort(key=lambda item: item.record["id"] != article.record["id"])
     lead.extend(supporting[: EVIDENCE_LIMIT - len(lead)])
     lead.extend(item for item in ordered if item.record["id"] not in lead_ids)
     packed = _pack_context(lead)
@@ -549,6 +550,24 @@ def _explicit_term_hits(question: str) -> list[dict]:
     ]
 
 
+def _canonicalize_term_hits(hits: list[dict]) -> list[dict]:
+    """Make redirected glossary hits use the target record's ID and evidence."""
+    resolved: dict[int, int] = {}
+    canonicalized: list[dict] = []
+    for hit in hits:
+        record_id = hit["record_id"]
+        if record_id.startswith("term:") and record_id[5:].isdigit():
+            number = int(record_id[5:])
+            canonical = resolved.get(number)
+            if canonical is None:
+                canonical = storage.canonical_term_number(number)
+                resolved[number] = canonical
+            if canonical != number:
+                hit = {**hit, "record_id": f"term:{canonical}"}
+        canonicalized.append(hit)
+    return canonicalized
+
+
 def _scoped_hits(
     hits: list[dict], question: str, locale: str, scope: ArticleScope
 ) -> list[dict]:
@@ -595,12 +614,12 @@ def _scoped_hits(
                     for page in requested_pages
                     if f"page-{page}" in section_ids
                 )
-        exact = {hit["section_id"]: hit for hit in global_hits if hit.get("chunk_id")}
-        exact_ranks = {
-            hit["section_id"]: rank
-            for rank, hit in enumerate(global_hits, 1)
-            if hit.get("chunk_id")
-        }
+        exact: dict[str, dict] = {}
+        exact_ranks: dict[str, int] = {}
+        for rank, hit in enumerate(global_hits, 1):
+            if hit.get("chunk_id"):
+                exact.setdefault(hit["section_id"], hit)
+                exact_ranks.setdefault(hit["section_id"], rank)
         ranked: dict[str, float] = {}
         passages: dict[str, dict] = {}
         passage_priorities: dict[str, tuple[float, int]] = {}

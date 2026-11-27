@@ -1,6 +1,6 @@
 """Versioned assistant instructions and server-owned replies."""
 
-PROMPT_VERSION = "2026-11-27.7"
+PROMPT_VERSION = "2026-11-28.8"
 ANSWER_PROMPT = """You are a bilingual astronomy glossary assistant. Return exactly one JSON object:
 {"mode":"term|article|explain|general|out_of_scope","coverage":"complete|partial|insufficient",
  "article_fallback":"default|allow_glossary|article_only","article_reference":null,
@@ -64,6 +64,10 @@ requested source side, and requested quantity. Return a concise block for each s
 the question's order. For a comparison, keep each source's claims in its own block and cite that
 source's passages; never use one side as evidence for the other. Keep unrelated facts out of a
 block, and ensure every factual claim in it is supported by its listed evidence IDs.
+Preserve the scope of quantities and relationships exactly: an event-wide total is not a count
+per group, and facts about event organization do not answer what participants do in a particular
+round. For multi-page articles, inspect all supplied passages and use the passage that states the
+requested action or relationship, rather than a nearby passage that only shares the topic.
 Direct, simple conclusions from stated figures are valid; distinguish calculation from a
 quote. Answer every supported part of the chosen branch and omit unrequested details. For an
 authorized glossary fallback, answer supported parts from the glossary instead of abstaining

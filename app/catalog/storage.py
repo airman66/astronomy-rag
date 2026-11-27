@@ -187,6 +187,7 @@ def build_database(
         if fingerprint(root) != initial or corpus_digest(root) != source_sha:
             raise ValueError("Catalogue inputs changed during the build")
         temporary.replace(destination)
+        canonical_term_number.cache_clear()
     finally:
         temporary.unlink(missing_ok=True)
     log.info("glossary database rebuilt")
@@ -434,6 +435,28 @@ def _get_payload(query: str, identifier: str | int) -> dict | None:
 
 def get_term(number: int) -> dict | None:
     return _get_payload("SELECT payload FROM terms WHERE number=?", number)
+
+
+@lru_cache(maxsize=2048)
+def canonical_term_number(number: int) -> int:
+    """Resolve a glossary redirect to its canonical term number."""
+    original = number
+    seen: set[int] = set()
+    record = get_term(number)
+    while record is not None:
+        if number in seen:
+            return original
+        seen.add(number)
+        target = record.get("metadata", {}).get("redirect_term_number")
+        if target is None:
+            return number
+        if type(target) is not int or target <= 0 or target in seen:
+            return original
+        next_record = get_term(target)
+        if next_record is None:
+            return original
+        number, record = target, next_record
+    return original
 
 
 def get_illustration(number: int) -> dict | None:

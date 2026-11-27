@@ -1,4 +1,5 @@
 import unittest
+from copy import deepcopy
 from unittest.mock import patch
 
 from app.assistant import retrieval
@@ -42,6 +43,33 @@ class AssistantRetrievalTests(unittest.TestCase):
         self.assertEqual(list(fragments.values())[0].record["id"], "term:1")
         self.assertEqual(list(fragments.values())[0].section["id"], "definition")
 
+    def test_redirected_glossary_hits_use_the_canonical_record(self):
+        target = storage.get_term(1)
+        assert target is not None
+        redirect = deepcopy(target)
+        redirect["id"] = "term:2"
+        redirect["source"]["term_number"] = 2
+        redirect["metadata"]["redirect_term_number"] = 1
+        redirect["locales"]["en"]["title"] = "Legacy Star Name"
+        records = {1: target, 2: redirect}
+        hits = [
+            {"record_id": "term:2", "section_id": "definition"},
+            {"record_id": "term:1", "section_id": "definition"},
+        ]
+        with (
+            patch.object(retrieval, "search_with_mode", return_value=(hits, "hybrid")),
+            patch.object(
+                storage, "get_term", side_effect=lambda number: records.get(number)
+            ),
+        ):
+            fragments = retrieval.evidence_for("What is this star?", "en")
+
+        self.assertEqual(len(fragments), 1)
+        evidence = fragments["e1"]
+        self.assertEqual(evidence.record["id"], "term:1")
+        self.assertEqual(evidence.title, "A-type Star")
+        self.assertEqual(evidence.url, "/api/v1/terms/1")
+
     def test_explicit_page_hint_is_pinned_inside_requested_article(self):
         article_id = "article:sample"
         article = {
@@ -65,6 +93,41 @@ class AssistantRetrievalTests(unittest.TestCase):
             )
 
         self.assertEqual(selected[0]["section_id"], "page-2")
+
+    def test_scoped_search_keeps_the_highest_ranked_chunk_for_a_page(self):
+        article_id = "article:sample"
+        title = "Sample report"
+        question = f"Use “{title}” to identify the result."
+        title_start = question.index(title)
+        hits = [
+            {
+                "record_id": article_id,
+                "section_id": "page-6",
+                "chunk_id": "best-ranked",
+                "evidence_text": "Equipment includes weather sensors.",
+            },
+            {
+                "record_id": article_id,
+                "section_id": "page-6",
+                "chunk_id": "lower-ranked",
+                "evidence_text": "References and bibliography.",
+            },
+        ]
+        with (
+            patch.object(retrieval, "search_with_mode", return_value=([], "hybrid")),
+            patch.object(storage, "lexical_search", return_value=[]),
+        ):
+            selected = retrieval._scoped_hits(
+                hits,
+                question,
+                "en",
+                ArticleScope(
+                    (article_id,),
+                    title_spans=((title_start, title_start + len(title)),),
+                ),
+            )
+
+        self.assertEqual(selected[0]["chunk_id"], "best-ranked")
 
     def test_context_applies_fragment_and_character_limits(self):
         record = storage.get_term(1)
