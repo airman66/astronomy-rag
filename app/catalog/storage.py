@@ -19,7 +19,11 @@ from app.catalog.corpus import corpus_digest, record_files
 from app.infra.config import RELEASE_DIR, data_directory
 
 DATA = data_directory()
-DB = DATA / "glossary.db" if RELEASE_DIR else Path(os.getenv("CATALOG_DB_PATH") or DATA / "glossary.db")
+DB = (
+    DATA / "glossary.db"
+    if RELEASE_DIR
+    else Path(os.getenv("CATALOG_DB_PATH") or DATA / "glossary.db")
+)
 READ_ONLY = RELEASE_DIR is not None or os.getenv("CATALOG_READ_ONLY") == "1"
 SCHEMA_VERSION = "9"
 RECHECK_SECONDS = 30.0
@@ -29,8 +33,12 @@ log = logging.getLogger("glossary.storage")
 
 WORD = re.compile(r"[^\W_]+", re.UNICODE)
 STOPWORDS = {
-    "ru": set("а без бы в во вот все всё где да для до если есть еще ещё же за и из или их к как ка ко когда кто ли либо мне мой на над не нет ни но о об один от по под при про с со так такое такой там то тот у уже чем что чтобы это эта этот я как почему зачем какой какая какие расскажи объясни покажи".split()),
-    "en": set("a an and are as at be by can do does for from how i in is it its me of on or the this that to was what when where which who why with tell explain show".split()),
+    "ru": set(
+        "а без бы в во вот все всё где да для до если есть еще ещё же за и из или их к как ка ко когда кто ли либо мне мой на над не нет ни но о об один от по под при про с со так такое такой там то тот у уже чем что чтобы это эта этот я как почему зачем какой какая какие расскажи объясни покажи".split()
+    ),
+    "en": set(
+        "a an and are as at be by can do does for from how i in is it its me of on or the this that to was what when where which who why with tell explain show".split()
+    ),
 }
 
 
@@ -78,7 +86,9 @@ def fingerprint(root: Path | None = None) -> str:
 
 def _stored_fingerprint() -> str | None:
     try:
-        with closing(sqlite3.connect(f"{DB.resolve().as_uri()}?mode=ro", uri=True)) as db:
+        with closing(
+            sqlite3.connect(f"{DB.resolve().as_uri()}?mode=ro", uri=True)
+        ) as db:
             row = db.execute(
                 "SELECT value FROM meta WHERE key='fingerprint' "
                 "AND EXISTS (SELECT 1 FROM meta WHERE key='schema_version' AND value=?) "
@@ -105,20 +115,39 @@ def ensure_database(force_check: bool = False, *, allow_stale: bool = True) -> N
             raise ValueError("Read-only catalogue is missing or incompatible")
         return
     key = str(DB)
-    if not force_check and DB.exists() and time.monotonic() - _checked.get(key, -RECHECK_SECONDS) < RECHECK_SECONDS:
+    if (
+        not force_check
+        and DB.exists()
+        and time.monotonic() - _checked.get(key, -RECHECK_SECONDS) < RECHECK_SECONDS
+    ):
         return
     with _lock:
-        if not force_check and DB.exists() and time.monotonic() - _checked.get(key, -RECHECK_SECONDS) < RECHECK_SECONDS:
+        if (
+            not force_check
+            and DB.exists()
+            and time.monotonic() - _checked.get(key, -RECHECK_SECONDS) < RECHECK_SECONDS
+        ):
             return
         stored = _stored_fingerprint()
         try:
             current = fingerprint()
             if stored != current:
                 rebuild_database(current)
-        except (OSError, ValueError, LookupError, TypeError, AttributeError, OverflowError, sqlite3.Error):
+        except (
+            OSError,
+            ValueError,
+            LookupError,
+            TypeError,
+            AttributeError,
+            OverflowError,
+            sqlite3.Error,
+        ):
             if stored is None or not allow_stale:
                 raise
-            log.exception("Catalog rebuild failed, serving the previous database for %s seconds", RECHECK_SECONDS)
+            log.exception(
+                "Catalog rebuild failed, serving the previous database for %s seconds",
+                RECHECK_SECONDS,
+            )
         _checked[key] = time.monotonic()
 
 
@@ -139,10 +168,16 @@ def rebuild_database(current_fingerprint: str | None = None) -> None:
 
 
 def build_database(
-    root: Path, destination: Path, current_fingerprint: str | None = None, *, immutable: bool = False,
+    root: Path,
+    destination: Path,
+    current_fingerprint: str | None = None,
+    *,
+    immutable: bool = False,
 ) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
-    temporary = destination.with_name(f".{destination.name}.{uuid.uuid4().hex}.building")
+    temporary = destination.with_name(
+        f".{destination.name}.{uuid.uuid4().hex}.building"
+    )
     try:
         initial = current_fingerprint or fingerprint(root)
         source_sha = corpus_digest(root)
@@ -184,7 +219,9 @@ def _corpus_version(db: sqlite3.Connection) -> str | None:
     return row[0] if row else None
 
 
-def _populate_database(db: sqlite3.Connection, current_fingerprint: str, root: Path, source_sha: str) -> None:
+def _populate_database(
+    db: sqlite3.Connection, current_fingerprint: str, root: Path, source_sha: str
+) -> None:
     term_paths = sorted((root / "processed" / "terms").glob("*.json"))
     if not term_paths:
         raise ValueError("No canonical term records")
@@ -225,9 +262,18 @@ def _populate_database(db: sqlite3.Connection, current_fingerprint: str, root: P
         db.execute(
             "INSERT INTO search_fts VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
             (
-                record_id, section_id, locale, kind, title, body, url, status,
-                normalize(searchable_title), normalize(body),
-                stems(searchable_title, locale), stems(body, locale),
+                record_id,
+                section_id,
+                locale,
+                kind,
+                title,
+                body,
+                url,
+                status,
+                normalize(searchable_title),
+                normalize(body),
+                stems(searchable_title, locale),
+                stems(body, locale),
             ),
         )
 
@@ -238,7 +284,10 @@ def _populate_database(db: sqlite3.Connection, current_fingerprint: str, root: P
             if item["id"] in seen_media:
                 continue
             seen_media.add(item["id"])
-            db.execute("INSERT INTO media VALUES (?,?)", (item["id"], json.dumps(item, ensure_ascii=False)))
+            db.execute(
+                "INSERT INTO media VALUES (?,?)",
+                (item["id"], json.dumps(item, ensure_ascii=False)),
+            )
             for locale in ("en", "ru"):
                 title = item.get(f"title_{locale}") or ""
                 captions = (
@@ -248,7 +297,16 @@ def _populate_database(db: sqlite3.Connection, current_fingerprint: str, root: P
                 )
                 body = " ".join(filter(None, captions))
                 if title or body:
-                    index(record["id"], item["id"], locale, item["kind"], title, body, f"/api/v1/media/{item['id']}", item["review"]["status"])
+                    index(
+                        record["id"],
+                        item["id"],
+                        locale,
+                        item["kind"],
+                        title,
+                        body,
+                        f"/api/v1/media/{item['id']}",
+                        item["review"]["status"],
+                    )
 
     for path in term_paths:
         record = json.loads(path.read_text(encoding="utf-8"))
@@ -265,19 +323,42 @@ def _populate_database(db: sqlite3.Connection, current_fingerprint: str, root: P
         db.execute(
             "INSERT INTO terms VALUES (?,?,?,?,?,?,?,?,?)",
             (
-                number, en["title"], ru["title"],
-                normalize(en["title"]), normalize(ru["title"]), normalize(aliases),
+                number,
+                en["title"],
+                ru["title"],
+                normalize(en["title"]),
+                normalize(ru["title"]),
+                normalize(aliases),
                 json.dumps(record["metadata"].get("categories", [])),
-                status, json.dumps(record, ensure_ascii=False),
+                status,
+                json.dumps(record, ensure_ascii=False),
             ),
         )
         url = f"/api/v1/terms/{number}"
         for locale, loc in (("en", en), ("ru", ru)):
-            index(record["id"], "title", locale, "term", loc["title"], ", ".join(loc.get("aliases", [])), url, status)
+            index(
+                record["id"],
+                "title",
+                locale,
+                "term",
+                loc["title"],
+                ", ".join(loc.get("aliases", [])),
+                url,
+                status,
+            )
             for section in record["sections"]:
                 block = loc.get("blocks", {}).get(section["id"], {})
                 if block.get("body"):
-                    index(record["id"], section["id"], locale, "term", loc["title"], block["body"], url, status)
+                    index(
+                        record["id"],
+                        section["id"],
+                        locale,
+                        "term",
+                        loc["title"],
+                        block["body"],
+                        url,
+                        status,
+                    )
         index_media(record)
     for path in sorted((root / "processed" / "articles").glob("*.json")):
         record = json.loads(path.read_text(encoding="utf-8"))
@@ -286,9 +367,13 @@ def _populate_database(db: sqlite3.Connection, current_fingerprint: str, root: P
         db.execute(
             "INSERT INTO articles VALUES (?,?,?,?,?,?,?)",
             (
-                record["id"], en["title"], ru["title"],
-                normalize(en["title"]), normalize(ru["title"]),
-                status, json.dumps(record, ensure_ascii=False),
+                record["id"],
+                en["title"],
+                ru["title"],
+                normalize(en["title"]),
+                normalize(ru["title"]),
+                status,
+                json.dumps(record, ensure_ascii=False),
             ),
         )
         url = f"/api/v1/articles/{record['id']}"
@@ -296,7 +381,17 @@ def _populate_database(db: sqlite3.Connection, current_fingerprint: str, root: P
             for section in record["sections"]:
                 block = loc["blocks"].get(section["id"], {})
                 if block.get("body"):
-                    index(record["id"], section["id"], locale, "article", loc["title"], block["body"], url, status, block.get("heading", ""))
+                    index(
+                        record["id"],
+                        section["id"],
+                        locale,
+                        "article",
+                        loc["title"],
+                        block["body"],
+                        url,
+                        status,
+                        block.get("heading", ""),
+                    )
         index_media(record)
     db.execute("INSERT INTO meta VALUES ('fingerprint', ?)", (current_fingerprint,))
     db.execute("INSERT INTO meta VALUES ('schema_version', ?)", (SCHEMA_VERSION,))
@@ -351,7 +446,21 @@ def get_article(identifier: str) -> dict | None:
 
 def article_titles() -> list[tuple[str, str, str]]:
     with closing(connection()) as db:
-        return [(row[0], row[1], row[2]) for row in db.execute("SELECT id, title_en, title_ru FROM articles")]
+        return [
+            (row[0], row[1], row[2])
+            for row in db.execute("SELECT id, title_en, title_ru FROM articles")
+        ]
+
+
+def term_titles() -> list[tuple[int, str, str, str]]:
+    """Return localized term titles and normalized aliases for exact name resolution."""
+    with closing(connection()) as db:
+        return [
+            (row[0], row[1], row[2], row[3])
+            for row in db.execute(
+                "SELECT number, title_en, title_ru, aliases_norm FROM terms"
+            )
+        ]
 
 
 def get_record(record_id: str) -> dict | None:
@@ -472,7 +581,9 @@ def categories(locale: str) -> list[dict]:
                 if locale == "ru" and index < len(names_ru) and names_ru[index]:
                     entry["title"] = names_ru[index]
                 entry["count"] += 1
-    return sorted(counts.values(), key=lambda item: (-item["count"], normalize(item["title"])))
+    return sorted(
+        counts.values(), key=lambda item: (-item["count"], normalize(item["title"]))
+    )
 
 
 def _expression(query: str, locale: str) -> str | None:
@@ -486,12 +597,16 @@ def _expression(query: str, locale: str) -> str | None:
         alternatives = [f'{{title_norm body_norm}} : "{word}"*']
         stem = stemmer.stemWord(word) if stemmer else word
         if len(stem) >= 3:
-            alternatives.append(f'{{title_stem body_stem}} : "{stem}"' + ("*" if len(stem) >= 4 else ""))
+            alternatives.append(
+                f'{{title_stem body_stem}} : "{stem}"' + ("*" if len(stem) >= 4 else "")
+            )
         parts.append("(" + " OR ".join(alternatives) + ")")
     return " OR ".join(parts)
 
 
-def lexical_search(query: str, locale: str, limit: int, *, record_id: str | None = None) -> list[dict]:
+def lexical_search(
+    query: str, locale: str, limit: int, *, record_id: str | None = None
+) -> list[dict]:
     expression = _expression(query, locale)
     if not expression:
         return []
@@ -499,18 +614,26 @@ def lexical_search(query: str, locale: str, limit: int, *, record_id: str | None
         return _lexical_matches(db, expression, locale, limit, record_id)
 
 
-def lexical_search_snapshot(query: str, locale: str, limit: int) -> tuple[list[dict], str | None]:
+def lexical_search_snapshot(
+    query: str, locale: str, limit: int
+) -> tuple[list[dict], str | None]:
     """Read the lexical hits and their corpus version in one SQLite snapshot."""
     expression = _expression(query, locale)
     with closing(connection()) as db:
         db.execute("BEGIN")
         version = _corpus_version(db)
-        matches = _lexical_matches(db, expression, locale, limit, None) if expression else []
+        matches = (
+            _lexical_matches(db, expression, locale, limit, None) if expression else []
+        )
     return matches, version
 
 
 def _lexical_matches(
-    db: sqlite3.Connection, expression: str, locale: str, limit: int, record_id: str | None,
+    db: sqlite3.Connection,
+    expression: str,
+    locale: str,
+    limit: int,
+    record_id: str | None,
 ) -> list[dict]:
     rows = db.execute(
         "SELECT record_id,section_id,locale,kind,title,body,url,review_status,"

@@ -8,10 +8,22 @@ from math import log
 from typing import Literal, TypedDict
 
 from app.assistant.source_policy import (
-    ARTICLE_ID, ARTICLE_REQUEST, ArticleScope, allows_glossary, explicit_articles, requests_glossary,
+    ARTICLE_ID,
+    ARTICLE_REQUEST,
+    QUOTES,
+    ArticleScope,
+    allows_glossary,
+    explicit_articles,
+    requests_glossary,
 )
 from app.catalog import storage
-from app.catalog.media import IMAGE_SUFFIXES, local_file, localized_digest, localized_filename, media_file_url
+from app.catalog.media import (
+    IMAGE_SUFFIXES,
+    local_file,
+    localized_digest,
+    localized_filename,
+    media_file_url,
+)
 from app.catalog.search import search_with_mode
 
 
@@ -36,14 +48,21 @@ def image_for(record: dict, section: dict, locale: str) -> dict | None:
                 "modified": source.get("modified"),
             }
     media_ids = set(section.get("media_ids", []))
-    media_items = [item for item in record.get("media", []) if not caption or item["id"] in media_ids]
+    media_items = [
+        item
+        for item in record.get("media", [])
+        if not caption or item["id"] in media_ids
+    ]
     for media in sorted(media_items, key=lambda item: item["id"] not in media_ids):
         path = local_file(storage.DATA, localized_filename(media, locale))
         if path and path.suffix.lower() in IMAGE_SUFFIXES:
             return {
-                "url": media_file_url(media["id"], locale, localized_digest(media, locale)),
+                "url": media_file_url(
+                    media["id"], locale, localized_digest(media, locale)
+                ),
                 "alt": media.get(f"alt_{locale}") or media.get(f"title_{locale}", ""),
-                "caption": media.get(f"short_caption_{locale}") or media.get(f"caption_{locale}", ""),
+                "caption": media.get(f"short_caption_{locale}")
+                or media.get(f"caption_{locale}", ""),
                 "kind": "source_media",
                 "credit": media.get("credit"),
                 "credit_url": media.get("credit_url"),
@@ -56,39 +75,84 @@ def image_for(record: dict, section: dict, locale: str) -> dict | None:
 EVIDENCE_LIMIT = 8
 FRAGMENT_LIMIT = 1800
 CONTEXT_LIMIT = 8500
-PACKING_VERSION = "2026-11-27.8"
-ARTICLE_PASSAGES_REQUEST = re.compile(r"\b(?:по статье|из статьи|use (?:the |an? )?article|from (?:the |an? )?article)\b", re.IGNORECASE)
-DEFINITION_REQUEST = re.compile(r"\b(?:define(?:\s+(?:an?|the))?|дай(?:те)?\s+определение)\s+", re.IGNORECASE)
-SCOPED_QUERY_PARTS = re.compile(r"\b(?:and|but|while|whereas|with|between|и|а|но)\b|[.!?;]+", re.IGNORECASE)
+PACKING_VERSION = "2026-11-27.9"
+ARTICLE_PASSAGES_REQUEST = re.compile(
+    r"\b(?:по статье|из статьи|use (?:the |an? )?(?:article|pdf|document)|"
+    r"from (?:the |an? )?(?:article|pdf|document))\b",
+    re.IGNORECASE,
+)
+ARTICLE_PAGE = re.compile(
+    r"\bpage[-\s]?(\d+)\b|\bстр(?:аница)?[.\s-]+(\d+)\b", re.IGNORECASE
+)
+DEFINITION_REQUEST = re.compile(
+    r"\b(?:define(?:\s+(?:an?|the))?|дай(?:те)?\s+определение)\s+", re.IGNORECASE
+)
+SCOPED_QUERY_PARTS = re.compile(
+    r"\b(?:and|but|while|whereas|with|between|и|а|но)\b|[.!?;]+", re.IGNORECASE
+)
 SCOPED_QUERY_CUES = re.compile(
     r"\b(?:compare|contrast|use(?:\s+two)?|two\s+articles?|in\s+educational\s+materials|"
-    r"what\s+the\s+articles?\s+(?:indicate|say)|articles?|"
+    r"what\s+the\s+articles?\s+(?:indicate|say)|articles?|pdfs?|documents?|"
     r"сопостав\w*|сравни\w*|свер\w*|стать\w*|в\s+учебных\s+материалах|нужны\s+обе\s+ссылки|"
     r"что\s+указывают\s+стать\w*|mini[- ]review|мини[- ]обзор\w*)\b",
     re.IGNORECASE,
 )
-SCOPED_EXAMPLE_TAIL = re.compile(r"\b(?:one\s+example\s+from\s+each|по\s+одному\s+примеру\s+из\s+каждого)\b", re.IGNORECASE)
+SCOPED_EXAMPLE_TAIL = re.compile(
+    r"\b(?:one\s+example\s+from\s+each|по\s+одному\s+примеру\s+из\s+каждого)\b",
+    re.IGNORECASE,
+)
 SCOPED_QUESTION_CLAUSE = re.compile(
     r"^[\W_]*(?:what|which|how|why|where|when|who|какой|какая|какое|какие|как|почему|чем|где|когда)\b",
     re.IGNORECASE,
 )
-SCOPED_SOURCE_ROLE = re.compile(r"^[\W_]*(?:for|about|from|with|для|о|об|по|с)\b", re.IGNORECASE)
+SCOPED_SOURCE_ROLE = re.compile(
+    r"^[\W_]*(?:for|about|from|with|для|о|об|по|с)\b", re.IGNORECASE
+)
 GLOSSARY_DIFFERENCE = re.compile(
     r"\b(?:differ\w*\s+from|difference\s+between|отлич\w*\s+от|различ\w*\s+между)\b",
     re.IGNORECASE,
 )
 SCOPED_QUERY_EXPANSIONS = (
-    (re.compile(r"\bmeans\s+of\s+representation\b", re.IGNORECASE), "perception channels"),
+    (
+        re.compile(r"\bmeans\s+of\s+representation\b", re.IGNORECASE),
+        "perception channels",
+    ),
     (re.compile(r"\bdata\s+access\b", re.IGNORECASE), "online data archive"),
-    (re.compile(r"\bсмен\w*\s+перспектив\w*\b", re.IGNORECASE), "изменение восприятия эффект обзора"),
+    (
+        re.compile(r"\bсмен\w*\s+перспектив\w*\b", re.IGNORECASE),
+        "изменение восприятия эффект обзора",
+    ),
     (re.compile(r"\bаппаратур\w*\b", re.IGNORECASE), "оборудование телескоп камера"),
 )
-COUNT_WORDS = frozenset({
-    "one", "two", "three", "four", "five", "один", "одна", "одно", "два", "две", "три", "четыре", "пять",
-})
+COUNT_WORDS = frozenset(
+    {
+        "one",
+        "two",
+        "three",
+        "four",
+        "five",
+        "один",
+        "одна",
+        "одно",
+        "два",
+        "две",
+        "три",
+        "четыре",
+        "пять",
+    }
+)
 NON_EVIDENCE_HEADINGS = (
-    "activit", "related media", "related diagram", "external link", "further reading",
-    "активност", "учебн", "образовательн", "связанн", "ссылк", "дополнительное чтение",
+    "activit",
+    "related media",
+    "related diagram",
+    "external link",
+    "further reading",
+    "активност",
+    "учебн",
+    "образовательн",
+    "связанн",
+    "ссылк",
+    "дополнительное чтение",
 )
 EvidenceKind = Literal["term", "article", "caption"]
 
@@ -113,19 +177,32 @@ class Evidence:
     chunk_id: str | None
 
     def reference(self) -> EvidenceReference:
-        return {"record_id": self.record["id"], "section_id": self.section["id"], "chunk_id": self.chunk_id}
+        return {
+            "record_id": self.record["id"],
+            "section_id": self.section["id"],
+            "chunk_id": self.chunk_id,
+        }
 
 
 def _page_evidence(record_id: str, locale: str) -> tuple[dict, Evidence] | None:
     """Resolve a user-supplied page hint against the local catalogue only."""
     record: dict | None
-    if record_id.startswith("term:") and len(record_id) <= 24 and record_id[5:].isdigit():
+    if (
+        record_id.startswith("term:")
+        and len(record_id) <= 24
+        and record_id[5:].isdigit()
+    ):
         number = int(record_id[5:])
         if number > 2**63 - 1:
             return None
         record = storage.get_term(number)
-    elif record_id.startswith("article:") and len(record_id) <= 180 and re.fullmatch(
-        r"article:[A-Za-z0-9_.:-]+", record_id,
+    elif (
+        record_id.startswith("article:")
+        and len(record_id) <= 180
+        and re.fullmatch(
+            r"article:[A-Za-z0-9_.:-]+",
+            record_id,
+        )
     ):
         record = storage.get_article(record_id)
     else:
@@ -133,7 +210,9 @@ def _page_evidence(record_id: str, locale: str) -> tuple[dict, Evidence] | None:
     if record is None or locale not in record.get("locales", {}):
         return None
     localized = record["locales"][locale]
-    ordered = sorted(record["sections"], key=lambda section: section["type"] != "definition")
+    ordered = sorted(
+        record["sections"], key=lambda section: section["type"] != "definition"
+    )
     for section in ordered:
         if item := _section_evidence(record, localized, section, {}):
             return record, item
@@ -141,14 +220,43 @@ def _page_evidence(record_id: str, locale: str) -> tuple[dict, Evidence] | None:
 
 
 def evidence_for(
-    question: str, locale: str, *, prefer_article: bool = False,
-    context_record_id: str | None = None, trace: dict | None = None, allow_index_load: bool = True,
+    question: str,
+    locale: str,
+    *,
+    prefer_article: bool = False,
+    context_record_id: str | None = None,
+    trace: dict | None = None,
+    allow_index_load: bool = True,
     article_scope: ArticleScope | None = None,
 ) -> dict[str, Evidence]:
     """Keep exact passages, diversify by record and reserve space for a matching article."""
-    scope = article_scope if article_scope is not None else explicit_articles(question, context_record_id)
-    glossary_only = requests_glossary(question) and not scope and not ARTICLE_REQUEST.search(question)
-    hits, search_mode = search_with_mode(question, locale, limit=80, allow_index_load=allow_index_load)
+    scope = (
+        article_scope
+        if article_scope is not None
+        else explicit_articles(question, context_record_id)
+    )
+    glossary_only = (
+        requests_glossary(question)
+        and not scope
+        and not ARTICLE_REQUEST.search(question)
+    )
+    direct_term_hits = (
+        _explicit_term_hits(question)
+        if not scope and not ARTICLE_REQUEST.search(question)
+        else []
+    )
+    hits, search_mode = search_with_mode(
+        question, locale, limit=80, allow_index_load=allow_index_load
+    )
+    if direct_term_hits:
+        direct_keys = {
+            (hit["record_id"], hit["section_id"]) for hit in direct_term_hits
+        }
+        hits = direct_term_hits + [
+            hit
+            for hit in hits
+            if (hit["record_id"], hit["section_id"]) not in direct_keys
+        ]
     glossary_ranks: dict[str, int] = {}
     if scope:
         hits = _scoped_hits(hits, question, locale, scope)
@@ -174,7 +282,10 @@ def evidence_for(
         record_id = hit["record_id"]
         if record_id not in records:
             is_term = record_id.startswith("term:")
-            if len(records) >= (EVIDENCE_LIMIT * 10 if glossary_only else 12) and is_term:
+            if (
+                len(records) >= (EVIDENCE_LIMIT * 10 if glossary_only else 12)
+                and is_term
+            ):
                 continue
             record = storage.get_record(record_id)
             if record is None:
@@ -183,19 +294,34 @@ def evidence_for(
             sections = {section["id"]: section for section in record["sections"]}
             media = {item["id"]: item for item in record.get("media", [])}
             records[record_id] = record, localized, sections, media
-            definition = next((section for section in sections.values() if section["type"] == "definition"), None)
-            if definition and (item := _section_evidence(record, localized, definition, {})):
+            definition = next(
+                (
+                    section
+                    for section in sections.values()
+                    if section["type"] == "definition"
+                ),
+                None,
+            )
+            if definition and (
+                item := _section_evidence(record, localized, definition, {})
+            ):
                 primary[record_id] = item
 
         record, localized, sections, media = records[record_id]
         section_id = hit["section_id"]
         section = sections.get(section_id)
-        if glossary_only and record_id.startswith("term:") and (
-            section is None or section["type"] != "definition"
+        if (
+            glossary_only
+            and record_id.startswith("term:")
+            and (section is None or section["type"] != "definition")
         ):
             continue
         if section and section["type"] == "definition":
-            if record_id in primary and not primary[record_id].chunk_id and hit.get("chunk_id"):
+            if (
+                record_id in primary
+                and not primary[record_id].chunk_id
+                and hit.get("chunk_id")
+            ):
                 item = _section_evidence(record, localized, section, hit)
                 if item and item.chunk_id:
                     primary[record_id] = item
@@ -203,7 +329,11 @@ def evidence_for(
         if section and section["type"] != "media_collection":
             item = _section_evidence(record, localized, section, hit)
         else:
-            item = _caption_evidence(record, localized, media[section_id], locale, hit) if section_id in media else None
+            item = (
+                _caption_evidence(record, localized, media[section_id], locale, hit)
+                if section_id in media
+                else None
+            )
         if item:
             if record_id not in primary:
                 primary[record_id] = item
@@ -219,22 +349,35 @@ def evidence_for(
     if context_record_id:
         # Page-relative questions (e.g. "explain this") often have no useful
         # lexical keywords. Keep one actual section from the open page in view.
-        pinned = next((item for item in ordered if item.record["id"] == context_record_id), None)
+        pinned = next(
+            (item for item in ordered if item.record["id"] == context_record_id), None
+        )
         if pinned is not None:
             ordered.remove(pinned)
         elif page := _page_evidence(context_record_id, locale):
             record, pinned = page
             records[context_record_id] = (
-                record, record["locales"][locale],
+                record,
+                record["locales"][locale],
                 {section["id"]: section for section in record["sections"]},
                 {item["id"]: item for item in record.get("media", [])},
             )
         if pinned is not None:
             ordered.insert(0, pinned)
     if match := DEFINITION_REQUEST.search(question):
-        requested = " ".join(storage.normalized_words(question[match.end():]))
-        definition = next((item for item in ordered if item.canonical_definition and item.title
-                           and (requested + " ").startswith(" ".join(storage.normalized_words(item.title)) + " ")), None)
+        requested = " ".join(storage.normalized_words(question[match.end() :]))
+        definition = next(
+            (
+                item
+                for item in ordered
+                if item.canonical_definition
+                and item.title
+                and (requested + " ").startswith(
+                    " ".join(storage.normalized_words(item.title)) + " "
+                )
+            ),
+            None,
+        )
         if definition:
             ordered.remove(definition)
             ordered.insert(0, definition)
@@ -268,32 +411,60 @@ def evidence_for(
     elif article and article not in lead:
         lead = [*lead[:3], article]
     lead_ids = {item.record["id"] for item in lead}
-    lead_passages = {(item.record["id"], item.section["id"], item.text) for item in lead}
-    supporting = [item for key, item in extras.items() if item.record["id"] in lead_ids and key not in lead_passages]
+    lead_passages = {
+        (item.record["id"], item.section["id"], item.text) for item in lead
+    }
+    supporting = [
+        item
+        for key, item in extras.items()
+        if item.record["id"] in lead_ids and key not in lead_passages
+    ]
     if article and prioritize_article:
         supporting.sort(key=lambda item: item.record["id"] != article.record["id"])
-    lead.extend(supporting[:EVIDENCE_LIMIT - len(lead)])
+    lead.extend(supporting[: EVIDENCE_LIMIT - len(lead)])
     lead.extend(item for item in ordered if item.record["id"] not in lead_ids)
     packed = _pack_context(lead)
-    if prefer_article and article and not any(item.kind == "term" for item in packed.values()):
+    if (
+        prefer_article
+        and article
+        and not any(item.kind == "term" for item in packed.values())
+    ):
         glossary = next((item for item in ordered if item.kind == "term"), None)
         if glossary is not None:
-            return _pack_context([lead[0], glossary, *(item for item in lead[1:] if item is not glossary)])
+            return _pack_context(
+                [
+                    lead[0],
+                    glossary,
+                    *(item for item in lead[1:] if item is not glossary),
+                ]
+            )
     return packed
 
 
 def _rerank_glossary(
-    items: list[Evidence], question: str, locale: str, retrieval_ranks: dict[str, int],
+    items: list[Evidence],
+    question: str,
+    locale: str,
+    retrieval_ranks: dict[str, int],
 ) -> list[Evidence]:
     """Rank retrieved glossary definitions by their distinctive question vocabulary."""
     query_words = {
-        word for word in storage.stems(
-            " ".join(word for word in storage.normalized_words(question) if word not in storage.STOPWORDS[locale]),
+        word
+        for word in storage.stems(
+            " ".join(
+                word
+                for word in storage.normalized_words(question)
+                if word not in storage.STOPWORDS[locale]
+            ),
             locale,
         ).split()
     }
     documents = [
-        set(storage.stems(f"{item.title} {item.canonical_definition or item.text}", locale).split())
+        set(
+            storage.stems(
+                f"{item.title} {item.canonical_definition or item.text}", locale
+            ).split()
+        )
         for item in items
     ]
     frequencies = Counter(word for document in documents for word in document)
@@ -314,51 +485,116 @@ def _rerank_glossary(
         if len(title) == 1:
             return len(storage.normalize(item.title)) >= 6 and title[0] in query_words
         return any(
-            query_sequence[index:index + len(title)] == title
+            query_sequence[index : index + len(title)] == title
             for index in range(len(query_sequence) - len(title) + 1)
         )
 
     exact_titles = sum(title_is_requested(item) for item in items)
-    if exact_titles >= 2:
-        return sorted(items, key=lambda item: retrieval_ranks.get(item.record["id"], count + 1))
+    if exact_titles:
+        return sorted(
+            items,
+            key=lambda item: (
+                not title_is_requested(item),
+                retrieval_ranks.get(item.record["id"], count + 1),
+            ),
+        )
     if GLOSSARY_DIFFERENCE.search(question):
-        return [item for _, item in sorted(
-            enumerate(items), key=lambda row: lexical_scores[row[0]], reverse=True,
-        )]
+        return [
+            item
+            for _, item in sorted(
+                enumerate(items),
+                key=lambda row: lexical_scores[row[0]],
+                reverse=True,
+            )
+        ]
 
     def score(index: int) -> float:
         item = items[index]
         retrieval_rank = retrieval_ranks.get(item.record["id"], count + 1)
         return 1 / (60 + retrieval_rank) + 0.04 * lexical_scores[index] / maximum
 
-    return [item for _, item in sorted(
-        enumerate(items), key=lambda row: score(row[0]), reverse=True,
-    )]
+    return [
+        item
+        for _, item in sorted(
+            enumerate(items),
+            key=lambda row: score(row[0]),
+            reverse=True,
+        )
+    ]
 
 
-def _scoped_hits(hits: list[dict], question: str, locale: str, scope: ArticleScope) -> list[dict]:
+def _explicit_term_hits(question: str) -> list[dict]:
+    """Resolve quoted glossary titles and aliases before relying on semantic rank."""
+    quoted = [match.group()[1:-1] for match in QUOTES.finditer(question)]
+    if not quoted:
+        return []
+
+    catalogue: dict[str, set[int]] = {}
+    for number, title_en, title_ru, aliases in storage.term_titles():
+        for title in (title_en, title_ru, *(aliases.split(" | ") if aliases else ())):
+            key = " ".join(storage.normalized_words(title))
+            if key:
+                catalogue.setdefault(key, set()).add(number)
+
+    resolved: list[int] = []
+    for title in quoted:
+        matches = catalogue.get(" ".join(storage.normalized_words(title)), set())
+        if len(matches) == 1:
+            number = next(iter(matches))
+            if number not in resolved:
+                resolved.append(number)
+    return [
+        {"record_id": f"term:{number}", "section_id": "definition"}
+        for number in resolved
+    ]
+
+
+def _scoped_hits(
+    hits: list[dict], question: str, locale: str, scope: ArticleScope
+) -> list[dict]:
     query = question
     for start, end in sorted(scope.title_spans, reverse=True):
         query = f"{query[:start]} {query[end:]}"
-    query = SCOPED_EXAMPLE_TAIL.sub(" ", SCOPED_QUERY_CUES.sub(" ", ARTICLE_ID.sub(" ", query)))
-    queries = list(dict.fromkeys(
-        part.strip() for part in SCOPED_QUERY_PARTS.split(query)
-        if len(storage.normalized_words(part)) >= 2
-    )) or [query]
+    query = SCOPED_EXAMPLE_TAIL.sub(
+        " ", SCOPED_QUERY_CUES.sub(" ", ARTICLE_ID.sub(" ", query))
+    )
+    queries = list(
+        dict.fromkeys(
+            part.strip()
+            for part in SCOPED_QUERY_PARTS.split(query)
+            if len(storage.normalized_words(part)) >= 2
+        )
+    ) or [query]
     query_hits = [
-        search_with_mode(_expand_scoped_query(part), locale, limit=80, preserve_chunks=True)[0]
+        search_with_mode(
+            _expand_scoped_query(part), locale, limit=80, preserve_chunks=True
+        )[0]
         for part in queries
     ]
     parallel_questions = len(queries) >= len(scope.record_ids) and all(
-        SCOPED_QUESTION_CLAUSE.match(part) for part in queries[:len(scope.record_ids)]
+        SCOPED_QUESTION_CLAUSE.match(part) for part in queries[: len(scope.record_ids)]
     )
     parallel_roles = len(queries) >= len(scope.record_ids) and all(
-        SCOPED_SOURCE_ROLE.match(part) for part in queries[:len(scope.record_ids)]
+        SCOPED_SOURCE_ROLE.match(part) for part in queries[: len(scope.record_ids)]
     )
-    map_queries_to_sources = len(scope.record_ids) > 1 and (parallel_questions or parallel_roles)
+    map_queries_to_sources = len(scope.record_ids) > 1 and (
+        parallel_questions or parallel_roles
+    )
     selected = []
+    requested_pages = [
+        int(first or second) for first, second in ARTICLE_PAGE.findall(question)
+    ]
     for source_index, record_id in enumerate(scope.record_ids[:EVIDENCE_LIMIT]):
         global_hits = [hit for hit in hits if hit["record_id"] == record_id]
+        if len(scope.record_ids) == 1 and requested_pages:
+            record = storage.get_article(record_id)
+            if record:
+                section_ids = {section["id"] for section in record["sections"]}
+                selected.extend(
+                    {"record_id": record_id, "section_id": f"page-{page}"}
+                    for page in requested_pages
+                    if f"page-{page}" in section_ids
+                )
         exact = {hit["section_id"]: hit for hit in global_hits if hit.get("chunk_id")}
         exact_ranks = {
             hit["section_id"]: rank
@@ -376,17 +612,26 @@ def _scoped_hits(hits: list[dict], question: str, locale: str, scope: ArticleSco
         for query_part, candidate_hits in active_queries:
             search_query = _expand_scoped_query(query_part)
             local = storage.lexical_search(
-                search_query, locale, limit=EVIDENCE_LIMIT, record_id=record_id,
+                search_query,
+                locale,
+                limit=EVIDENCE_LIMIT,
+                record_id=record_id,
             )
             scoped_candidates = [
-                hit for hit in candidate_hits
+                hit
+                for hit in candidate_hits
                 if hit["record_id"] == record_id and hit.get("chunk_id")
             ]
             overlap_scores = _chunk_overlap_scores(
-                query_part, [*scoped_candidates, *exact.values()], locale,
+                query_part,
+                [*scoped_candidates, *exact.values()],
+                locale,
             )
             for section_id, hit in exact.items():
-                priority = (overlap_scores.get(hit["chunk_id"], 0.0), -exact_ranks[section_id])
+                priority = (
+                    overlap_scores.get(hit["chunk_id"], 0.0),
+                    -exact_ranks[section_id],
+                )
                 if priority > passage_priorities.get(section_id, (-1.0, 0)):
                     passages[section_id] = hit
                     passage_priorities[section_id] = priority
@@ -396,7 +641,9 @@ def _scoped_hits(hits: list[dict], question: str, locale: str, scope: ArticleSco
                 passages.setdefault(section_id, exact.get(section_id, hit))
                 passage_priorities.setdefault(
                     section_id,
-                    (0.0, -exact_ranks[section_id]) if section_id in exact else (-1.0, -rank),
+                    (0.0, -exact_ranks[section_id])
+                    if section_id in exact
+                    else (-1.0, -rank),
                 )
             seen_sections: set[str] = set()
             for rank, hit in enumerate(candidate_hits, 1):
@@ -425,14 +672,22 @@ def _scoped_hits(hits: list[dict], question: str, locale: str, scope: ArticleSco
 
 
 def _expand_scoped_query(query: str) -> str:
-    additions = [expansion for pattern, expansion in SCOPED_QUERY_EXPANSIONS if pattern.search(query)]
+    additions = [
+        expansion
+        for pattern, expansion in SCOPED_QUERY_EXPANSIONS
+        if pattern.search(query)
+    ]
     return f"{query} {' '.join(additions)}" if additions else query
 
 
-def _chunk_overlap_scores(query: str, hits: list[dict], locale: str) -> dict[str, float]:
+def _chunk_overlap_scores(
+    query: str, hits: list[dict], locale: str
+) -> dict[str, float]:
     """Prefer the retrieved chunk that matches distinctive words in its query clause."""
     meaningful_words = [
-        word for word in storage.normalized_words(query) if word not in storage.STOPWORDS[locale]
+        word
+        for word in storage.normalized_words(query)
+        if word not in storage.STOPWORDS[locale]
     ]
     query_words = {
         word for word in storage.stems(" ".join(meaningful_words), locale).split()
@@ -444,7 +699,9 @@ def _chunk_overlap_scores(query: str, hits: list[dict], locale: str) -> dict[str
         for word in storage.stems(meaningful_words[index + 1], locale).split()
     }
     chunks = {
-        hit["chunk_id"]: set(storage.stems(hit.get("evidence_text") or "", locale).split())
+        hit["chunk_id"]: set(
+            storage.stems(hit.get("evidence_text") or "", locale).split()
+        )
         for hit in hits
         if hit.get("chunk_id")
     }
@@ -454,7 +711,8 @@ def _chunk_overlap_scores(query: str, hits: list[dict], locale: str) -> dict[str
     count = len(chunks)
     return {
         chunk_id: sum(
-            log((count + 1) / (frequencies[word] + 1)) * (4 if word in counted_nouns else 1)
+            log((count + 1) / (frequencies[word] + 1))
+            * (4 if word in counted_nouns else 1)
             for word in query_words & words
         )
         for chunk_id, words in chunks.items()
@@ -462,23 +720,35 @@ def _chunk_overlap_scores(query: str, hits: list[dict], locale: str) -> dict[str
 
 
 def _pack_scoped(
-    scope: ArticleScope, primary: dict[str, Evidence], extras: dict[tuple[str, str, str], Evidence], locale: str,
+    scope: ArticleScope,
+    primary: dict[str, Evidence],
+    extras: dict[tuple[str, str, str], Evidence],
+    locale: str,
 ) -> dict[str, Evidence]:
     groups: list[list[Evidence]] = []
     for record_id in scope.record_ids[:EVIDENCE_LIMIT]:
         passages = [item for (rid, _, _), item in extras.items() if rid == record_id]
         if item := primary.get(record_id):
             passages.insert(0, item)
-        if not any(item.kind == "article" for item in passages) and (page := _page_evidence(record_id, locale)):
+        if not any(item.kind == "article" for item in passages) and (
+            page := _page_evidence(record_id, locale)
+        ):
             passages.insert(0, page[1])
         if passages:
             groups.append(sorted(passages, key=lambda item: item.kind != "article"))
-    glossary = [item for record_id, item in primary.items() if record_id.startswith("term:")]
+    glossary = [
+        item for record_id, item in primary.items() if record_id.startswith("term:")
+    ]
     for (record_id, _, _), item in extras.items():
         if record_id.startswith("term:"):
             glossary.append(item)
     # Give every requested article a turn before packing additional passages.
-    candidates = [item for row in zip_longest(*groups, glossary) for item in row if item is not None]
+    candidates = [
+        item
+        for row in zip_longest(*groups, glossary)
+        for item in row
+        if item is not None
+    ]
     return _pack_context(candidates)
 
 
@@ -495,37 +765,74 @@ def _pack_context(candidates: list[Evidence]) -> dict[str, Evidence]:
     return packed
 
 
-def _section_evidence(record: dict, localized: dict, section: dict, hit: dict) -> Evidence | None:
+def _section_evidence(
+    record: dict, localized: dict, section: dict, hit: dict
+) -> Evidence | None:
     block = localized["blocks"].get(section["id"], {})
     canonical = (block.get("body") or "").strip()
     heading = block.get("heading") or section.get("heading") or ""
     if not canonical or (
-        section["type"] != "definition" and any(marker in str(heading).casefold() for marker in NON_EVIDENCE_HEADINGS)
+        section["type"] != "definition"
+        and any(marker in str(heading).casefold() for marker in NON_EVIDENCE_HEADINGS)
     ):
         return None
     kind = "article" if record["id"].startswith("article:") else "term"
-    url = f"/api/v1/articles/{record['id']}" if kind == "article" else f"/api/v1/terms/{record['source']['term_number']}"
-    return _evidence(record, localized["title"], section, canonical, kind, url, hit, heading=heading)
+    url = (
+        f"/api/v1/articles/{record['id']}"
+        if kind == "article"
+        else f"/api/v1/terms/{record['source']['term_number']}"
+    )
+    return _evidence(
+        record, localized["title"], section, canonical, kind, url, hit, heading=heading
+    )
 
 
-def _caption_evidence(record: dict, localized: dict, media: dict, locale: str, hit: dict) -> Evidence | None:
-    canonical = next((media[f"{field}_{locale}"] for field in ("caption", "short_caption", "alt")
-                      if media.get(f"{field}_{locale}")), "")
+def _caption_evidence(
+    record: dict, localized: dict, media: dict, locale: str, hit: dict
+) -> Evidence | None:
+    canonical = next(
+        (
+            media[f"{field}_{locale}"]
+            for field in ("caption", "short_caption", "alt")
+            if media.get(f"{field}_{locale}")
+        ),
+        "",
+    )
     if not canonical.strip():
         return None
     section = {"id": media["id"], "type": "caption", "media_ids": [media["id"]]}
-    return _evidence(record, localized["title"], section, canonical, "caption",
-                     f"/api/v1/media/{media['id']}", hit, heading=media.get(f"title_{locale}") or "",
-                     review_status=media["review"]["status"])
+    return _evidence(
+        record,
+        localized["title"],
+        section,
+        canonical,
+        "caption",
+        f"/api/v1/media/{media['id']}",
+        hit,
+        heading=media.get(f"title_{locale}") or "",
+        review_status=media["review"]["status"],
+    )
 
 
-def _evidence(record: dict, title: str, section: dict, canonical: str, kind: EvidenceKind, url: str,
-              hit: dict, *, heading: str, review_status: str | None = None) -> Evidence | None:
+def _evidence(
+    record: dict,
+    title: str,
+    section: dict,
+    canonical: str,
+    kind: EvidenceKind,
+    url: str,
+    hit: dict,
+    *,
+    heading: str,
+    review_status: str | None = None,
+) -> Evidence | None:
     exact = hit.get("evidence_text") or ""
     is_definition = section["type"] == "definition"
     normalized = " ".join(canonical.split())
     indexed = " ".join(exact.split())
-    matches = bool(indexed and (indexed == normalized if is_definition else indexed in normalized))
+    matches = bool(
+        indexed and (indexed == normalized if is_definition else indexed in normalized)
+    )
     fragment = exact if matches and not is_definition else canonical
     chunk_id = hit.get("chunk_id") if matches else None
     if len(fragment) > FRAGMENT_LIMIT and section["type"] == "source_block":
@@ -542,7 +849,14 @@ def _evidence(record: dict, title: str, section: dict, canonical: str, kind: Evi
         fragment = "\n\n".join(kept)
         chunk_id = None
     return Evidence(
-        record, section, kind, title, heading, text=fragment, url=url,
+        record,
+        section,
+        kind,
+        title,
+        heading,
+        text=fragment,
+        url=url,
         canonical_definition=canonical if is_definition else None,
-        review_status=review_status or record["review"]["status"], chunk_id=chunk_id,
+        review_status=review_status or record["review"]["status"],
+        chunk_id=chunk_id,
     )

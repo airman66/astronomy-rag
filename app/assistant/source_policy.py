@@ -5,31 +5,48 @@ from dataclasses import dataclass
 
 from app.catalog import storage
 
-SOURCE_POLICY_VERSION = "2026-11-27.3"
+SOURCE_POLICY_VERSION = "2026-11-27.4"
 
-ARTICLE_REQUEST = re.compile(r"\b(?:articles?|стать\w*)\b", re.IGNORECASE)
+ARTICLE_REQUEST = re.compile(
+    r"\b(?:articles?|pdfs?|documents?|стать\w*|документ\w*|mini[- ]review|мини[- ]обзор\w*)\b",
+    re.IGNORECASE,
+)
 ARTICLE_ID = re.compile(r"\barticle:[a-z0-9_:-]+(?:\.[a-z0-9_:-]+)*\b", re.IGNORECASE)
-ARTICLE_LABEL = r"(?:articles?|стать\w*|mini[- ]review|мини[- ]обзор\w*)"
-TITLE_PREFIX = rf"\b(?P<kind>{ARTICLE_LABEL})\s+(?:OAE\s+)?(?:(?P<named>named|titled|called)\s+)?"
+ARTICLE_LABEL = r"(?:articles?|pdfs?|documents?|стать\w*|документ\w*|mini[- ]review|мини[- ]обзор\w*)"
+TITLE_PREFIX = (
+    rf"\b(?P<kind>{ARTICLE_LABEL})\s+(?:OAE\s+)?(?:(?P<named>named|titled|called)\s+)?"
+)
 QUOTED_TEXT = r"""«[^«»]*»|“[^“”]*”|"[^"]*"|‘[^‘’]*’|(?<!\w)'[^'\n]+'(?!\w)"""
 QUOTED_TITLE = re.compile(TITLE_PREFIX + rf"(?P<title>{QUOTED_TEXT})", re.IGNORECASE)
 QUOTES = re.compile(QUOTED_TEXT)
 MINI_REVIEW = re.compile(r"\b(?:mini review|мини обзор\w*)\b")
 OPEN_ARTICLE = re.compile(r"\b(?:this article|эт[аоуй]\s+стать\w*)\b", re.IGNORECASE)
-ARTICLE_TOPIC = re.compile(r"\b(?:articles?\s+(?:on|about)|стать\w*\s+(?:о|об|про))\s+", re.IGNORECASE)
-GENERIC_ARTICLE = re.compile(r"(?:(?:the |an? )?article|(?:по |из )?стать\w*)", re.IGNORECASE)
+ARTICLE_TOPIC = re.compile(
+    r"\b(?:articles?|pdfs?|documents?)\s+(?:on|about)\s+|\b(?:стать\w*|документ\w*)\s+(?:о|об|про)\s+",
+    re.IGNORECASE,
+)
+GENERIC_ARTICLE = re.compile(
+    r"(?:(?:the |an? )?(?:article|pdf|document)|(?:по |из )?стать\w*|(?:по |из )?документ\w*)",
+    re.IGNORECASE,
+)
 TITLE_CUE = re.compile(rf"{TITLE_PREFIX}|\b(?:according to|согласно)\s+", re.IGNORECASE)
-TITLE_END = re.compile(r"^\s*(?:$|[,.!?;]|(?:and|и|compare|explain|summari[sz]e|сравни\w*|объясни\w*)\b)", re.IGNORECASE)
+TITLE_END = re.compile(
+    r"^\s*(?:$|[,.!?;:]|(?:and|и|compare|explain|summari[sz]e|page|section|chapter|"
+    r"страниц\w*|раздел\w*|сравни\w*|объясни\w*)\b)",
+    re.IGNORECASE,
+)
 
 ARTICLE_ONLY = re.compile(
     r"\b(?:(?:only|exclusively)\s+(?:(?:use|cite|from)\s+)?(?:(?:the|an?|this|that)\s+)?"
-    r"(?:(?:named|specified|requested|dedicated|cited|given|linked|specific)\s+)?articles?"
-    r"|(?:the\s+)?article\b[^.!?;,]{0,120}\b(?:only|sole)\s+source"
-    r"|только\s+(?:(?:по|из)\s+)?стать\w*|исключительно\s+(?:(?:по|из)\s+)?стать\w*)\b",
+    r"(?:(?:named|specified|requested|dedicated|cited|given|linked|specific)\s+)?(?:articles?|pdfs?|documents?)"
+    r"|(?:the\s+)?(?:article|pdf|document)\b[^.!?;,]{0,120}\b(?:only|sole)\s+source"
+    r"|(?:только|исключительно)\s+(?:(?:по|из)\s+)?(?:стать\w*|pdf|документ\w*))\b",
     re.IGNORECASE,
 )
 GLOSSARY = r"(?:the\s+)?(?:glossary|справочни\w*|глоссари\w*)"
-GLOSSARY_REQUEST = re.compile(r"\b(?:glossary|справочни\w*|глоссари\w*)\b", re.IGNORECASE)
+GLOSSARY_REQUEST = re.compile(
+    r"\b(?:glossary|справочни\w*|глоссари\w*)\b", re.IGNORECASE
+)
 GLOSSARY_ACTION = (
     rf"(?:(?:use|consult|cite|fall back to|rely on|turn to)\s+{GLOSSARY}"
     rf"|(?:answer|explain|give|summari[sz]e)\b[^.!?;]{{0,160}}?\b(?:from|using|based on)\s+{GLOSSARY}"
@@ -84,11 +101,17 @@ def allows_glossary(question: str) -> bool:
     plain = QUOTES.sub(" ", question)
     if GLOSSARY_FORBIDDEN.search(plain):
         return False
-    return bool(GLOSSARY_EXCEPTION.search(plain) or any(
-        GLOSSARY_DIRECTIVE.match(plain[condition.end():])
-        and (not condition["relative"] or ARTICLE_REQUEST.search(plain, 0, condition.start()))
-        for condition in FALLBACK_CONDITION.finditer(plain)
-    ))
+    return bool(
+        GLOSSARY_EXCEPTION.search(plain)
+        or any(
+            GLOSSARY_DIRECTIVE.match(plain[condition.end() :])
+            and (
+                not condition["relative"]
+                or ARTICLE_REQUEST.search(plain, 0, condition.start())
+            )
+            for condition in FALLBACK_CONDITION.finditer(plain)
+        )
+    )
 
 
 def requests_glossary(question: str) -> bool:
@@ -98,14 +121,20 @@ def requests_glossary(question: str) -> bool:
 
 def requires_article(question: str, *, requested_article: bool) -> bool:
     plain = QUOTES.sub(" ", question)
-    return bool(ARTICLE_ONLY.search(plain) or (
-        (requested_article or ARTICLE_REQUEST.search(plain)) and GLOSSARY_FORBIDDEN.search(plain)
-    ))
+    return bool(
+        ARTICLE_ONLY.search(plain)
+        or (
+            (requested_article or ARTICLE_REQUEST.search(plain))
+            and GLOSSARY_FORBIDDEN.search(plain)
+        )
+    )
 
 
 def _title_key(text: str) -> tuple[str, bool]:
     title = " ".join(word for word in storage.normalized_words(text) if word != "oae")
-    return " ".join(MINI_REVIEW.sub("", title).split()), MINI_REVIEW.search(title) is not None
+    return " ".join(MINI_REVIEW.sub("", title).split()), MINI_REVIEW.search(
+        title
+    ) is not None
 
 
 def explicit_articles(question: str, page: str | None) -> ArticleScope:
@@ -121,7 +150,11 @@ def explicit_articles(question: str, page: str | None) -> ArticleScope:
     }
     quoted = list(QUOTES.finditer(question))
     title_spans: list[tuple[int, int]] = []
-    cues = [match for match in TITLE_CUE.finditer(question) if not ARTICLE_TOPIC.match(question, match.start())]
+    cues = [
+        match
+        for match in TITLE_CUE.finditer(question)
+        if not ARTICLE_TOPIC.match(question, match.start())
+    ]
     if quoted or cues:
         titles: dict[tuple[str, bool], set[str]] = {}
         for record_id, en, ru in catalogue:
@@ -144,16 +177,16 @@ def explicit_articles(question: str, page: str | None) -> ArticleScope:
                 title_spans.append(match.span())
                 unresolved = True
         for cue in cues:
-            tail = question[cue.end():]
+            tail = question[cue.end() :]
             if not tail or QUOTES.match(tail):
                 continue
             words = list(storage.WORD.finditer(tail))
             # Prefer the longest catalogue title at the start of the cited phrase.
             mini_review = _title_key(cue["kind"] or "")[1]
             for word in reversed(words[:40]):
-                if not TITLE_END.match(tail[word.end():]):
+                if not TITLE_END.match(tail[word.end() :]):
                     continue
-                key = _title_key(tail[:word.end()])
+                key = _title_key(tail[: word.end()])
                 if mini_review:
                     key = (key[0], True)
                 if matches := titles.get(key):
@@ -172,22 +205,39 @@ def explicit_articles(question: str, page: str | None) -> ArticleScope:
             ids.append(page)
         else:
             unresolved = True
-    return ArticleScope(tuple(dict.fromkeys(ids)), unresolved, tuple(dict.fromkeys(title_spans)))
+    return ArticleScope(
+        tuple(dict.fromkeys(ids)), unresolved, tuple(dict.fromkeys(title_spans))
+    )
 
 
 def proposed_article(
-    question: str, reference: str, titles: list[tuple[str, str]], *, require_match: bool,
+    question: str,
+    reference: str,
+    titles: list[tuple[str, str]],
+    *,
+    require_match: bool,
 ) -> ArticleScope | None:
     """Accept a model-extracted title only if it is a non-topical span in the question."""
     if GENERIC_ARTICLE.fullmatch(reference) or ARTICLE_TOPIC.search(reference):
         return None
-    pattern = re.compile(r"(?<!\w)" + r"\s+".join(map(re.escape, reference.split())) + r"(?!\w)", re.IGNORECASE)
+    pattern = re.compile(
+        r"(?<!\w)" + r"\s+".join(map(re.escape, reference.split())) + r"(?!\w)",
+        re.IGNORECASE,
+    )
     topic_starts = {match.end() for match in ARTICLE_TOPIC.finditer(question)}
     occurrences = list(pattern.finditer(question))
     if any(match.start() in topic_starts for match in occurrences):
         return None
     if not occurrences:
-        return ArticleScope(unresolved=True) if require_match and not topic_starts else None
+        return (
+            ArticleScope(unresolved=True)
+            if require_match and not topic_starts
+            else None
+        )
     key = _title_key(reference)
     matches = {record_id for record_id, title in titles if _title_key(title) == key}
-    return ArticleScope(tuple(matches)) if len(matches) == 1 else ArticleScope(unresolved=True)
+    return (
+        ArticleScope(tuple(matches))
+        if len(matches) == 1
+        else ArticleScope(unresolved=True)
+    )

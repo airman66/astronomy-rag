@@ -14,7 +14,9 @@ class AssistantRetrievalTests(unittest.TestCase):
 
     def test_canonical_definition_survives_a_non_definition_hit(self):
         hit = {"record_id": "term:1", "section_id": "section_4"}
-        with patch.object(retrieval, "search_with_mode", return_value=([hit], "lexical")):
+        with patch.object(
+            retrieval, "search_with_mode", return_value=([hit], "lexical")
+        ):
             fragments = retrieval.evidence_for("Что такое звезда?", "ru")
         self.assertEqual(fragments["e1"].section["id"], "definition")
         self.assertEqual(fragments["e1"].canonical_definition, "Горячая звезда.")
@@ -25,9 +27,44 @@ class AssistantRetrievalTests(unittest.TestCase):
             {"record_id": "term:1", "section_id": "definition", "chunk_id": "term-1"},
         ]
         with patch.object(retrieval, "search_with_mode", return_value=(hits, "hybrid")):
-            fragments = retrieval.evidence_for("Use the glossary to explain a star.", "ru")
+            fragments = retrieval.evidence_for(
+                "Use the glossary to explain a star.", "ru"
+            )
         self.assertEqual([item.record["id"] for item in fragments.values()], ["term:1"])
         self.assertEqual([item.kind for item in fragments.values()], ["term"])
+
+    def test_quoted_glossary_title_is_pinned_before_hybrid_search(self):
+        with patch.object(retrieval, "search_with_mode", return_value=([], "hybrid")):
+            fragments = retrieval.evidence_for(
+                "Explain “A-type Star” using the glossary.", "en"
+            )
+
+        self.assertEqual(list(fragments.values())[0].record["id"], "term:1")
+        self.assertEqual(list(fragments.values())[0].section["id"], "definition")
+
+    def test_explicit_page_hint_is_pinned_inside_requested_article(self):
+        article_id = "article:sample"
+        article = {
+            "id": article_id,
+            "sections": [
+                {"id": "page-1", "type": "article_body"},
+                {"id": "page-2", "type": "article_body"},
+            ],
+        }
+        scope = ArticleScope((article_id,))
+        with (
+            patch.object(retrieval, "search_with_mode", return_value=([], "hybrid")),
+            patch.object(storage, "get_article", return_value=article),
+            patch.object(storage, "lexical_search", return_value=[]),
+        ):
+            selected = retrieval._scoped_hits(
+                [],
+                "From PDF “Sample report”, section page-2: what does it state?",
+                "en",
+                scope,
+            )
+
+        self.assertEqual(selected[0]["section_id"], "page-2")
 
     def test_context_applies_fragment_and_character_limits(self):
         record = storage.get_term(1)
@@ -40,39 +77,63 @@ class AssistantRetrievalTests(unittest.TestCase):
         for size, expected in ((80, 8), (1300, 7)):
             with self.subTest(size=size):
                 for hit in hits:
-                    record["locales"]["ru"]["blocks"][hit["section_id"]] = {"body": "а" * size}
+                    record["locales"]["ru"]["blocks"][hit["section_id"]] = {
+                        "body": "а" * size
+                    }
                 with (
-                    patch.object(retrieval, "search_with_mode", return_value=(hits, "hybrid")),
+                    patch.object(
+                        retrieval, "search_with_mode", return_value=(hits, "hybrid")
+                    ),
                     patch.object(storage, "get_term", return_value=record),
                 ):
                     fragments = retrieval.evidence_for("Как светят звёзды?", "ru")
-                self.assertEqual(list(fragments), [f"e{i}" for i in range(1, expected + 1)])
+                self.assertEqual(
+                    list(fragments), [f"e{i}" for i in range(1, expected + 1)]
+                )
                 self.assertLessEqual(
-                    sum(len(item.text) + len(item.title) + len(item.heading) for item in fragments.values()), 8500,
+                    sum(
+                        len(item.text) + len(item.title) + len(item.heading)
+                        for item in fragments.values()
+                    ),
+                    8500,
                 )
 
-    def test_article_context_keeps_a_glossary_fragment_when_article_passages_fill_the_budget(self):
+    def test_article_context_keeps_a_glossary_fragment_when_article_passages_fill_the_budget(
+        self,
+    ):
         term = storage.get_term(1)
         assert term is not None
         term["locales"]["ru"]["blocks"]["definition"]["body"] = "звезда " * 180
         article_id = "article:sample"
         pages = [f"page-{i}" for i in range(1, 4)]
         article = {
-            "id": article_id, "review": {"status": "reviewed"},
+            "id": article_id,
+            "review": {"status": "reviewed"},
             "sections": [{"id": page, "type": "article_body"} for page in pages],
-            "locales": {"ru": {"title": "Статья", "blocks": {
-                page: {"body": "текст " * 425} for page in pages
-            }}},
+            "locales": {
+                "ru": {
+                    "title": "Статья",
+                    "blocks": {page: {"body": "текст " * 425} for page in pages},
+                }
+            },
         }
         article_hits = [{"record_id": article_id, "section_id": page} for page in pages]
         hits = [*article_hits, {"record_id": "term:1", "section_id": "definition"}]
         with (
             patch.object(retrieval, "search_with_mode", return_value=(hits, "hybrid")),
-            patch.object(storage, "get_record", side_effect={article_id: article, "term:1": term}.__getitem__),
+            patch.object(
+                storage,
+                "get_record",
+                side_effect={article_id: article, "term:1": term}.__getitem__,
+            ),
             patch.object(storage, "lexical_search", return_value=article_hits),
         ):
-            fragments = retrieval.evidence_for("Есть статья о звезде?", "ru", prefer_article=True)
-        self.assertEqual([item.kind for item in fragments.values()], ["article", "term", "article"])
+            fragments = retrieval.evidence_for(
+                "Есть статья о звезде?", "ru", prefer_article=True
+            )
+        self.assertEqual(
+            [item.kind for item in fragments.values()], ["article", "term", "article"]
+        )
         self.assertEqual(fragments["e1"].section["id"], "page-1")
 
     def test_article_mode_preserves_semantic_chunk_order_before_packing(self):
@@ -81,15 +142,12 @@ class AssistantRetrievalTests(unittest.TestCase):
         article = {
             "id": article_id,
             "review": {"status": "reviewed"},
-            "sections": [
-                {"id": page, "type": "article_body"} for page in pages
-            ],
+            "sections": [{"id": page, "type": "article_body"} for page in pages],
             "locales": {
                 "en": {
                     "title": "Sample",
                     "blocks": {
-                        page: {"body": f"Evidence from {page}."}
-                        for page in pages
+                        page: {"body": f"Evidence from {page}."} for page in pages
                     },
                 }
             },
@@ -116,9 +174,7 @@ class AssistantRetrievalTests(unittest.TestCase):
                 "Use the article to explain this", "en", prefer_article=True
             )
 
-        self.assertEqual(
-            [item.section["id"] for item in fragments.values()], pages
-        )
+        self.assertEqual([item.section["id"] for item in fragments.values()], pages)
 
     def test_retrieval_preserves_the_exact_chunk_and_ignores_activities(self):
         record = storage.get_term(1)
@@ -127,17 +183,30 @@ class AssistantRetrievalTests(unittest.TestCase):
             ("spectra", "Spectra", "Ранний абзац. Поздний найденный фрагмент."),
             ("activities", "Educational activities", "Учебные активности."),
         ):
-            record["sections"].append({"id": key, "type": "source_block", "heading": heading})
+            record["sections"].append(
+                {"id": key, "type": "source_block", "heading": heading}
+            )
             record["locales"]["ru"]["blocks"][key] = {"heading": heading, "body": body}
-        hit = {"record_id": "term:1", "section_id": "spectra", "chunk_id": "late",
-               "evidence_text": "Поздний найденный фрагмент."}
+        hit = {
+            "record_id": "term:1",
+            "section_id": "spectra",
+            "chunk_id": "late",
+            "evidence_text": "Поздний найденный фрагмент.",
+        }
         activities = {"record_id": "term:1", "section_id": "activities"}
         with (
-            patch.object(retrieval, "search_with_mode", return_value=([activities, hit], "hybrid")),
+            patch.object(
+                retrieval,
+                "search_with_mode",
+                return_value=([activities, hit], "hybrid"),
+            ),
             patch.object(storage, "get_term", return_value=record),
         ):
             fragments = retrieval.evidence_for("Почему голубой свет?", "ru")
-        self.assertEqual([item.section["id"] for item in fragments.values()], ["definition", "spectra"])
+        self.assertEqual(
+            [item.section["id"] for item in fragments.values()],
+            ["definition", "spectra"],
+        )
         self.assertEqual(fragments["e2"].text, hit["evidence_text"])
         self.assertEqual(fragments["e2"].chunk_id, "late")
 
@@ -147,15 +216,21 @@ class AssistantRetrievalTests(unittest.TestCase):
         first_title = "Citizen Science: Mini-Review"
         second_title = "Astronomy education with authentic data: Mini-Review"
         question = (
-            f'Compare “{first_title}” with “{second_title}”. '
+            f"Compare “{first_title}” with “{second_title}”. "
             "What do Zooniverse volunteers do at scale and what kind of data access "
             "does NITARP give teachers?"
         )
         scope = ArticleScope(
             (first_id, second_id),
             title_spans=(
-                (question.index(first_title), question.index(first_title) + len(first_title)),
-                (question.index(second_title), question.index(second_title) + len(second_title)),
+                (
+                    question.index(first_title),
+                    question.index(first_title) + len(first_title),
+                ),
+                (
+                    question.index(second_title),
+                    question.index(second_title) + len(second_title),
+                ),
             ),
         )
         calls = []
@@ -180,10 +255,20 @@ class AssistantRetrievalTests(unittest.TestCase):
         ):
             selected = retrieval._scoped_hits([], question, "en", scope)
 
-        self.assertIn((first_id, "scale"), [(hit["record_id"], hit["section_id"]) for hit in selected])
-        self.assertIn((second_id, "teacher-access"), [(hit["record_id"], hit["section_id"]) for hit in selected])
-        first_queries = [query.casefold() for query, record_id in calls if record_id == first_id]
-        second_queries = [query.casefold() for query, record_id in calls if record_id == second_id]
+        self.assertIn(
+            (first_id, "scale"),
+            [(hit["record_id"], hit["section_id"]) for hit in selected],
+        )
+        self.assertIn(
+            (second_id, "teacher-access"),
+            [(hit["record_id"], hit["section_id"]) for hit in selected],
+        )
+        first_queries = [
+            query.casefold() for query, record_id in calls if record_id == first_id
+        ]
+        second_queries = [
+            query.casefold() for query, record_id in calls if record_id == second_id
+        ]
         self.assertTrue(any("zooniverse" in query for query in first_queries))
         self.assertTrue(any("nitarp" in query for query in second_queries))
         self.assertTrue(all(first_title.casefold() not in query for query, _ in calls))
@@ -193,8 +278,14 @@ class AssistantRetrievalTests(unittest.TestCase):
 
     def test_scoped_chunk_overlap_prefers_distinctive_query_terms(self):
         chunks = [
-            {"chunk_id": "target", "evidence_text": "Provide multiple means of representation through different perception channels."},
-            {"chunk_id": "neighbor", "evidence_text": "Provide multiple means for taking action and expression."},
+            {
+                "chunk_id": "target",
+                "evidence_text": "Provide multiple means of representation through different perception channels.",
+            },
+            {
+                "chunk_id": "neighbor",
+                "evidence_text": "Provide multiple means for taking action and expression.",
+            },
         ]
         scores = retrieval._chunk_overlap_scores(
             "why recommend several means of representation even for the same lesson content",
@@ -205,12 +296,20 @@ class AssistantRetrievalTests(unittest.TestCase):
         count_question_scores = retrieval._chunk_overlap_scores(
             "which two images does Mike Simmons cite as examples",
             [
-                {"chunk_id": "photos", "evidence_text": "Two images show photographs taken by Apollo and Voyager."},
-                {"chunk_id": "speaker", "evidence_text": "Speaker Mike Simmons describes the overview effect."},
+                {
+                    "chunk_id": "photos",
+                    "evidence_text": "Two images show photographs taken by Apollo and Voyager.",
+                },
+                {
+                    "chunk_id": "speaker",
+                    "evidence_text": "Speaker Mike Simmons describes the overview effect.",
+                },
             ],
             "en",
         )
-        self.assertGreater(count_question_scores["photos"], count_question_scores["speaker"])
+        self.assertGreater(
+            count_question_scores["photos"], count_question_scores["speaker"]
+        )
 
     def test_scoped_queries_expand_common_education_and_equipment_terms(self):
         self.assertIn(
@@ -245,7 +344,12 @@ class AssistantRetrievalTests(unittest.TestCase):
         canonical = "Первый абзац.\n\n" + ("Второй абзац. " * 160).strip()
         record["sections"].append(section)
         record["locales"]["ru"]["blocks"]["spectra"] = {"body": canonical}
-        hit = {"record_id": "term:1", "section_id": "spectra", "chunk_id": "long", "evidence_text": canonical}
+        hit = {
+            "record_id": "term:1",
+            "section_id": "spectra",
+            "chunk_id": "long",
+            "evidence_text": canonical,
+        }
         with (
             patch.object(retrieval, "search_with_mode", return_value=([hit], "hybrid")),
             patch.object(storage, "get_term", return_value=record),
@@ -258,8 +362,16 @@ class AssistantRetrievalTests(unittest.TestCase):
         record = storage.get_term(1)
         assert record is not None
         record["illustration"] = {"url": "/api/v1/terms/1/illustration"}
-        section = {"id": "media:example", "type": "caption", "media_ids": ["media:example"]}
-        with patch.object(storage, "get_illustration", side_effect=AssertionError("caption uses source media")):
+        section = {
+            "id": "media:example",
+            "type": "caption",
+            "media_ids": ["media:example"],
+        }
+        with patch.object(
+            storage,
+            "get_illustration",
+            side_effect=AssertionError("caption uses source media"),
+        ):
             image = retrieval.image_for(record, section, "ru")
         assert image is not None
         self.assertEqual(image["url"], "/api/v1/media/media:example/file?locale=ru")
@@ -268,13 +380,23 @@ class AssistantRetrievalTests(unittest.TestCase):
 
     def test_page_hint_provides_real_definition_without_lexical_matches(self):
         with patch.object(retrieval, "search_with_mode", return_value=([], "lexical")):
-            fragments = retrieval.evidence_for("Объясни это", "ru", context_record_id="term:1")
+            fragments = retrieval.evidence_for(
+                "Объясни это", "ru", context_record_id="term:1"
+            )
         self.assertEqual(list(fragments), ["e1"])
         self.assertEqual(fragments["e1"].record["id"], "term:1")
         self.assertEqual(fragments["e1"].canonical_definition, "Горячая звезда.")
 
     def test_invalid_or_missing_page_hint_is_not_used_as_evidence(self):
         with patch.object(retrieval, "search_with_mode", return_value=([], "lexical")):
-            for invalid in ("term:999999999999999999999", "article:../../secret", "term:xyz", "article:missing"):
+            for invalid in (
+                "term:999999999999999999999",
+                "article:../../secret",
+                "term:xyz",
+                "article:missing",
+            ):
                 with self.subTest(hint=invalid):
-                    self.assertEqual(retrieval.evidence_for("this", "en", context_record_id=invalid), {})
+                    self.assertEqual(
+                        retrieval.evidence_for("this", "en", context_record_id=invalid),
+                        {},
+                    )
