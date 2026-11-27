@@ -2,6 +2,7 @@ import unittest
 from unittest.mock import patch
 
 from app.assistant import retrieval
+from app.assistant.source_policy import ArticleScope
 from app.catalog import storage
 from tests.support.catalog import seed_star, use_catalog
 
@@ -17,6 +18,16 @@ class AssistantRetrievalTests(unittest.TestCase):
             fragments = retrieval.evidence_for("Что такое звезда?", "ru")
         self.assertEqual(fragments["e1"].section["id"], "definition")
         self.assertEqual(fragments["e1"].canonical_definition, "Горячая звезда.")
+
+    def test_explicit_glossary_request_filters_to_prioritized_definitions(self):
+        hits = [
+            {"record_id": "article:example", "section_id": "page-1"},
+            {"record_id": "term:1", "section_id": "definition", "chunk_id": "term-1"},
+        ]
+        with patch.object(retrieval, "search_with_mode", return_value=(hits, "hybrid")):
+            fragments = retrieval.evidence_for("Use the glossary to explain a star.", "ru")
+        self.assertEqual([item.record["id"] for item in fragments.values()], ["term:1"])
+        self.assertEqual([item.kind for item in fragments.values()], ["term"])
 
     def test_context_applies_fragment_and_character_limits(self):
         record = storage.get_term(1)
@@ -64,6 +75,51 @@ class AssistantRetrievalTests(unittest.TestCase):
         self.assertEqual([item.kind for item in fragments.values()], ["article", "term", "article"])
         self.assertEqual(fragments["e1"].section["id"], "page-1")
 
+    def test_article_mode_preserves_semantic_chunk_order_before_packing(self):
+        article_id = "article:sample"
+        pages = [f"page-{i}" for i in range(1, 4)]
+        article = {
+            "id": article_id,
+            "review": {"status": "reviewed"},
+            "sections": [
+                {"id": page, "type": "article_body"} for page in pages
+            ],
+            "locales": {
+                "en": {
+                    "title": "Sample",
+                    "blocks": {
+                        page: {"body": f"Evidence from {page}."}
+                        for page in pages
+                    },
+                }
+            },
+        }
+        hits = [
+            {
+                "record_id": article_id,
+                "section_id": page,
+                "chunk_id": page,
+                "evidence_text": f"Evidence from {page}.",
+            }
+            for page in pages
+        ]
+        with (
+            patch.object(retrieval, "search_with_mode", return_value=(hits, "hybrid")),
+            patch.object(storage, "get_record", return_value=article),
+            patch.object(
+                storage,
+                "lexical_search",
+                return_value=[hits[2], hits[1], hits[0]],
+            ),
+        ):
+            fragments = retrieval.evidence_for(
+                "Use the article to explain this", "en", prefer_article=True
+            )
+
+        self.assertEqual(
+            [item.section["id"] for item in fragments.values()], pages
+        )
+
     def test_retrieval_preserves_the_exact_chunk_and_ignores_activities(self):
         record = storage.get_term(1)
         assert record is not None
@@ -84,6 +140,95 @@ class AssistantRetrievalTests(unittest.TestCase):
         self.assertEqual([item.section["id"] for item in fragments.values()], ["definition", "spectra"])
         self.assertEqual(fragments["e2"].text, hit["evidence_text"])
         self.assertEqual(fragments["e2"].chunk_id, "late")
+
+    def test_named_comparison_searches_each_question_clause_within_each_article(self):
+        first_id = "article:citizen-science"
+        second_id = "article:authentic-data"
+        first_title = "Citizen Science: Mini-Review"
+        second_title = "Astronomy education with authentic data: Mini-Review"
+        question = (
+            f'Compare “{first_title}” with “{second_title}”. '
+            "What do Zooniverse volunteers do at scale and what kind of data access "
+            "does NITARP give teachers?"
+        )
+        scope = ArticleScope(
+            (first_id, second_id),
+            title_spans=(
+                (question.index(first_title), question.index(first_title) + len(first_title)),
+                (question.index(second_title), question.index(second_title) + len(second_title)),
+            ),
+        )
+        calls = []
+        subqueries = []
+
+        def local_search(query, locale, limit, *, record_id=None):
+            calls.append((query, record_id))
+            lowered = query.casefold()
+            if record_id == first_id and "zooniverse" in lowered:
+                return [{"record_id": first_id, "section_id": "scale"}]
+            if record_id == second_id and "nitarp" in lowered:
+                return [{"record_id": second_id, "section_id": "teacher-access"}]
+            return []
+
+        def semantic_search(query, locale, limit=80, **kwargs):
+            subqueries.append(query)
+            return [], "hybrid"
+
+        with (
+            patch.object(storage, "lexical_search", side_effect=local_search),
+            patch.object(retrieval, "search_with_mode", side_effect=semantic_search),
+        ):
+            selected = retrieval._scoped_hits([], question, "en", scope)
+
+        self.assertIn((first_id, "scale"), [(hit["record_id"], hit["section_id"]) for hit in selected])
+        self.assertIn((second_id, "teacher-access"), [(hit["record_id"], hit["section_id"]) for hit in selected])
+        first_queries = [query.casefold() for query, record_id in calls if record_id == first_id]
+        second_queries = [query.casefold() for query, record_id in calls if record_id == second_id]
+        self.assertTrue(any("zooniverse" in query for query in first_queries))
+        self.assertTrue(any("nitarp" in query for query in second_queries))
+        self.assertTrue(all(first_title.casefold() not in query for query, _ in calls))
+        self.assertTrue(all(second_title.casefold() not in query for query, _ in calls))
+        self.assertTrue(any("zooniverse" in query.casefold() for query in subqueries))
+        self.assertTrue(any("nitarp" in query.casefold() for query in subqueries))
+
+    def test_scoped_chunk_overlap_prefers_distinctive_query_terms(self):
+        chunks = [
+            {"chunk_id": "target", "evidence_text": "Provide multiple means of representation through different perception channels."},
+            {"chunk_id": "neighbor", "evidence_text": "Provide multiple means for taking action and expression."},
+        ]
+        scores = retrieval._chunk_overlap_scores(
+            "why recommend several means of representation even for the same lesson content",
+            chunks,
+            "en",
+        )
+        self.assertGreater(scores["target"], scores["neighbor"])
+        count_question_scores = retrieval._chunk_overlap_scores(
+            "which two images does Mike Simmons cite as examples",
+            [
+                {"chunk_id": "photos", "evidence_text": "Two images show photographs taken by Apollo and Voyager."},
+                {"chunk_id": "speaker", "evidence_text": "Speaker Mike Simmons describes the overview effect."},
+            ],
+            "en",
+        )
+        self.assertGreater(count_question_scores["photos"], count_question_scores["speaker"])
+
+    def test_scoped_queries_expand_common_education_and_equipment_terms(self):
+        self.assertIn(
+            "perception channels",
+            retrieval._expand_scoped_query("why use multiple means of representation"),
+        )
+        self.assertIn(
+            "оборудование телескоп камера",
+            retrieval._expand_scoped_query("какая аппаратура нужна для изображений"),
+        )
+        self.assertIn(
+            "online data archive",
+            retrieval._expand_scoped_query("what kind of data access do teachers get"),
+        )
+        self.assertIn(
+            "изменение восприятия",
+            retrieval._expand_scoped_query("какие снимки показывают смену перспективы"),
+        )
 
     def test_assistant_can_show_record_image_when_definition_has_no_media(self):
         record = storage.get_term(1)

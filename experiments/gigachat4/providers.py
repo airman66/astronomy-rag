@@ -3,7 +3,7 @@
 import json
 import os
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 
@@ -18,6 +18,7 @@ URLS = {
     GIGACHAT: "https://foundation-models.api.cloud.ru/v1/chat/completions",
 }
 KEYS = {DEEPSEEK: "DEEPSEEK_API_KEY", GIGACHAT: "CLOUD_RU_API_KEY"}
+DeepSeekProfile = Literal["production", "low", "max"]
 
 
 @dataclass(frozen=True)
@@ -25,25 +26,31 @@ class Candidate:
     name: str
     max_tokens: int
     api_key: str = field(repr=False)
+    deepseek_profile: DeepSeekProfile = "max"
 
     @classmethod
-    def from_env(cls, name: str, max_tokens: int) -> "Candidate":
+    def from_env(
+        cls, name: str, max_tokens: int, deepseek_profile: DeepSeekProfile = "max",
+    ) -> "Candidate":
         if not (key := os.getenv(KEYS[name])):
             raise SystemExit(f"Missing {KEYS[name]}")
-        return cls(name, max_tokens, key)
+        return cls(name, max_tokens, key, deepseek_profile)
 
     def configuration(self) -> dict[str, Any]:
-        options = (
-            {
-                "thinking": {"type": "enabled"},
-                "reasoning_effort": "max",
-            }
-            if self.name == DEEPSEEK
-            else {
+        if self.name == DEEPSEEK:
+            options = (
+                {"thinking": {"type": "disabled"}}
+                if self.deepseek_profile == "production"
+                else {
+                    "thinking": {"type": "enabled"},
+                    "reasoning_effort": self.deepseek_profile,
+                }
+            )
+        else:
+            options = {
                 "reasoning_effort": "high",
                 "provider": {"sort": "price"},
             }
-        )
         return {
             "model": MODELS[self.name],
             "max_tokens": self.max_tokens,

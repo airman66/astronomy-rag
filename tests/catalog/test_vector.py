@@ -31,6 +31,19 @@ class RankFusionTests(unittest.TestCase):
         self.assertEqual(mode, "hybrid")
         self.assertEqual([row["chunk_id"] for row in results], ["agreed", "first"])
 
+    def test_preserving_chunks_keeps_multiple_passages_from_one_section(self):
+        semantic = [
+            {"record_id": "article:sample", "section_id": "page-4", "chunk_id": "first", "evidence_text": "First passage"},
+            {"record_id": "article:sample", "section_id": "page-4", "chunk_id": "second", "evidence_text": "Second passage"},
+        ]
+        with (
+            patch.object(search.storage, "lexical_search_snapshot", return_value=([], "test-corpus")),
+            patch.object(vector, "search", return_value=semantic),
+        ):
+            results, mode = search.search_with_mode("representation", "en", preserve_chunks=True)
+        self.assertEqual(mode, "hybrid")
+        self.assertEqual([row["chunk_id"] for row in results], ["first", "second"])
+
 
 @requires_faiss
 class CorpusSnapshotTests(unittest.TestCase):

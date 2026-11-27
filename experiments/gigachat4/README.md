@@ -26,7 +26,11 @@ python -m experiments.gigachat4.grade audit --out "$out"
 python -m experiments.gigachat4.grade judge --out "$out" --manual "$out/manual-review.json"
 ```
 
+Для отдельного закрытого набора укажи внешние `--questions PATH` при `freeze` и `run`, а при `audit`/`judge` дополнительно `--rubric PATH`. Файлы остаются вне репозитория; хэш вопросов сохраняется в provenance замороженного входа.
+
 `run --provider deepseek` или `run --provider gigachat` продолжает одну сторону пары. С `--partial` аудит берёт дописанные строки текущего прогона. Codex сохраняет оценки в `manual-review.json`. Файл содержит `reviewer`, `rubric_sha256` и `grades` по ID из `blind-packet.json`, по одному `answer_sha256` и объекту `grade` на ответ. Команда `judge` проверяет хэши и полный охват, затем строит `report.json`.
+
+Профиль DeepSeek по умолчанию — исторический Max с включённым reasoning. Чтобы снять текущую боевую конфигурацию на тех же замороженных входах, используй отдельный каталог прогона и флаги `--provider deepseek --deepseek-profile production --max-tokens 768`; запрос отправится с `thinking: disabled`. Профиль `low` включает reasoning с `reasoning_effort: low` для последующего сравнения.
 
 ## GigaChat 4 708B
 

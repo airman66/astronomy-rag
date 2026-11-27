@@ -1,0 +1,403 @@
+{
+  "schema_version": 1,
+  "rubric": [
+    {
+      "id": "dev001",
+      "category": "definition",
+      "mode": "term",
+      "coverage": "complete",
+      "facts": [
+        {
+          "claim": "Световой год — единица расстояния: путь, который свет проходит в вакууме за один год.",
+          "sources": [
+            {
+              "source": "term:178#definition"
+            }
+          ]
+        }
+      ],
+      "source_kind": "term"
+    },
+    {
+      "id": "dev002",
+      "category": "definition",
+      "mode": "term",
+      "coverage": "complete",
+      "facts": [
+        {
+          "claim": "A light-year is a unit of distance: the distance light travels in vacuum in one year.",
+          "sources": [
+            {
+              "source": "term:178#definition"
+            }
+          ]
+        }
+      ],
+      "source_kind": "term"
+    },
+    {
+      "id": "dev003",
+      "category": "definition",
+      "mode": "term",
+      "coverage": "complete",
+      "facts": [
+        {
+          "claim": "Полное солнечное затмение происходит, когда Луна полностью закрывает диск Солнца при наблюдении с Земли.",
+          "sources": [
+            {
+              "source": "term:365#definition"
+            }
+          ]
+        }
+      ],
+      "source_kind": "term"
+    },
+    {
+      "id": "dev004",
+      "category": "definition",
+      "mode": "term",
+      "coverage": "complete",
+      "facts": [
+        {
+          "claim": "A total solar eclipse occurs when the Moon completely covers the Sun’s disk as seen from Earth.",
+          "sources": [
+            {
+              "source": "term:365#definition"
+            }
+          ]
+        }
+      ],
+      "source_kind": "term"
+    },
+    {
+      "id": "dev005",
+      "category": "definition",
+      "mode": "term",
+      "coverage": "complete",
+      "facts": [
+        {
+          "claim": "Тёмная материя — предполагаемая форма материи с массой, которая прозрачна и не излучает свет; о ней судят по гравитационным эффектам.",
+          "sources": [
+            {
+              "source": "term:76#definition"
+            }
+          ]
+        }
+      ],
+      "source_kind": "term"
+    },
+    {
+      "id": "dev006",
+      "category": "definition",
+      "mode": "term",
+      "coverage": "complete",
+      "facts": [
+        {
+          "claim": "Dark matter is a proposed, massive form of matter that is transparent and emits no light; its presence is inferred from gravitational effects.",
+          "sources": [
+            {
+              "source": "term:76#definition"
+            }
+          ]
+        }
+      ],
+      "source_kind": "term"
+    },
+    {
+      "id": "dev007",
+      "category": "multi_part",
+      "mode": "explain",
+      "coverage": "complete",
+      "facts": [
+        {
+          "claim": "При приближении кометы к Солнцу лёд сублимирует, газ и пыль образуют кому и хвосты.",
+          "sources": [
+            {
+              "source": "term:62#definition"
+            },
+            {
+              "source": "term:64#definition"
+            }
+          ]
+        },
+        {
+          "claim": "Пылевой хвост обычно изогнут и отражает солнечный свет; ионный хвост голубоватый и направлен от Солнца после ионизации газа солнечным ветром.",
+          "sources": [
+            {
+              "source": "term:64#definition"
+            }
+          ]
+        }
+      ],
+      "source_kind": "term"
+    },
+    {
+      "id": "dev008",
+      "category": "multi_part",
+      "mode": "explain",
+      "coverage": "complete",
+      "facts": [
+        {
+          "claim": "У поверхности Земли гравитация притягивает объекты к её центру.",
+          "sources": [
+            {
+              "source": "term:135#definition"
+            }
+          ]
+        },
+        {
+          "claim": "Вес — это действующая вниз сила притяжения; на другой планете масса тела останется прежней, а вес изменится.",
+          "sources": [
+            {
+              "source": "term:385#definition"
+            }
+          ]
+        }
+      ],
+      "source_kind": "term"
+    },
+    {
+      "id": "dev009",
+      "category": "multi_part",
+      "mode": "explain",
+      "coverage": "complete",
+      "facts": [
+        {
+          "claim": "Near the Sun, cometary ice sublimates; gas and dust form the coma and tails.",
+          "sources": [
+            {
+              "source": "term:62#definition"
+            },
+            {
+              "source": "term:64#definition"
+            }
+          ]
+        },
+        {
+          "claim": "The dust tail is curved and reflects sunlight; the ion tail is bluish and points away from the Sun after gas is ionized by the solar wind.",
+          "sources": [
+            {
+              "source": "term:64#definition"
+            }
+          ]
+        }
+      ],
+      "source_kind": "term"
+    },
+    {
+      "id": "dev010",
+      "category": "multi_part",
+      "mode": "explain",
+      "coverage": "complete",
+      "facts": [
+        {
+          "claim": "On or near Earth, gravity pulls objects toward Earth’s center.",
+          "sources": [
+            {
+              "source": "term:135#definition"
+            }
+          ]
+        },
+        {
+          "claim": "Weight is the downward gravitational force on an object; an object keeps the same mass on another planet but has a different weight.",
+          "sources": [
+            {
+              "source": "term:385#definition"
+            }
+          ]
+        }
+      ],
+      "source_kind": "term"
+    },
+    {
+      "id": "dev011",
+      "category": "article",
+      "mode": "article",
+      "coverage": "complete",
+      "facts": [
+        {
+          "claim": "Science Gallery presents collaborations in which scientists and artists bring joint work to the public.",
+          "sources": [
+            {
+              "source": "article:oae-document-astronomyacrossdisciplinesandborders_mini_review#page-4",
+              "quote": "The Science Gallery network explores this exciting frontier where scientists and artists"
+            }
+          ]
+        }
+      ],
+      "source_kind": "article"
+    },
+    {
+      "id": "dev012",
+      "category": "article",
+      "mode": "article",
+      "coverage": "complete",
+      "facts": [
+        {
+          "claim": "Science Gallery показывает совместную работу учёных и художников, которые представляют её публике.",
+          "sources": [
+            {
+              "source": "article:oae-document-astronomyacrossdisciplinesandborders_mini_review#page-4",
+              "quote": "Сеть Science Gallery исследует эту область. Учёные и художники вместе представляют публике"
+            }
+          ]
+        }
+      ],
+      "source_kind": "article"
+    },
+    {
+      "id": "dev013",
+      "category": "article",
+      "mode": "article",
+      "coverage": "complete",
+      "facts": [
+        {
+          "claim": "During the first four weeks, students record the time and position of four sunsets or sunrises.",
+          "sources": [
+            {
+              "source": "article:oae-document-nakedeyeastronomy_mini_review#page-6",
+              "quote": "observe the position and time of four sunsets (or sunrises), 2) four"
+            }
+          ]
+        }
+      ],
+      "source_kind": "article"
+    },
+    {
+      "id": "dev014",
+      "category": "article",
+      "mode": "article",
+      "coverage": "complete",
+      "facts": [
+        {
+          "claim": "В первые четыре недели ученики записывают время и положение Солнца при четырёх закатах или восходах.",
+          "sources": [
+            {
+              "source": "article:oae-document-nakedeyeastronomy_mini_review#page-6",
+              "quote": "записать время и положение Солнца при четырёх закатах или восходах, четырежды наблюдать"
+            }
+          ]
+        }
+      ],
+      "source_kind": "article"
+    },
+    {
+      "id": "dev015",
+      "category": "article",
+      "mode": "article",
+      "coverage": "complete",
+      "facts": [
+        {
+          "claim": "The team competition combines students from different countries and has them work together like a research group.",
+          "sources": [
+            {
+              "source": "article:oae-document-studentcompetitions_mini_review#page-6",
+              "quote": "The team competition mixes students from different countries, encouraging them to work"
+            }
+          ]
+        }
+      ],
+      "source_kind": "article"
+    },
+    {
+      "id": "dev016",
+      "category": "article",
+      "mode": "article",
+      "coverage": "complete",
+      "facts": [
+        {
+          "claim": "Командный тур объединяет школьников из разных стран: они решают задачи вместе, как исследовательская группа.",
+          "sources": [
+            {
+              "source": "article:oae-document-studentcompetitions_mini_review#page-6",
+              "quote": "школьники из разных стран решают задачи вместе, как в исследовательской группе. Задания"
+            }
+          ]
+        }
+      ],
+      "source_kind": "article"
+    },
+    {
+      "id": "dev017",
+      "category": "article",
+      "mode": "article",
+      "coverage": "complete",
+      "facts": [
+        {
+          "claim": "The four Ps of creative learning are Projects, Peers, Passion, and Play.",
+          "sources": [
+            {
+              "source": "article:oae-document-teachingmethods_mini_review#page-4",
+              "quote": "Projects, Peers, Passion and Play. Despite being quite simple ideas, applying them"
+            }
+          ]
+        }
+      ],
+      "source_kind": "article"
+    },
+    {
+      "id": "dev018",
+      "category": "article",
+      "mode": "article",
+      "coverage": "complete",
+      "facts": [
+        {
+          "claim": "Четыре P творческого обучения — проекты, сотрудничество со сверстниками, увлечённость и игра.",
+          "sources": [
+            {
+              "source": "article:oae-document-teachingmethods_mini_review#page-4",
+              "quote": "проекты, сотрудничество со сверстниками, увлечённость и игра (Projects, Peers, Passion, Play). Идеи"
+            }
+          ]
+        }
+      ],
+      "source_kind": "article"
+    },
+    {
+      "id": "dev019",
+      "category": "calculation",
+      "mode": "explain",
+      "coverage": "complete",
+      "facts": [
+        {
+          "claim": "One parsec corresponds to an annual parallax of one arcsecond, so 0.25 arcseconds corresponds to 4 parsecs.",
+          "sources": [
+            {
+              "source": "term:10#definition",
+              "quote": "for a star at a distance of one parsec from Earth, the annual parallax angle amounts to one arc second"
+            },
+            {
+              "source": "term:238#definition",
+              "quote": "The distance in parsecs is one divided by the parallax angle in arcseconds."
+            }
+          ]
+        }
+      ],
+      "source_kind": "term",
+      "note": "Calculation check: d(pc)=1/p(arcsec); 1/0.25=4 pc."
+    },
+    {
+      "id": "dev020",
+      "category": "calculation",
+      "mode": "explain",
+      "coverage": "complete",
+      "facts": [
+        {
+          "claim": "Один парсек соответствует параллаксу в одну угловую секунду, поэтому при 0,25 угловой секунды расстояние равно 4 парсекам.",
+          "sources": [
+            {
+              "source": "term:10#definition",
+              "quote": "у звезды на расстоянии одного парсека годичный параллакс составляет одну угловую секунду"
+            },
+            {
+              "source": "term:238#definition",
+              "quote": "расстояние в парсеках равно единице, деленной на угол параллакса в угловых секундах."
+            }
+          ]
+        }
+      ],
+      "source_kind": "term",
+      "note": "Расчётная проверка: d(пк)=1/p(угл. сек); 1/0,25=4 пк."
+    }
+  ]
+}

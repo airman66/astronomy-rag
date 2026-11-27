@@ -1,0 +1,125 @@
+{
+  "schema_version": 1,
+  "questions": [
+    {
+      "id": "dev001",
+      "locale": "ru",
+      "question": "Что такое световой год?",
+      "requested_mode": "term"
+    },
+    {
+      "id": "dev002",
+      "locale": "en",
+      "question": "What is a light-year?",
+      "requested_mode": "term"
+    },
+    {
+      "id": "dev003",
+      "locale": "ru",
+      "question": "Что такое полное солнечное затмение?",
+      "requested_mode": "term"
+    },
+    {
+      "id": "dev004",
+      "locale": "en",
+      "question": "What is a total solar eclipse?",
+      "requested_mode": "term"
+    },
+    {
+      "id": "dev005",
+      "locale": "ru",
+      "question": "Что такое тёмная материя?",
+      "requested_mode": "term"
+    },
+    {
+      "id": "dev006",
+      "locale": "en",
+      "question": "What is dark matter?",
+      "requested_mode": "term"
+    },
+    {
+      "id": "dev007",
+      "locale": "ru",
+      "question": "Почему у кометы появляется хвост? Чем отличаются пылевой и ионный хвосты?",
+      "requested_mode": "explain"
+    },
+    {
+      "id": "dev008",
+      "locale": "ru",
+      "question": "Как гравитация влияет на вес тела?",
+      "requested_mode": "explain"
+    },
+    {
+      "id": "dev009",
+      "locale": "en",
+      "question": "Why does a comet grow a tail? Compare its dust and ion tails.",
+      "requested_mode": "explain"
+    },
+    {
+      "id": "dev010",
+      "locale": "en",
+      "question": "How does gravity affect an object's weight?",
+      "requested_mode": "explain"
+    },
+    {
+      "id": "dev011",
+      "locale": "en",
+      "question": "What kind of interdisciplinary encounter does Brendan Owens use Science Gallery to illustrate?",
+      "requested_mode": "article"
+    },
+    {
+      "id": "dev012",
+      "locale": "ru",
+      "question": "Что показывает Брендан Оуэнс на примере сети Science Gallery?",
+      "requested_mode": "article"
+    },
+    {
+      "id": "dev013",
+      "locale": "en",
+      "question": "Which repeated sunset or sunrise observations does the naked-eye astronomy diary require early in the semester?",
+      "requested_mode": "article"
+    },
+    {
+      "id": "dev014",
+      "locale": "ru",
+      "question": "Что о закатах или восходах нужно записывать в первые недели дневника наблюдений невооружённым глазом?",
+      "requested_mode": "article"
+    },
+    {
+      "id": "dev015",
+      "locale": "en",
+      "question": "How are teams composed in the astronomy olympiad round described by the student competitions review?",
+      "requested_mode": "article"
+    },
+    {
+      "id": "dev016",
+      "locale": "ru",
+      "question": "Как формируют команды для тура астрономической олимпиады в обзоре ученических соревнований?",
+      "requested_mode": "article"
+    },
+    {
+      "id": "dev017",
+      "locale": "en",
+      "question": "What four elements of creative learning does Carmelo Presicce introduce for astronomy lessons?",
+      "requested_mode": "article"
+    },
+    {
+      "id": "dev018",
+      "locale": "ru",
+      "question": "Какие четыре составляющие творческого обучения выделяет Кармело Презичче на занятиях по астрономии?",
+      "requested_mode": "article"
+    },
+    {
+      "id": "dev019",
+      "locale": "en",
+      "question": "A star has an annual parallax of 0.25 arcseconds. Estimate its distance in parsecs.",
+      "requested_mode": "explain"
+    },
+    {
+      "id": "dev020",
+      "locale": "ru",
+      "question": "Годичный параллакс звезды равен 0,25 угловой секунды. Оцени расстояние до неё в парсеках.",
+      "requested_mode": "explain"
+    }
+  ]
+}

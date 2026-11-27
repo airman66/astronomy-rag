@@ -17,11 +17,11 @@ from pydantic import ValidationError
 from app.assistant.prompts import ANSWER_PROMPT, PROMPT_VERSION
 from app.assistant.retrieval import PACKING_VERSION
 from app.assistant.service import ModelReply, RequestMode, prepare_answer, render
-from app.assistant.source_policy import ArticleScope
+from app.assistant.source_policy import ArticleScope, SOURCE_POLICY_VERSION
 from app.catalog import storage
 from app.infra.config import load_env
 from app.infra.files import checksum, write_json
-from experiments.gigachat4.providers import DEEPSEEK, GIGACHAT, MODELS, Candidate
+from experiments.gigachat4.providers import DEEPSEEK, GIGACHAT, MODELS, Candidate, DeepSeekProfile
 from experiments.rag_ab.live import hydrate, run_batches
 from experiments.rag_ab.retrieval import PackedEvidence, evidence_row
 
@@ -48,6 +48,7 @@ def input_provenance() -> dict:
         "questions_sha256": checksum(QUESTIONS),
         "prompt_version": PROMPT_VERSION,
         "prompt_sha256": digest(ANSWER_PROMPT),
+        "source_policy_version": SOURCE_POLICY_VERSION,
         "packing_version": PACKING_VERSION,
         "corpus_sha256": storage.corpus_version(),
         "index_sha256": checksum(storage.DATA / "index" / "index-manifest.json"),
@@ -109,7 +110,10 @@ async def preflight(candidate: Candidate, http: httpx.AsyncClient) -> dict:
     if (
         "error" in outcome
         or outcome.get("finish_reason") != "stop"
-        or not outcome["reasoning_observed"]
+        or (
+            (candidate.name != DEEPSEEK or candidate.deepseek_profile != "production")
+            and not outcome["reasoning_observed"]
+        )
         or not observed_model
     ):
         raise SystemExit(
@@ -177,7 +181,8 @@ async def generate(
 
 
 async def run(
-    out: Path, names: list[str], max_tokens: int, timeout: int, concurrency: int
+    out: Path, names: list[str], max_tokens: int, timeout: int, concurrency: int,
+    deepseek_profile: DeepSeekProfile = "max",
 ) -> None:
     inputs = read_json(out / "inputs.json")
     if (
@@ -189,7 +194,10 @@ async def run(
         )
     inputs_sha = checksum(out / "inputs.json")
     snapshots = {row["id"]: row for row in inputs["inputs"]}
-    candidates = {name: Candidate.from_env(name, max_tokens) for name in names}
+    candidates = {
+        name: Candidate.from_env(name, max_tokens, deepseek_profile)
+        for name in names
+    }
     async with httpx.AsyncClient(
         timeout=httpx.Timeout(timeout, connect=10),
         transport=httpx.AsyncHTTPTransport(retries=0),
@@ -233,14 +241,25 @@ async def run(
 
 
 def main() -> None:
+    global QUESTIONS
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("freeze", "probe", "run"))
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--questions", type=Path, default=QUESTIONS)
     parser.add_argument("--provider", action="append", choices=tuple(MODELS))
     parser.add_argument("--max-tokens", type=int, default=8192)
+    parser.add_argument(
+        "--deepseek-profile",
+        choices=("production", "low", "max"),
+        default="max",
+        help="DeepSeek thinking profile; production disables thinking",
+    )
     parser.add_argument("--timeout", type=int, default=180)
     parser.add_argument("--concurrency", type=int, default=2)
     args = parser.parse_args()
+    QUESTIONS = args.questions.expanduser().resolve()
+    if not QUESTIONS.is_file():
+        parser.error(f"question file does not exist: {QUESTIONS}")
     if min(args.max_tokens, args.timeout, args.concurrency) <= 0:
         parser.error("token budget, timeout and concurrency must be positive")
     providers = list(dict.fromkeys(args.provider or [DEEPSEEK, GIGACHAT]))
@@ -252,7 +271,8 @@ def main() -> None:
             await freeze(args.out)
         elif args.action == "run":
             await run(
-                args.out, providers, args.max_tokens, args.timeout, args.concurrency
+                args.out, providers, args.max_tokens, args.timeout, args.concurrency,
+                args.deepseek_profile,
             )
         else:
             async with httpx.AsyncClient(timeout=args.timeout) as http:
@@ -260,7 +280,7 @@ def main() -> None:
                     print(
                         name,
                         await preflight(
-                            Candidate.from_env(name, args.max_tokens), http
+                            Candidate.from_env(name, args.max_tokens, args.deepseek_profile), http
                         ),
                     )
 

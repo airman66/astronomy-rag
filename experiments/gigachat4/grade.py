@@ -4,6 +4,7 @@ import argparse
 import fcntl
 import hashlib
 import json
+import re
 from collections import Counter
 from pathlib import Path
 from typing import Annotated
@@ -58,9 +59,13 @@ def indexed(rows: list[dict]) -> dict[str, dict]:
 
 
 def matches(item: dict, option: dict) -> bool:
-    return matches_source(item, option["source"]) and " ".join(
-        option.get("quote", "").split()
-    ) in " ".join(item["text"].split())
+    def normalize(text: str) -> str:
+        collapsed = " ".join(text.split())
+        return re.sub(r"(?<=\w)-\s+(?=\w)", "", collapsed)
+
+    return matches_source(item, option["source"]) and normalize(
+        option.get("quote", "")
+    ) in normalize(item["text"])
 
 
 def reference_key(item: dict) -> tuple[str, str, str | None]:
@@ -74,13 +79,20 @@ def validate_suite() -> tuple[dict[str, dict], dict[str, dict]]:
     rubrics = indexed(rubric_file["rubric"])
     if (question_file["schema_version"], rubric_file["schema_version"]) != (1, 1):
         raise ValueError("Unsupported dataset version")
-    if (
-        set(questions) != {f"q{i:03}" for i in range(1, 101)}
-        or questions.keys() != rubrics.keys()
-    ):
-        raise ValueError("Dataset and rubric must contain the same 100 IDs")
-    if Counter(row["locale"] for row in questions.values()) != {"ru": 50, "en": 50}:
-        raise ValueError("Dataset must contain 50 RU and 50 EN questions")
+    question_ids = frozenset(questions)
+    allowed_ids = {
+        frozenset(f"{prefix}{i:03}" for i in range(1, 101))
+        for prefix in ("q", "blind")
+    }
+    dev_ids = frozenset(f"dev{i:03}" for i in range(1, len(questions) + 1))
+    if (question_ids not in allowed_ids and question_ids != dev_ids) or questions.keys() != rubrics.keys():
+        raise ValueError("Dataset and rubric must contain the same supported IDs")
+    locale_counts = Counter(row["locale"] for row in questions.values())
+    if len(questions) % 2 or locale_counts != {
+        "ru": len(questions) // 2,
+        "en": len(questions) // 2,
+    }:
+        raise ValueError("Dataset must balance RU and EN questions")
     if len({row["question"] for row in questions.values()}) != len(questions):
         raise ValueError("Duplicate questions")
     for case_id, case in questions.items():
@@ -410,9 +422,12 @@ def summarize(
 
 
 def main() -> None:
+    global QUESTIONS, RUBRIC
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("validate", "audit", "judge"))
     parser.add_argument("--out", type=Path)
+    parser.add_argument("--questions", type=Path, default=QUESTIONS)
+    parser.add_argument("--rubric", type=Path, default=RUBRIC)
     parser.add_argument(
         "--manual",
         type=Path,
@@ -424,6 +439,12 @@ def main() -> None:
         help="include only the rows already written to each checkpoint",
     )
     args = parser.parse_args()
+    QUESTIONS = args.questions.expanduser().resolve()
+    RUBRIC = args.rubric.expanduser().resolve()
+    if not QUESTIONS.is_file():
+        parser.error(f"question file does not exist: {QUESTIONS}")
+    if not RUBRIC.is_file():
+        parser.error(f"rubric file does not exist: {RUBRIC}")
     if args.action == "validate":
         questions, rubric = validate_suite()
         print(

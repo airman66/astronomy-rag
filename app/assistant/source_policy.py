@@ -5,6 +5,8 @@ from dataclasses import dataclass
 
 from app.catalog import storage
 
+SOURCE_POLICY_VERSION = "2026-11-27.3"
+
 ARTICLE_REQUEST = re.compile(r"\b(?:articles?|стать\w*)\b", re.IGNORECASE)
 ARTICLE_ID = re.compile(r"\barticle:[a-z0-9_:-]+(?:\.[a-z0-9_:-]+)*\b", re.IGNORECASE)
 ARTICLE_LABEL = r"(?:articles?|стать\w*|mini[- ]review|мини[- ]обзор\w*)"
@@ -27,9 +29,11 @@ ARTICLE_ONLY = re.compile(
     re.IGNORECASE,
 )
 GLOSSARY = r"(?:the\s+)?(?:glossary|справочни\w*|глоссари\w*)"
+GLOSSARY_REQUEST = re.compile(r"\b(?:glossary|справочни\w*|глоссари\w*)\b", re.IGNORECASE)
 GLOSSARY_ACTION = (
     rf"(?:(?:use|consult|cite|fall back to|rely on|turn to)\s+{GLOSSARY}"
     rf"|(?:answer|explain|give|summari[sz]e)\b[^.!?;]{{0,160}}?\b(?:from|using|based on)\s+{GLOSSARY}"
+    rf"|(?:можешь|можете)\s+(?:взять|использовать)\s+{GLOSSARY}"
     rf"|(?:используй\w*|использовать|возьми\w*)\s+{GLOSSARY}"
     rf"|(?:ответь\w*|отвечай\w*|ответить|объясни\w*|объяснить|расскажи\w*)\b[^.!?;]{{0,160}}?\b(?:по|из)\s+{GLOSSARY})"
 )
@@ -70,6 +74,7 @@ GLOSSARY_EXCEPTION = re.compile(
 class ArticleScope:
     record_ids: tuple[str, ...] = ()
     unresolved: bool = False
+    title_spans: tuple[tuple[int, int], ...] = ()
 
     def __bool__(self) -> bool:
         return bool(self.record_ids or self.unresolved)
@@ -86,6 +91,11 @@ def allows_glossary(question: str) -> bool:
     ))
 
 
+def requests_glossary(question: str) -> bool:
+    plain = QUOTES.sub(" ", question)
+    return bool(GLOSSARY_REQUEST.search(plain) and not GLOSSARY_FORBIDDEN.search(plain))
+
+
 def requires_article(question: str, *, requested_article: bool) -> bool:
     plain = QUOTES.sub(" ", question)
     return bool(ARTICLE_ONLY.search(plain) or (
@@ -100,23 +110,38 @@ def _title_key(text: str) -> tuple[str, bool]:
 
 def explicit_articles(question: str, page: str | None) -> ArticleScope:
     """Resolve explicit IDs, quoted names, and catalogue titles after a citation cue."""
-    ids = [match[0].casefold() for match in ARTICLE_ID.finditer(question)]
+    catalogue = storage.article_titles()
+    catalogue_ids = {record_id for record_id, _, _ in catalogue}
+    raw_ids = [match[0].casefold() for match in ARTICLE_ID.finditer(question)]
+    ids = [record_id for record_id in raw_ids if record_id in catalogue_ids]
     explicit_ids = set(ids)
-    unresolved = False
-    quoted = list(QUOTED_TITLE.finditer(question))
+    unresolved = len(ids) != len(raw_ids)
+    labelled_quotes = {
+        match.span("title"): match for match in QUOTED_TITLE.finditer(question)
+    }
+    quoted = list(QUOTES.finditer(question))
+    title_spans: list[tuple[int, int]] = []
     cues = [match for match in TITLE_CUE.finditer(question) if not ARTICLE_TOPIC.match(question, match.start())]
     if quoted or cues:
         titles: dict[tuple[str, bool], set[str]] = {}
-        for record_id, en, ru in storage.article_titles():
+        for record_id, en, ru in catalogue:
             for title in (en, ru):
                 titles.setdefault(_title_key(title), set()).add(record_id)
         for match in quoted:
-            title, mini = _title_key(match["title"][1:-1])
-            matches = titles.get((title, mini or _title_key(match["kind"])[1]), set())
-            matches = matches & explicit_ids or matches
-            if len(matches) == 1:
-                ids.extend(matches)
-            else:
+            labelled = labelled_quotes.get(match.span())
+            title, mini = _title_key(match[0][1:-1])
+            if labelled and _title_key(labelled["kind"])[1]:
+                mini = True
+            matches = titles.get((title, mini), set())
+            if matches:
+                title_spans.append(match.span())
+                matches = matches & explicit_ids or matches
+                if len(matches) == 1:
+                    ids.extend(matches)
+                else:
+                    unresolved = True
+            elif labelled:
+                title_spans.append(match.span())
                 unresolved = True
         for cue in cues:
             tail = question[cue.end():]
@@ -132,6 +157,7 @@ def explicit_articles(question: str, page: str | None) -> ArticleScope:
                 if mini_review:
                     key = (key[0], True)
                 if matches := titles.get(key):
+                    title_spans.append((cue.end(), word.end()))
                     matches = matches & explicit_ids or matches
                     if len(matches) == 1:
                         ids.extend(matches)
@@ -146,7 +172,7 @@ def explicit_articles(question: str, page: str | None) -> ArticleScope:
             ids.append(page)
         else:
             unresolved = True
-    return ArticleScope(tuple(dict.fromkeys(ids)), unresolved)
+    return ArticleScope(tuple(dict.fromkeys(ids)), unresolved, tuple(dict.fromkeys(title_spans)))
 
 
 def proposed_article(

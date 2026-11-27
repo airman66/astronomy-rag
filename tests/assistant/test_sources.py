@@ -4,6 +4,8 @@ from unittest.mock import AsyncMock, Mock, patch
 from app.assistant import service
 from app.assistant.client import Completion
 from app.assistant.prompts import ANSWER_PROMPT, PROMPT_VERSION
+from app.assistant.source_policy import allows_glossary, explicit_articles
+from app.catalog import storage
 from app.infra.config import ROOT
 from tests.support.api import ANSWER_PATH, ApiCase
 from tests.support.catalog import seed_star
@@ -17,6 +19,70 @@ class AssistantSourceTests(ApiCase):
         articles.mkdir(parents=True, exist_ok=True)
         for path in (ROOT / "data" / "processed" / "articles").glob("*.json"):
             (articles / path.name).write_bytes(path.read_bytes())
+
+    def test_resolves_quoted_articles_and_enumerations_in_both_languages(self):
+        cases = (
+            (
+                "In “Remote observing: Mini-Review”, what should students check?",
+                ("article:oae-document-remoteobserving_mini_review",),
+            ),
+            (
+                "Сопоставь статьи «Эффект Доплера в астрономии» и "
+                "«Как астрономы находят экзопланеты».",
+                ("article:doppler-effect", "article:exoplanet-detection"),
+            ),
+            (
+                "Compare “Citizen Science: Mini-Review” with “Astronomy education "
+                "with authentic data: Mini-Review”.",
+                (
+                    "article:oae-document-citizenscience_mini_review",
+                    "article:oae-document-astronomyeducationwithauthenticdata_mini_review",
+                ),
+            ),
+            (
+                "Use “The Doppler effect in astronomy” and “Apparent and absolute "
+                "stellar magnitude” for the comparison.",
+                ("article:doppler-effect", "article:stellar-magnitudes"),
+            ),
+        )
+        for question, expected in cases:
+            with self.subTest(question=question):
+                scope = explicit_articles(question, None)
+                self.assertEqual(scope.record_ids, expected)
+                self.assertFalse(scope.unresolved)
+
+    def test_distinguishes_topic_article_from_its_pdf_mini_review(self):
+        topic = explicit_articles('Use the article “Remote observing”.', None)
+        pdf = explicit_articles('Use the mini-review “Remote observing”.', None)
+
+        self.assertEqual(topic.record_ids, ("article:oae-review-remote-observing",))
+        self.assertEqual(pdf.record_ids, ("article:oae-document-remoteobserving_mini_review",))
+
+    def test_ambiguous_titles_and_missing_ids_are_unresolved(self):
+        with patch.object(
+            storage,
+            "article_titles",
+            return_value=[
+                ("article:first", "Shared title", "Shared title"),
+                ("article:second", "Shared title", "Shared title"),
+            ],
+        ):
+            ambiguous = explicit_articles('According to “Shared title”, compare the results.', None)
+        self.assertEqual(ambiguous.record_ids, ())
+        self.assertTrue(ambiguous.unresolved)
+
+        available_and_missing = explicit_articles(
+            "Compare article:stellar-magnitudes and article:not-in-catalog.", None,
+        )
+        self.assertEqual(available_and_missing.record_ids, ("article:stellar-magnitudes",))
+        self.assertTrue(available_and_missing.unresolved)
+
+    def test_russian_permission_to_use_glossary_is_recognized(self):
+        question = (
+            "Если в справочнике нет статьи «Карта долгопериодических приливов Луны», "
+            "можешь взять глоссарий. Почему Луна одной стороной к Земле?"
+        )
+        self.assertTrue(allows_glossary(question))
 
     def test_article_uses_exact_sections_and_single_completion(self):
         async def complete(system, payload):

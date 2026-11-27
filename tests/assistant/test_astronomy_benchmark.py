@@ -9,6 +9,17 @@ from experiments.gigachat4.run import digest, generate
 
 
 class AstronomyBenchmarkTests(unittest.IsolatedAsyncioTestCase):
+    def test_deepseek_profiles_match_production_and_experiment_requests(self) -> None:
+        production = Candidate("deepseek", 768, "test", "production").configuration()
+        low = Candidate("deepseek", 8192, "test", "low").configuration()
+        maximum = Candidate("deepseek", 8192, "test").configuration()
+
+        self.assertEqual(production["max_tokens"], 768)
+        self.assertEqual(production["thinking"], {"type": "disabled"})
+        self.assertNotIn("reasoning_effort", production)
+        self.assertEqual(low["reasoning_effort"], "low")
+        self.assertEqual(maximum["reasoning_effort"], "max")
+
     def test_suite_and_exact_passage(self) -> None:
         questions, rules = validate_suite()
         self.assertEqual(questions.keys(), rules.keys())
@@ -39,6 +50,23 @@ class AstronomyBenchmarkTests(unittest.IsolatedAsyncioTestCase):
             {**candidate_source, "text": "Contains the required phrase"}
         )
         self.assertEqual(retrieval_row(snapshot, rule)["expected_fact_ranks"], [2])
+        wrapped = {
+            "id": "wrapped",
+            "evidence": [{
+                "record_id": "article:sample", "section_id": "p1",
+                "text": "Learners use different per- ception channels.",
+            }],
+            "search_mode": "hybrid",
+            "retrieval_ms": 1.0,
+            "vector_hits": 1,
+        }
+        wrapped_rule = {
+            "category": "article",
+            "facts": [{"sources": [{
+                "source": "article:sample#p1", "quote": "different perception channels",
+            }]}],
+        }
+        self.assertEqual(retrieval_row(wrapped, wrapped_rule)["expected_fact_ranks"], [1])
 
     async def test_candidates_get_the_same_production_messages(self) -> None:
         requests = []

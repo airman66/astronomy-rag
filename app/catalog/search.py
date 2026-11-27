@@ -20,6 +20,7 @@ _last_semantic_error = float("-inf")
 
 def search_with_mode(
     query: str, locale: str, limit: int = 20, *, allow_index_load: bool = True,
+    preserve_chunks: bool = False,
 ) -> tuple[list[dict], Literal["hybrid", "lexical"]]:
     """Hybrid FTS + vector search; falls back to FTS alone when embeddings are unavailable."""
     global _last_semantic_error
@@ -42,6 +43,32 @@ def search_with_mode(
     if semantic is None:
         count("astronomy_search_lexical_total")
         return lexical, "lexical"
+    if preserve_chunks:
+        lexical_ranks = {
+            (item["record_id"], item["section_id"]): rank
+            for rank, item in enumerate(lexical, 1)
+        }
+        semantic_sections: set[tuple[str, str]] = set()
+        fused_chunks: dict[tuple[str, str, str | None], dict] = {}
+        for rank, item in enumerate(semantic, 1):
+            section = item["record_id"], item["section_id"]
+            semantic_sections.add(section)
+            chunk_id = item.get("chunk_id")
+            key = (*section, chunk_id)
+            if key in fused_chunks:
+                continue
+            fused_chunks[key] = {
+                **item,
+                "score": 1.0 / (60 + rank)
+                + (1.0 / (60 + lexical_ranks[section]) if section in lexical_ranks else 0.0),
+            }
+        for rank, item in enumerate(lexical, 1):
+            section = item["record_id"], item["section_id"]
+            if section not in semantic_sections:
+                fused_chunks[(*section, None)] = {**item, "score": 1.0 / (60 + rank)}
+        count("astronomy_search_hybrid_total")
+        return sorted(fused_chunks.values(), key=lambda row: row["score"], reverse=True)[:limit], "hybrid"
+
     fused: dict[tuple[str, str], dict] = {}
     for ranked in (lexical, semantic):
         seen: set[tuple[str, str]] = set()
