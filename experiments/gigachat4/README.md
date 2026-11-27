@@ -28,6 +28,8 @@ python -m experiments.gigachat4.grade judge --out "$out" --manual "$out/manual-r
 
 Для отдельного закрытого набора укажи внешние `--questions PATH` при `freeze` и `run`, а при `audit`/`judge` дополнительно `--rubric PATH`. Файлы остаются вне репозитория; хэш вопросов сохраняется в provenance замороженного входа.
 
+Для агрегирования слепой пары baseline/candidate с внешней папкой запусков используй `python -m experiments.gigachat4.compare_blind --root PATH`. Скрипт требует одинаковые вопросы, корпус и индекс, записывает версии промптов и компонентов каждой стороны и сохраняет только агрегаты. Имена папок задаются через `--baseline-dir` и `--candidate-dir`. Строгий балл считается только если рубрика задаёт совместимые `expected_mode` и `expected_coverage` для всех кейсов; иначе он помечается как невычислимый, а ручной проход показывается как верхняя граница.
+
 `run --provider deepseek` или `run --provider gigachat` продолжает одну сторону пары. С `--partial` аудит берёт дописанные строки текущего прогона. Codex сохраняет оценки в `manual-review.json`. Файл содержит `reviewer`, `rubric_sha256` и `grades` по ID из `blind-packet.json`, по одному `answer_sha256` и объекту `grade` на ответ. Команда `judge` проверяет хэши и полный охват, затем строит `report.json`.
 
 Профиль DeepSeek по умолчанию — исторический Max с включённым reasoning. Чтобы снять текущую боевую конфигурацию на тех же замороженных входах, используй отдельный каталог прогона и флаги `--provider deepseek --deepseek-profile production --max-tokens 768`; запрос отправится с `thinking: disabled`. Профиль `low` включает reasoning с `reasoning_effort: low` для последующего сравнения.
