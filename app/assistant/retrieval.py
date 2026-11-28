@@ -672,6 +672,7 @@ def _scoped_hits(
                 if section_id not in seen_sections:
                     ranked[section_id] = ranked.get(section_id, 0) + 1 / (60 + rank)
                     seen_sections.add(section_id)
+                    passages.setdefault(section_id, hit)
                 if hit.get("chunk_id"):
                     priority = (overlap_scores.get(hit["chunk_id"], 0.0), -rank)
                     if priority > passage_priorities.get(section_id, (-1.0, 0)):

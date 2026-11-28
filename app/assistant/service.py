@@ -153,7 +153,7 @@ def _select_blocks(
             evidence[key].record["id"]
             for _, keys in article_blocks
             for key in keys
-            if evidence[key].kind == "article"
+            if evidence[key].kind in {"article", "caption"}
         }
         if cited_articles:
             missing_sources = bool(
@@ -178,7 +178,9 @@ def _select_blocks(
     missing_article = mode == "article" and (
         article_first
         or not any(
-            evidence[key].kind == "article" for _, keys in blocks for key in keys
+            evidence[key].record["id"].startswith("article:")
+            for _, keys in blocks
+            for key in keys
         )
     )
     if missing_article:

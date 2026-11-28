@@ -20,6 +20,30 @@ class AssistantSourceTests(ApiCase):
         for path in (ROOT / "data" / "processed" / "articles").glob("*.json"):
             (articles / path.name).write_bytes(path.read_bytes())
 
+    def test_article_reply_accepts_a_caption_owned_by_that_article(self):
+        reply = service.ReplyDecision(
+            mode="article", coverage="complete", definition_id=None
+        )
+        block = service.ModelBlock(
+            text="The figure labels two orbits.", evidence_ids=["e1"]
+        )
+        record_id = "article:review"
+        caption = Mock(kind="caption", record={"id": record_id})
+
+        for scope in (None, service.ArticleScope((record_id,))):
+            with self.subTest(scope=scope):
+                result = service._select_blocks(
+                    reply, [block], "auto", {"e1": caption},
+                    fallback="default", scope=scope,
+                )
+                self.assertEqual(result, ("article", "complete", [(block.text, ["e1"])]))
+
+        result = service._select_blocks(
+            reply, [block], "auto", {"e1": caption}, fallback="default",
+            scope=service.ArticleScope(("article:other",)),
+        )
+        self.assertEqual(result, ("explain", "insufficient", []))
+
     def test_resolves_quoted_articles_and_enumerations_in_both_languages(self):
         cases = (
             (

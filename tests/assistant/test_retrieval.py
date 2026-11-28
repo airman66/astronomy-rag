@@ -339,6 +339,20 @@ class AssistantRetrievalTests(unittest.TestCase):
         self.assertTrue(any("zooniverse" in query.casefold() for query in subqueries))
         self.assertTrue(any("nitarp" in query.casefold() for query in subqueries))
 
+    def test_scoped_search_keeps_lexical_only_subquery_hits(self):
+        record_id = "article:example"
+        hit = {"record_id": record_id, "section_id": "page-2"}
+        with (
+            patch.object(storage, "lexical_search", return_value=[]),
+            patch.object(retrieval, "search_with_mode", return_value=([hit], "hybrid")),
+        ):
+            selected = retrieval._scoped_hits(
+                [], "What does the astronomy review explain?", "en",
+                ArticleScope((record_id,)),
+            )
+
+        self.assertEqual(selected, [hit])
+
     def test_scoped_chunk_overlap_prefers_distinctive_query_terms(self):
         chunks = [
             {
