@@ -401,6 +401,8 @@ async def prepare_answer(
     scope = None
     if mode == "general":
         evidence = {}
+        if trace is not None:
+            trace["reranker"] = {"status": "bypassed", "reason": "general"}
     else:
         scope = await asyncio.to_thread(explicit_articles, question, hint)
         evidence = await asyncio.to_thread(

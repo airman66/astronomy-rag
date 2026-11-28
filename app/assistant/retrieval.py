@@ -7,6 +7,7 @@ from itertools import zip_longest
 from math import log
 from typing import Literal, TypedDict
 
+from app.assistant import reranker
 from app.assistant.source_policy import (
     ARTICLE_ID,
     ARTICLE_REQUEST,
@@ -75,6 +76,7 @@ def image_for(record: dict, section: dict, locale: str) -> dict | None:
 EVIDENCE_LIMIT = 8
 FRAGMENT_LIMIT = 1800
 CONTEXT_LIMIT = 8500
+RERANK_LIMIT = 20
 PACKING_VERSION = "2026-11-28.11"
 ARTICLE_PASSAGES_REQUEST = re.compile(
     r"\b(?:по статье|из статьи|use (?:the |an? )?(?:article|pdf|document)|"
@@ -265,8 +267,19 @@ def evidence_for(
     hits = _canonicalize_term_hits(hits)
     glossary_ranks: dict[str, int] = {}
     if scope:
+        if scope.record_ids:
+            hits = _rerank_hits(
+                question,
+                locale,
+                hits,
+                trace,
+                allowed_record_ids=set(scope.record_ids),
+            )
+        else:
+            _set_reranker_trace(trace, "bypassed", "empty_article_scope")
         hits = _scoped_hits(hits, question, locale, scope)
     elif glossary_only:
+        _set_reranker_trace(trace, "bypassed", "explicit_glossary")
         definition_ranks: dict[str, int] = {}
         first_term_ranks: dict[str, int] = {}
         for rank, hit in enumerate(hits, 1):
@@ -278,6 +291,14 @@ def evidence_for(
         for record_id, rank in first_term_ranks.items():
             glossary_ranks.setdefault(record_id, EVIDENCE_LIMIT * 10 + rank)
         hits = [hit for hit in hits if hit["record_id"].startswith("term:")]
+    elif direct_term_hits:
+        _set_reranker_trace(trace, "bypassed", "exact_term")
+    elif not reranker.is_configured():
+        _set_reranker_trace(trace, "bypassed", "disabled")
+    elif _is_exact_term_query(question):
+        _set_reranker_trace(trace, "bypassed", "exact_term")
+    else:
+        hits = _rerank_hits(question, locale, hits, trace)
     if trace is not None:
         trace["search_mode"] = search_mode
         trace["vector_hits"] = sum(bool(hit.get("chunk_id")) for hit in hits)
@@ -440,6 +461,120 @@ def evidence_for(
                 ]
             )
     return packed
+
+
+def _rerank_hits(
+    question: str,
+    locale: str,
+    hits: list[dict],
+    trace: dict | None,
+    *,
+    allowed_record_ids: set[str] | None = None,
+) -> list[dict]:
+    if not reranker.is_configured():
+        _set_reranker_trace(trace, "bypassed", "disabled")
+        return hits
+
+    candidate_positions = [
+        index
+        for index, hit in enumerate(hits)
+        if allowed_record_ids is None or hit["record_id"] in allowed_record_ids
+    ][:RERANK_LIMIT]
+    if len(candidate_positions) < 2:
+        _set_reranker_trace(trace, "bypassed", "insufficient_candidates")
+        return hits
+
+    candidate_hits = [hits[index] for index in candidate_positions]
+    documents = _reranker_documents(candidate_hits, locale)
+    if documents is None:
+        _set_reranker_trace(trace, "fallback", "candidate_materialization_failed")
+        return hits
+
+    result = reranker.score_documents(question, documents)
+    _set_reranker_trace(trace, result.status, result.reason)
+    if result.status != "applied":
+        return hits
+
+    ranked = sorted(
+        range(len(candidate_hits)),
+        key=result.scores.__getitem__,
+        reverse=True,
+    )
+    reranked_hits = list(hits)
+    for position, candidate_index in zip(candidate_positions, ranked, strict=True):
+        reranked_hits[position] = candidate_hits[candidate_index]
+    return reranked_hits
+
+
+def _reranker_documents(hits: list[dict], locale: str) -> list[str] | None:
+    records: dict[str, dict | None] = {}
+    documents: list[str] = []
+    for hit in hits:
+        record_id = hit["record_id"]
+        if record_id not in records:
+            records[record_id] = storage.get_record(record_id)
+        record = records[record_id]
+        item: Evidence | None = None
+        if record and locale in record.get("locales", {}):
+            localized = record["locales"][locale]
+            sections = {section["id"]: section for section in record["sections"]}
+            section = sections.get(hit["section_id"])
+            if section and section["type"] != "media_collection":
+                item = _section_evidence(record, localized, section, hit)
+            else:
+                media = {entry["id"]: entry for entry in record.get("media", [])}
+                if hit["section_id"] in media:
+                    item = _caption_evidence(
+                        record, localized, media[hit["section_id"]], locale, hit
+                    )
+
+        body = hit.get("evidence_text")
+        if not isinstance(body, str) or not body.strip():
+            body = item.text if item else hit.get("excerpt", "")
+        title = item.title if item else hit.get("title", "")
+        heading = item.heading if item else ""
+        if not all(isinstance(part, str) for part in (title, heading, body)):
+            return None
+        documents.append("\n".join(part for part in (title, heading, body) if part))
+    return documents
+
+
+def _set_reranker_trace(
+    trace: dict | None, status: reranker.RerankStatus, reason: str | None
+) -> None:
+    if trace is None:
+        return
+    trace["reranker"] = {
+        "status": status,
+        **({"reason": reason} if reason else {}),
+    }
+
+
+def _is_exact_term_query(question: str) -> bool:
+    query = " ".join(storage.normalized_words(question))
+    if not query:
+        return False
+    titles: set[str] = set()
+    for _, title_en, title_ru, aliases in storage.term_titles():
+        titles.update(
+            " ".join(storage.normalized_words(title))
+            for title in (title_en, title_ru, *(aliases.split(" | ") if aliases else ()))
+        )
+    if query in titles:
+        return True
+    prefixes = (
+        re.compile(r"^(?:what\s+(?:is|are)\s+(?:(?:a|an|the)\s+)?)", re.IGNORECASE),
+        re.compile(r"^(?:что\s+такое\s+|кто\s+такой\s+)", re.IGNORECASE),
+    )
+    definition_prefix = DEFINITION_REQUEST.match(question)
+    if definition_prefix:
+        query = " ".join(storage.normalized_words(question[definition_prefix.end() :]))
+    else:
+        for prefix in prefixes:
+            if match := prefix.match(question):
+                query = " ".join(storage.normalized_words(question[match.end() :]))
+                break
+    return bool(query and query in titles)
 
 
 def _rerank_glossary(
