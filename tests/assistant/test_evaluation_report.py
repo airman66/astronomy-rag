@@ -64,6 +64,40 @@ class AssistantEvaluationReportTests(unittest.TestCase):
                     self.assertIn(identifier, records)
                     self.assertIn(section, records[identifier])
 
+    def test_pipeline_dev_suite_references_existing_records_and_sections(self):
+        data = ROOT / "data"
+        cases = json.loads(
+            (data / "eval/assistant/pipeline_dev_questions.json").read_text()
+        )["questions"]
+        open_cases = json.loads(
+            (data / "eval/assistant/full_questions.json").read_text()
+        )["questions"]
+        self.assertGreaterEqual(len(cases), 10)
+        self.assertEqual(len({item["id"] for item in cases}), len(cases))
+        self.assertFalse(
+            {item["id"] for item in cases} & {item["id"] for item in open_cases}
+        )
+        self.assertFalse(
+            {item["question"].strip().casefold() for item in cases}
+            & {item["question"].strip().casefold() for item in open_cases}
+        )
+        records = {}
+        for folder in ("articles", "terms"):
+            for path in (data / "processed" / folder).glob("*.json"):
+                item = json.loads(path.read_text())
+                records[item["id"]] = {section["id"] for section in item["sections"]}
+        for case in cases:
+            groups = case.get("evidence", [])
+            for fact in case.get("facts", []):
+                for pattern in fact["patterns"]:
+                    re.compile(pattern)
+                groups = [*groups, *fact.get("evidence", [])]
+            for group in groups:
+                for selector in group:
+                    identifier, _, section = selector.partition("#")
+                    self.assertIn(identifier, records)
+                    self.assertIn(section, records[identifier])
+
     def test_valid_existing_citation_to_the_wrong_section_fails_fact_coverage(self):
         case = {
             "expected_modes": ["explain"],
@@ -101,6 +135,30 @@ class AssistantEvaluationReportTests(unittest.TestCase):
         result["primary_url"] = other_url
         result["sources"] = [{**evidence, "url": other_url}]
         self.assertFalse(evaluate_response(case, result, [evidence])["source_valid"])
+
+    def test_general_answer_facts_are_checked_in_answer_without_citations(self):
+        case = {
+            "expected_modes": ["general"],
+            "facts": [
+                {"id": "mechanism", "patterns": [r"atmospher", r"planet"]}
+            ],
+        }
+        result = {
+            "mode": "general",
+            "coverage": "complete",
+            "grounding": "model",
+            "answer": "Atmospheric turbulence makes stars twinkle; planets look steadier.",
+            "primary_url": None,
+            "images": [],
+            "sources": [],
+            "blocks": [],
+        }
+
+        metrics = evaluate_response(case, result, [])
+
+        self.assertTrue(metrics["facts"]["mechanism"])
+        self.assertTrue(metrics["source_valid"])
+        self.assertTrue(metrics["passed"])
 
     def test_price_includes_failed_billable_answers_in_denominator(self):
         bill = price(

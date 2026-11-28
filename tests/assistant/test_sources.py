@@ -352,6 +352,67 @@ class AssistantSourceTests(ApiCase):
                     ["term:1"] if coverage == "complete" else [],
                 )
 
+    def test_answer_payload_marks_server_resolved_glossary_fallback(self):
+        allowed = service.answer_payload(
+            "Is there an article? If not, use the glossary.",
+            "auto",
+            "en",
+            {},
+            None,
+        )
+        denied = service.answer_payload(
+            "Use the article as the sole source.", "auto", "en", {}, None
+        )
+
+        self.assertTrue(allowed["glossary_fallback_allowed"])
+        self.assertFalse(denied["glossary_fallback_allowed"])
+
+    def test_unresolved_article_note_does_not_make_glossary_fallback_partial(self):
+        term = next(
+            item
+            for item in service.evidence_for("Star", "en").values()
+            if item.record["id"] == "term:1"
+        )
+        title = "A Star Field Guide"
+        self.app.state.llm_client = Mock(
+            complete=AsyncMock(
+                return_value=Completion(
+                    {
+                        "mode": "explain",
+                        "coverage": "partial",
+                        "article_fallback": "allow_glossary",
+                        "article_reference": title,
+                        "definition_id": None,
+                        "missing_note": f"The article '{title}' is not available; this uses the glossary.",
+                        "blocks": [
+                            {
+                                "text": f"The article '{title}' is not available in the supplied context.",
+                                "evidence_ids": [],
+                            },
+                            {"text": term.text, "evidence_ids": ["e1"]},
+                        ],
+                    },
+                    "test-model",
+                )
+            )
+        )
+        with patch.object(service, "evidence_for", return_value={"e1": term}):
+            response = self.client.post(
+                ANSWER_PATH,
+                json={
+                    "question": f"Is the article '{title}' available? If not, use the glossary to define a star.",
+                    "mode": "auto",
+                    "locale": "en",
+                },
+            )
+
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual(body["mode"], "explain")
+        self.assertEqual(body["coverage"], "complete")
+        self.assertEqual([source["record_id"] for source in body["sources"]], ["term:1"])
+        self.assertIn("not available", body["answer"])
+
     def test_auto_glossary_definition_fallback_keeps_term_mode_and_discloses_source(
         self,
     ):

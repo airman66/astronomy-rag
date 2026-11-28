@@ -30,6 +30,7 @@ from app.assistant.prompts import (
 from app.assistant.retrieval import EVIDENCE_LIMIT, Evidence, evidence_for, image_for
 from app.assistant.source_policy import (
     ArticleScope,
+    MISSING_ARTICLE,
     allows_glossary,
     explicit_articles,
     proposed_article,
@@ -237,9 +238,44 @@ def render(
                 titles,
                 require_match=fallback != "default",
             )
+    selected_blocks = blocks
+    missing_article_fallback = (
+        fallback == "allow_glossary"
+        and requested_mode == "auto"
+        and (not article_scope or article_scope.unresolved)
+        and reply.missing_note
+        and not UNSAFE_TEXT.search(reply.missing_note)
+        and re.search(MISSING_ARTICLE, reply.missing_note, re.IGNORECASE)
+    )
+    article_note_removed = False
+    if missing_article_fallback:
+        selected_blocks = [
+            block
+            for block in blocks
+            if not re.search(MISSING_ARTICLE, block.text, re.IGNORECASE)
+        ]
+        article_note_removed = len(selected_blocks) < len(blocks)
+    fallback_blocks_are_complete = bool(
+        missing_article_fallback
+        and article_note_removed
+        and selected_blocks
+        and all(
+            block.evidence_ids
+            and all(
+                key in evidence and evidence[key].kind == "term"
+                for key in block.evidence_ids
+            )
+            for block in selected_blocks
+        )
+    )
+    selection_reply = (
+        reply.model_copy(update={"coverage": "complete"})
+        if fallback_blocks_are_complete
+        else reply
+    )
     mode, coverage, passages = _select_blocks(
-        reply,
-        blocks,
+        selection_reply,
+        selected_blocks,
         requested_mode,
         evidence,
         fallback=fallback,
@@ -260,7 +296,7 @@ def render(
         text = OUT_OF_SCOPE[locale]
     elif not passages:
         if mode == "general":
-            text = MISSING_GENERAL_ANSWER[locale]
+            text = missing_note or MISSING_GENERAL_ANSWER[locale]
         else:
             text = missing_note or MISSING_EVIDENCE[locale]
     else:
@@ -321,6 +357,7 @@ def answer_payload(
         "question": question,
         "locale": locale,
         "requested_mode": mode,
+        "glossary_fallback_allowed": allows_glossary(question),
         "page_evidence_ids": [
             key for key, item in evidence.items() if item.record["id"] == hint
         ],

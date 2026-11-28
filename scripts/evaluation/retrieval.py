@@ -150,6 +150,11 @@ def evaluate_response(
 ) -> dict:
     sources = result["sources"]
     blocks = result["blocks"]
+    fact_blocks = (
+        [{"text": result["answer"], "source_indices": []}]
+        if result["mode"] == "general"
+        else blocks
+    )
     facts: dict[str, bool] = {}
     for fact in case.get("facts", []):
         # A fact passes when one block matches all lexical cues and covers its expected citations.
@@ -163,7 +168,7 @@ def evaluate_response(
                 groups,
                 [sources[i] for i in block["source_indices"] if 0 <= i < len(sources)],
             )
-            for block in blocks
+            for block in fact_blocks
         )
     forbidden = [
         pattern

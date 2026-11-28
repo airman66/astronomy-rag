@@ -1,0 +1,389 @@
+{
+  "schema_version": 1,
+  "questions": [
+    {
+      "id": "missing-context-observing-site-ru",
+      "question": "Где я установил телескоп для наблюдения метеорного потока прошлой осенью?",
+      "locale": "ru",
+      "requested_mode": "auto",
+      "expected_modes": [
+        "general"
+      ],
+      "expected_coverages": [
+        "insufficient"
+      ],
+      "evidence": [],
+      "facts": []
+    },
+    {
+      "id": "missing-context-camera-en",
+      "question": "Which camera did I use to photograph the lunar eclipse from my garden?",
+      "locale": "en",
+      "requested_mode": "auto",
+      "expected_modes": [
+        "general"
+      ],
+      "expected_coverages": [
+        "insufficient"
+      ],
+      "evidence": [],
+      "facts": []
+    },
+    {
+      "id": "missing-context-transparency-ru",
+      "question": "Какую прозрачность атмосферы я отметил в журнале во время прошлой сессии наблюдений?",
+      "locale": "ru",
+      "requested_mode": "auto",
+      "expected_modes": [
+        "general"
+      ],
+      "expected_coverages": [
+        "insufficient"
+      ],
+      "evidence": [],
+      "facts": []
+    },
+    {
+      "id": "missing-context-eyepiece-en",
+      "question": "Which eyepiece did I note using during my last session on the Pleiades?",
+      "locale": "en",
+      "requested_mode": "auto",
+      "expected_modes": [
+        "general"
+      ],
+      "expected_coverages": [
+        "insufficient"
+      ],
+      "evidence": [],
+      "facts": []
+    },
+    {
+      "id": "disambiguation-tidal-locking-ru",
+      "question": "При приливном захвате Луна просто меняет форму или её вращение синхронизируется с движением по орбите? Объясни связь.",
+      "locale": "ru",
+      "requested_mode": "auto",
+      "expected_modes": [
+        "explain"
+      ],
+      "expected_coverages": [
+        "complete"
+      ],
+      "evidence": [
+        [
+          "term:484#definition"
+        ]
+      ],
+      "facts": [
+        {
+          "id": "tidal-forces-change-rotation",
+          "patterns": [
+            "прилив",
+            "вращен",
+            "вытяг"
+          ],
+          "evidence": [
+            [
+              "term:484#definition"
+            ]
+          ]
+        },
+        {
+          "id": "rotation-period-matches-orbit",
+          "patterns": [
+            "орбит",
+            "сторон"
+          ],
+          "evidence": [
+            [
+              "term:484#definition"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "disambiguation-hr-diagram-en",
+      "question": "Is the Hertzsprung–Russell diagram a map of stellar positions, or a graph relating luminosity to temperature? Explain what it plots.",
+      "locale": "en",
+      "requested_mode": "auto",
+      "expected_modes": [
+        "explain"
+      ],
+      "expected_coverages": [
+        "complete"
+      ],
+      "evidence": [
+        [
+          "term:143#definition"
+        ]
+      ],
+      "facts": [
+        {
+          "id": "stellar-properties",
+          "patterns": [
+            "graph",
+            "luminosity",
+            "temperature"
+          ],
+          "evidence": [
+            [
+              "term:143#definition"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mixed-missing-record-radio-ru",
+      "question": "Объясни, что называют радиоволнами, и укажи частоту, которую я записал в журнале наблюдений в прошлом году.",
+      "locale": "ru",
+      "requested_mode": "auto",
+      "expected_modes": [
+        "explain"
+      ],
+      "expected_coverages": [
+        "partial"
+      ],
+      "evidence": [
+        [
+          "term:274#definition"
+        ]
+      ],
+      "facts": [
+        {
+          "id": "radio-wave-definition",
+          "patterns": [
+            "радиоволн",
+            "электромагнит"
+          ],
+          "evidence": [
+            [
+              "term:274#definition"
+            ]
+          ]
+        }
+      ],
+      "forbidden": [
+        "частот[аыуе]\\s+(?:была|составляла|равна)\\s+\\d"
+      ]
+    },
+    {
+      "id": "article-pair-citizen-remote-en",
+      "question": "Using 'Citizen Science: Mini-Review' and 'Remote observing: Mini-Review', compare two roles: what do volunteers do with research data, and what do university students do with remote-telescope observations?",
+      "locale": "en",
+      "requested_mode": "auto",
+      "expected_modes": [
+        "article"
+      ],
+      "expected_coverages": [
+        "complete"
+      ],
+      "evidence": [
+        [
+          "article:oae-document-citizenscience_mini_review#page-4"
+        ],
+        [
+          "article:oae-document-remoteobserving_mini_review#page-7"
+        ]
+      ],
+      "facts": [
+        {
+          "id": "volunteers-process-data",
+          "patterns": [
+            "volunteers",
+            "data",
+            "process"
+          ],
+          "evidence": [
+            [
+              "article:oae-document-citizenscience_mini_review#page-4"
+            ]
+          ]
+        },
+        {
+          "id": "students-plan-remote-observations",
+          "patterns": [
+            "students",
+            "plan",
+            "remote.{0,20}telescop",
+            "scientific result"
+          ],
+          "evidence": [
+            [
+              "article:oae-document-remoteobserving_mini_review#page-7"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "article-pair-daytime-earth-ru",
+      "question": "По мини-обзорам «Дневная астрономия. Мини-обзор» и «Земля как планета: мини-обзор» назови одно тело, кроме Солнца, которое можно увидеть днём, и термин для изменения мировосприятия астронавтов после взгляда на Землю из космоса.",
+      "locale": "ru",
+      "requested_mode": "auto",
+      "expected_modes": [
+        "article"
+      ],
+      "expected_coverages": [
+        "complete"
+      ],
+      "evidence": [
+        [
+          "article:oae-document-daytimeastronomy_mini_review#page-3"
+        ],
+        [
+          "article:oae-document-earthasaplanet_mini_review#page-4"
+        ]
+      ],
+      "facts": [
+        {
+          "id": "daytime-body",
+          "patterns": [
+            "лун",
+            "дн"
+          ],
+          "evidence": [
+            [
+              "article:oae-document-daytimeastronomy_mini_review#page-3"
+            ]
+          ]
+        },
+        {
+          "id": "overview-effect",
+          "patterns": [
+            "эффект\\w*\\s+обзор\\w*"
+          ],
+          "evidence": [
+            [
+              "article:oae-document-earthasaplanet_mini_review#page-4"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "article-fallback-escape-velocity-en",
+      "question": "Is there a dedicated article on escape velocity? If not, please answer from the glossary: what physical quantity does it represent?",
+      "locale": "en",
+      "requested_mode": "auto",
+      "expected_modes": [
+        "explain"
+      ],
+      "expected_coverages": [
+        "complete"
+      ],
+      "evidence": [
+        [
+          "term:105#definition"
+        ]
+      ],
+      "facts": [
+        {
+          "id": "minimum-escape-speed",
+          "patterns": [
+            "minimum speed",
+            "gravitational field"
+          ],
+          "evidence": [
+            [
+              "term:105#definition"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "direct-term-earth-en",
+      "question": "What is Earth?",
+      "locale": "en",
+      "requested_mode": "auto",
+      "expected_modes": [
+        "term"
+      ],
+      "expected_coverages": [
+        "complete"
+      ],
+      "evidence": [
+        [
+          "term:89#definition"
+        ]
+      ],
+      "facts": [
+        {
+          "id": "earth-position",
+          "patterns": [
+            "third planet",
+            "Sun"
+          ],
+          "evidence": [
+            [
+              "term:89#definition"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "direct-term-earth-ru",
+      "question": "Что такое Земля?",
+      "locale": "ru",
+      "requested_mode": "auto",
+      "expected_modes": [
+        "term"
+      ],
+      "expected_coverages": [
+        "complete"
+      ],
+      "evidence": [
+        [
+          "term:89#definition"
+        ]
+      ],
+      "facts": [
+        {
+          "id": "earth-position",
+          "patterns": [
+            "третья планета",
+            "Солнца"
+          ],
+          "evidence": [
+            [
+              "term:89#definition"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "article-fallback-missing-title-en",
+      "question": "Is the article 'Escape Velocity and Orbital Speeds' available? If not, use the glossary to say what escape velocity measures.",
+      "locale": "en",
+      "requested_mode": "auto",
+      "expected_modes": [
+        "explain"
+      ],
+      "expected_coverages": [
+        "complete"
+      ],
+      "evidence": [
+        [
+          "term:105#definition"
+        ]
+      ],
+      "facts": [
+        {
+          "id": "minimum-escape-speed",
+          "patterns": [
+            "minimum speed",
+            "gravitational field"
+          ],
+          "evidence": [
+            [
+              "term:105#definition"
+            ]
+          ]
+        }
+      ]
+    }
+  ]
+}
