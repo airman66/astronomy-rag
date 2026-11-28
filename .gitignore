@@ -3,6 +3,7 @@
 .env.*
 !.env.example
 .venv/
+.venv-reranker/
 /.zed/
 __pycache__/
 /.ruff_cache/

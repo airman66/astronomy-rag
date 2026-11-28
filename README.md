@@ -24,6 +24,16 @@ llama-server -m data/models/Qwen3-Embedding-8B-Q4_K_M.gguf --alias Qwen/Qwen3-Em
 
 Чтобы настроить ассистента, скопируйте `.env.example` в `.env` и заполните `DEEPSEEK_API_KEY`. Там же описаны дополнительные настройки Compose. `ASSISTANT_DEADLINE` задаётся в секундах и должен быть меньше 150 секунд, срока аренды слота Redis. В локальных командах `DATA_DIR` может указывать на отдельный каталог данных.
 
+Для эксперимента с реранкером установите его зависимости в отдельное окружение и запустите процесс:
+
+```sh
+python3.12 -m venv .venv-reranker
+.venv-reranker/bin/python -m pip install -r requirements-reranker.txt
+.venv-reranker/bin/python -m scripts.reranker_sidecar --download
+```
+
+Первый запуск загружает зафиксированную ревизию модели mMARCO mMiniLM. При следующих запусках флаг `--download` можно опустить: модель читается из локального кэша. Задайте `ASSISTANT_RERANKER_URL=http://127.0.0.1:8083/rerank` для локального API. Для API в Compose укажите адрес реранкера, доступный из контейнера по внутренней сети. При тайм-ауте, перегрузке или некорректном ответе используется исходный порядок кандидатов. `ASSISTANT_RERANKER_TIMEOUT` по умолчанию равен четырём секундам.
+
 При обычном старте Docker готовит SQLite в volume `catalog-db` до запуска Uvicorn. Процесс API читает готовую базу. При локальной разработке база по умолчанию создаётся в `data/glossary.db`. Путь можно переопределить через `CATALOG_DB_PATH`.
 
 Для выпуска с фиксированной версией корпуса:

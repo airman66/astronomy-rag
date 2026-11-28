@@ -20,6 +20,8 @@ services:
       EMBEDDING_TIMEOUT:
       SEMANTIC_MIN_SCORE:
       SEMANTIC_POOL:
+      ASSISTANT_RERANKER_URL:
+      ASSISTANT_RERANKER_TIMEOUT:
       EMBEDDING_URL: ${EMBEDDING_URL:-http://embeddings:8080/v1/embeddings}
       REDIS_URL: redis://redis:6379/0
       CATALOG_DB_PATH: /app/state/glossary.db
