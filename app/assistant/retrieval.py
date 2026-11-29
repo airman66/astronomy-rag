@@ -77,7 +77,7 @@ EVIDENCE_LIMIT = 8
 FRAGMENT_LIMIT = 1800
 CONTEXT_LIMIT = 8500
 RERANK_LIMIT = 20
-PACKING_VERSION = "2026-11-28.11"
+PACKING_VERSION = "2026-11-29.12"
 ARTICLE_PASSAGES_REQUEST = re.compile(
     r"\b(?:по статье|из статьи|use (?:the |an? )?(?:article|pdf|document)|"
     r"from (?:the |an? )?(?:article|pdf|document))\b",
@@ -157,6 +157,7 @@ NON_EVIDENCE_HEADINGS = (
     "дополнительное чтение",
 )
 EvidenceKind = Literal["term", "article", "caption"]
+RecordParts = tuple[dict, dict, dict[str, dict], dict[str, dict]]
 
 
 class EvidenceReference(TypedDict):
@@ -265,6 +266,8 @@ def evidence_for(
             if (hit["record_id"], hit["section_id"]) not in direct_keys
         ]
     hits = _canonicalize_term_hits(hits)
+    original_hits = hits
+    order_changed = False
     glossary_ranks: dict[str, int] = {}
     if scope:
         if scope.record_ids:
@@ -299,10 +302,11 @@ def evidence_for(
         _set_reranker_trace(trace, "bypassed", "exact_term")
     else:
         hits = _rerank_hits(question, locale, hits, trace)
+        order_changed = hits is not original_hits
     if trace is not None:
         trace["search_mode"] = search_mode
         trace["vector_hits"] = sum(bool(hit.get("chunk_id")) for hit in hits)
-    records: dict[str, tuple[dict, dict, dict[str, dict], dict[str, dict]]] = {}
+    records: dict[str, RecordParts] = {}
     primary: dict[str, Evidence] = {}
     extras: dict[tuple[str, str, str], Evidence] = {}
     for hit in hits:
@@ -431,7 +435,17 @@ def evidence_for(
                 seen.add(section["id"])
             if len(direct) == 3:
                 break
-        lead = [*direct, *(item for item in ordered if item is not article)][:4]
+        if order_changed and not scope:
+            alternative = _competing_article_passages(
+                original_hits, records, record["id"]
+            )
+            if alternative:
+                direct = [*direct[:2], *alternative]
+        direct_ids = {item.record["id"] for item in direct}
+        lead = [
+            *direct,
+            *(item for item in ordered if item.record["id"] not in direct_ids),
+        ][:4]
     elif article and article not in lead:
         lead = [*lead[:3], article]
     lead_ids = {item.record["id"] for item in lead}
@@ -461,6 +475,42 @@ def evidence_for(
                 ]
             )
     return packed
+
+
+def _competing_article_passages(
+    hits: list[dict],
+    records: dict[str, RecordParts],
+    selected_record_id: str,
+) -> list[Evidence]:
+    """Keep up to two distinct sections if the original leading article differs."""
+    leader: str | None = None
+    passages: list[Evidence] = []
+    seen: set[str] = set()
+    for hit in hits:
+        record_id = hit["record_id"]
+        if not record_id.startswith("article:"):
+            continue
+        parts = records.get(record_id)
+        if parts is None:
+            continue
+        record, localized, sections, _ = parts
+        section = sections.get(hit["section_id"])
+        if section is None or section["type"] == "media_collection":
+            continue
+        item = _section_evidence(record, localized, section, hit)
+        if item is None:
+            continue
+        if leader is None:
+            leader = record_id
+            if leader == selected_record_id:
+                return []
+        if record_id != leader or section["id"] in seen:
+            continue
+        seen.add(section["id"])
+        passages.append(item)
+        if len(passages) == 2:
+            break
+    return passages
 
 
 def _rerank_hits(

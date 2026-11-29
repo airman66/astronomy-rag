@@ -225,6 +225,184 @@ class RerankerRetrievalTests(unittest.TestCase):
         )
         self.assertEqual([hit["score"] for hit in hits], [0.016, 0.015])
 
+    def test_unscoped_article_request_keeps_passages_from_both_leaders(self):
+        original = "article:measurement"
+        promoted = "article:survey"
+        trailing = "article:outlook"
+        records = {}
+        hits = [
+            {
+                "record_id": "article:stale",
+                "section_id": "page-1",
+                "chunk_id": "article:stale-1",
+                "evidence_text": "Stale summary.",
+            },
+            {
+                "record_id": original,
+                "section_id": "page-missing",
+                "chunk_id": f"{original}-9",
+                "evidence_text": "Missing section.",
+            },
+        ]
+        for record_id, bodies in (
+            (original, ["Measurement caveats.", "Equipment notes."]),
+            (promoted, ["Survey overview.", "Survey results.", "Survey instruments."]),
+            (trailing, ["Outlook summary.", "Outlook caveats."]),
+        ):
+            blocks = {}
+            for index, body in enumerate(bodies, 1):
+                section_id = f"page-{index}"
+                blocks[section_id] = {"body": body}
+                hits.append(
+                    {
+                        "record_id": record_id,
+                        "section_id": section_id,
+                        "chunk_id": f"{record_id}-{index}",
+                        "evidence_text": body,
+                    }
+                )
+            records[record_id] = {
+                "id": record_id,
+                "review": {"status": "reviewed"},
+                "sections": [
+                    {"id": section_id, "type": "article_body"} for section_id in blocks
+                ],
+                "locales": {"en": {"title": record_id, "blocks": blocks}},
+            }
+
+        def pack(*, configured, scores):
+            with (
+                patch.object(
+                    retrieval, "search_with_mode", return_value=(list(hits), "hybrid")
+                ),
+                patch.object(storage, "get_record", side_effect=records.get),
+                patch.object(storage, "lexical_search", return_value=[]),
+                patch.object(reranker, "is_configured", return_value=configured),
+                patch.object(
+                    reranker,
+                    "score_documents",
+                    return_value=reranker.RerankResult("applied", scores),
+                ) as score_documents,
+            ):
+                evidence = retrieval.evidence_for(
+                    "How is the speed of a star measured?", "en", prefer_article=True
+                )
+            if not configured:
+                score_documents.assert_not_called()
+            return [item.record["id"] for item in evidence.values()]
+
+        disabled = pack(configured=False, scores=())
+        self.assertEqual(disabled[:4], [original, original, promoted, trailing])
+        self.assertEqual(
+            pack(configured=True, scores=tuple(-float(index) for index in range(len(hits)))),
+            disabled,
+        )
+        lead = pack(
+            configured=True,
+            scores=tuple(1.0 if hit["record_id"] == promoted else 0.0 for hit in hits),
+        )
+        self.assertEqual(lead[:4], [promoted, promoted, original, original])
+
+        with (
+            patch.object(retrieval, "search_with_mode", return_value=(hits, "hybrid")),
+            patch.object(storage, "get_record", side_effect=records.get),
+            patch.object(storage, "lexical_search", return_value=[]),
+            patch.object(reranker, "is_configured", return_value=True),
+            patch.object(
+                reranker,
+                "score_documents",
+                side_effect=lambda question, documents: reranker.RerankResult(
+                    "applied",
+                    tuple(
+                        1.0 if hit["record_id"] == promoted else 0.0 for hit in hits
+                    ),
+                ),
+            ),
+        ):
+            evidence = retrieval.evidence_for(
+                "How is the speed of a star measured?", "en", prefer_article=True
+            )
+
+        lead = list(evidence.values())[:4]
+        self.assertEqual(
+            [item.record["id"] for item in lead], [promoted, promoted, original, original]
+        )
+        self.assertEqual(
+            [item.chunk_id for item in lead[2:]], [f"{original}-1", f"{original}-2"]
+        )
+        self.assertEqual(lead[2].text, "Measurement caveats.")
+        self.assertEqual(lead[3].text, "Equipment notes.")
+
+    def test_explicit_source_scope_ignores_a_competing_article_without_scope(self):
+        selected = "article:measurement"
+        other = "article:survey"
+        records = {
+            record_id: {
+                "id": record_id,
+                "review": {"status": "reviewed"},
+                "sections": [
+                    {"id": f"page-{index}", "type": "article_body"}
+                    for index in (1, 2, 3)
+                ],
+                "locales": {
+                    "en": {
+                        "title": record_id,
+                        "blocks": {
+                            f"page-{index}": {"body": f"{record_id} body {index}."}
+                            for index in (1, 2, 3)
+                        },
+                    }
+                },
+            }
+            for record_id in (selected, other)
+        }
+        hits = [
+            {
+                "record_id": record_id,
+                "section_id": f"page-{index}",
+                "chunk_id": f"{record_id}-{index}",
+                "evidence_text": f"{record_id} body {index}.",
+            }
+            for record_id in (selected, other)
+            for index in (1, 2, 3)
+        ]
+
+        def pack(article_scope):
+            with (
+                patch.object(
+                    retrieval, "search_with_mode", return_value=(list(hits), "hybrid")
+                ),
+                patch.object(storage, "get_record", side_effect=records.get),
+                patch.object(storage, "lexical_search", return_value=[]),
+                patch.object(reranker, "is_configured", return_value=True),
+                patch.object(
+                    reranker,
+                    "score_documents",
+                    side_effect=lambda question, documents: reranker.RerankResult(
+                        "applied",
+                        tuple(
+                            1.0 if hit["record_id"] == other else 0.0 for hit in hits
+                        ),
+                    ),
+                ),
+            ):
+                evidence = retrieval.evidence_for(
+                    "How is the speed of a star measured?",
+                    "en",
+                    prefer_article=True,
+                    article_scope=article_scope,
+                )
+            return [
+                (item.record["id"], item.section["id"]) for item in evidence.values()
+            ]
+
+        explicit = pack(ArticleScope((selected,)))
+        self.assertEqual([record for record, _ in explicit], [selected] * len(explicit))
+        self.assertEqual(
+            pack(ArticleScope())[:3],
+            [(other, "page-1"), (other, "page-2"), (selected, "page-1")],
+        )
+
     def test_http_failure_keeps_original_evidence_order(self):
         second = make_term(
             2,
