@@ -66,7 +66,7 @@ def prepare(paths: list[Path]) -> dict:
     def scoped_pool(case: dict, hits: list[dict]):
         question, locale = case["question"], case["locale"]
         scope = retrieval.explicit_articles(question, case.get("context_record_id"))
-        return retrieval._scoped_hits(
+        return retrieval.scoped_hits(
             hits, question, locale, scope
         ) if scope else hits, bool(scope)
 
@@ -308,7 +308,7 @@ def evaluate(pools: dict, models: dict) -> dict:
                     patch.object(
                         retrieval, "search_with_mode", return_value=(hits, "hybrid")
                     ),
-                    patch.object(retrieval, "_scoped_hits", return_value=hits) as scope,
+                    patch.object(retrieval, "scoped_hits", return_value=hits) as scope,
                 ):
                     evidence = retrieval.evidence_for(
                         case["question"],
