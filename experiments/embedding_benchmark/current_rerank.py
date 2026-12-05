@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import math
+import re
 import time
 from importlib import import_module
 from importlib.metadata import version
@@ -38,21 +39,27 @@ def read(path: Path):
 def replay_inputs() -> tuple[dict[str, dict], dict]:
     from app.assistant import retrieval
     from app.catalog import storage
-    from app.catalog.index import read_manifest
-    from experiments.embedding_benchmark.run import benchmark_cases
+    from app.catalog.index import ARTIFACT_HASH_FIELDS, artifact_generation
+    from experiments.embedding_benchmark.run import benchmark_cases, read_source_index
 
     storage.ensure_database()
     root = storage.DATA / "index"
-    manifest = read_manifest(root)
+    generation = artifact_generation(root)
+    manifest, source_index = read_source_index(root)
     if manifest["corpus_sha256"] != storage.corpus_version():
         raise ValueError("The catalogue and current index do not match")
-    chunks_sha = checksum(root / "chunks.jsonl")
-    if chunks_sha != manifest["chunks_sha256"]:
-        raise ValueError("Benchmark chunks do not match the current index")
+    for filename, hash_field in ARTIFACT_HASH_FIELDS.items():
+        if checksum(root / filename) != manifest[hash_field]:
+            raise ValueError(
+                f"Benchmark {filename} does not match the current index manifest"
+            )
+    if artifact_generation(root) != generation:
+        raise ValueError("Benchmark index artifacts changed during verification")
     cases, suites = benchmark_cases()
     return {case["id"]: case for case, _ in cases}, {
         "suite_sha256": suites,
-        "chunks_sha256": chunks_sha,
+        "chunks_sha256": manifest["chunks_sha256"],
+        "source_index": source_index,
         "packing_version": retrieval.PACKING_VERSION,
     }
 
@@ -76,13 +83,23 @@ def prepare(paths: list[Path]) -> dict:
     for path in paths:
         content = path.read_bytes()
         report = json.loads(content)
-        if (
-            any(report.get(key) != value for key, value in provenance.items())
-            or report["semantic_pool"] != POOL
-            or report["min_score"] != -1.0
-        ):
+        for key, value in provenance.items():
+            if report.get(key) != value:
+                raise ValueError(
+                    f"{path}: candidate export differs from current {key}; export again"
+                )
+        if report["semantic_pool"] != POOL or report["min_score"] != -1.0:
             raise ValueError(f"{path}: unexpected retrieval settings")
         arm = report["arm"]
+        index_sha = report.get("index_sha256")
+        if not isinstance(index_sha, str) or not re.fullmatch(
+            r"[0-9a-f]{64}", index_sha
+        ):
+            raise ValueError(f"{path}: missing or invalid index_sha256; export again")
+        if arm == "qwen" and index_sha != provenance["source_index"]["index_sha256"]:
+            raise ValueError(
+                f"{path}: Qwen index_sha256 differs from the current index; export again"
+            )
         if arm in arms:
             raise ValueError(f"Repeated arm: {arm}")
         ids = {row["id"] for row in report["cases"]}
@@ -92,6 +109,7 @@ def prepare(paths: list[Path]) -> dict:
             )
         arms[arm] = {
             "model": report["model"],
+            "index_sha256": index_sha,
             "sha256": hashlib.sha256(content).hexdigest(),
         }
         for saved in report["cases"]:

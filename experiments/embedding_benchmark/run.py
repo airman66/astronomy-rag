@@ -1,6 +1,7 @@
 """Compare embeddings over the production chunks and RU/EN retrieval rubrics."""
 
 import argparse
+import hashlib
 import json
 import platform
 import subprocess
@@ -18,6 +19,7 @@ import requests
 from app.assistant import retrieval
 from app.catalog import search, storage, vector
 from app.catalog.index import (
+    MANIFEST_NAME,
     embedding_data,
     file_generation,
     load_artifacts,
@@ -49,11 +51,25 @@ POOL = 40
 type ExpectedGroups = tuple[list[list[dict]], list[list[dict]]]
 
 
+def read_source_index(root: Path) -> tuple[dict, dict[str, str]]:
+    content = (root / MANIFEST_NAME).read_bytes()
+    manifest = json.loads(content)
+    return manifest, {
+        "manifest_sha256": hashlib.sha256(content).hexdigest(),
+        "index_sha256": manifest["index_sha256"],
+        "vector_map_sha256": manifest["vector_map_sha256"],
+    }
+
+
 def qwen_encoder(url: str, manifest: dict):
     session = requests.Session()
 
-    def encode(question: str):
-        prompt = f"Instruct: {manifest['query_instruction']}\nQuery: {question}"
+    def encode(text: str, *, as_query: bool = True):
+        prompt = (
+            f"Instruct: {manifest['query_instruction']}\nQuery: {text}"
+            if as_query
+            else text
+        )
         response = session.post(
             url,
             json={
@@ -68,10 +84,33 @@ def qwen_encoder(url: str, manifest: dict):
             response.json(), manifest["model"], manifest["model_file"]
         )
         if len(rows) != 1 or rows[0]["index"] != 0:
-            raise ValueError("Expected one query embedding from llama-server")
+            raise ValueError("Expected one embedding from llama-server")
         return rows[0]["embedding"]
 
     return encode
+
+
+def check_qwen_pooling(
+    encode, index, mapping: list[dict], chunks: dict[str, dict]
+) -> None:
+    """Check document embeddings against the vectors already stored in the Qwen index."""
+    if not mapping:
+        raise ValueError("Cannot verify Qwen pooling against an empty index")
+    positions = list(dict.fromkeys((0, len(mapping) // 2, len(mapping) - 1)))
+    texts = [
+        chunks[mapping[position]["chunk_id"]]["search_text"] for position in positions
+    ]
+    vectors = normalize(
+        [encode(text, as_query=False) for text in texts], len(positions), index.d
+    )
+    reference = normalize(
+        [index.reconstruct(position) for position in positions], len(positions), index.d
+    )
+    # Allow numerical differences between the server that built the index and this run.
+    if ((vectors * reference).sum(axis=1) < 0.99).any():
+        raise ValueError(
+            "Qwen embeddings do not match the index; start llama-server with --pooling last"
+        )
 
 
 def encode_candidate(
@@ -111,6 +150,7 @@ def encode_candidate(
     index_path = args.output.with_suffix(".faiss")
     manifest_path = args.output.with_suffix(".index.json")
     index = None
+    index_sha = None
     cached_encoding_ms = None
     generation = file_generation(index_path)
     if generation is not None and manifest_path.exists():
@@ -129,6 +169,7 @@ def encode_candidate(
                 and file_generation(index_path) == generation
             ):
                 index = cached_index
+                index_sha = cached["index_sha256"]
                 cached_encoding_ms = cached["document_encoding_ms"]
 
     with TemporaryDirectory(dir=args.output.parent) as temp:
@@ -184,7 +225,7 @@ def encode_candidate(
             )
         else:
             config["document_encoding_ms"] = cached_encoding_ms
-    return queries, encoder["embedding_ms"], index, config
+    return queries, encoder["embedding_ms"], index, config, index_sha
 
 
 def expectations(case: dict) -> ExpectedGroups:
@@ -353,6 +394,9 @@ def main() -> None:
     args.output.parent.mkdir(parents=True, exist_ok=True)
     root = storage.DATA / "index"
     index, mapping, chunks, manifest, _ = load_artifacts(root)
+    source_manifest, source_index = read_source_index(root)
+    if source_manifest != manifest:
+        raise ValueError("Index manifest changed during loading")
     storage.ensure_database()
     if storage.corpus_version() != manifest["corpus_sha256"]:
         raise ValueError("Vector index does not match the SQLite catalogue")
@@ -366,11 +410,13 @@ def main() -> None:
     model = None
     model_file = None
     qwen_server = None
+    index_sha = None
     index_bytes = 0
     if args.model == "qwen":
         encode = qwen_encoder(args.qwen_url, manifest)
         model_file = model_path(storage.DATA / "models", manifest)
         qwen_server = qwen_server_signature(args.qwen_url, manifest, model_file)
+        check_qwen_pooling(encode, index, mapping, chunks)
         model = {
             key: manifest[key]
             for key in (
@@ -379,13 +425,15 @@ def main() -> None:
                 "model_sha256",
                 "dimension",
                 "quantization",
+                "pooling",
             )
         }
         model["server"] = qwen_server
+        index_sha = source_index["index_sha256"]
         index_bytes = (root / "index.faiss").stat().st_size
     elif args.model in MODELS:
         queries = [case["question"] for case, _ in cases]
-        encoded, latencies, index, model = encode_candidate(
+        encoded, latencies, index, model, index_sha = encode_candidate(
             args,
             mapping,
             queries,
@@ -415,12 +463,10 @@ def main() -> None:
             cases, embeddings, latencies, strict=True
         )
     ]
-    if (
-        qwen_server is not None
-        and model_file is not None
-        and qwen_server_signature(args.qwen_url, manifest, model_file) != qwen_server
-    ):
-        raise ValueError("Qwen server changed during the benchmark")
+    if qwen_server is not None and model_file is not None and encode is not None:
+        if qwen_server_signature(args.qwen_url, manifest, model_file) != qwen_server:
+            raise ValueError("Qwen server changed during the benchmark")
+        check_qwen_pooling(encode, index, mapping, chunks)
     all_locales = {"all": summarize(rows)}
     for locale in sorted({row["locale"] for row in rows}):
         all_locales[locale] = summarize(
@@ -433,6 +479,8 @@ def main() -> None:
         "chunks_sha256": manifest["chunks_sha256"],
         "chunk_count": len(chunks),
         "index_bytes": index_bytes,
+        "index_sha256": index_sha,
+        "source_index": source_index,
         "suite_sha256": suites,
         "semantic_pool": POOL,
         "min_score": args.min_score,

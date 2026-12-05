@@ -133,8 +133,7 @@ def qwen_server_signature(url: str, manifest: dict, model_file: Path) -> dict:
 
     llama-server echoes the requested model alias, so the response model ID
     cannot detect a wrong server; /props model_path plus the weights checksum
-    can. Pooling is not exposed by /props and stays pinned by the documented
-    --pooling last server command.
+    can. The runner separately checks effective pooling against indexed vectors.
     """
     response = requests.get(urljoin(url, "/props"), timeout=30)
     response.raise_for_status()

@@ -2,10 +2,13 @@ import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
+
+import faiss
+import numpy as np
 
 from app.infra.files import checksum
-from experiments.embedding_benchmark import current_rerank, encode
+from experiments.embedding_benchmark import current_rerank, encode, run
 
 
 class EmbeddingBenchmarkTests(unittest.TestCase):
@@ -66,9 +69,30 @@ class EmbeddingBenchmarkTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "checksum"):
                     encode.qwen_server_signature(url, {"model_sha256": "stale"}, model)
 
+    def test_qwen_pooling_checks_the_document_vectors(self):
+        index = faiss.IndexFlatIP(2)
+        index.add(np.asarray([[1, 0], [0, 1]], dtype="float32"))
+        mapping = [{"chunk_id": "a"}, {"chunk_id": "b"}]
+        chunks = {"a": {"search_text": "first"}, "b": {"search_text": "second"}}
+        encoder = Mock(side_effect=[[1, 0.002], [0.002, 1], [1, 0], [1, 0]])
+
+        run.check_qwen_pooling(encoder, index, mapping, chunks)
+        self.assertEqual(
+            encoder.call_args_list,
+            [
+                call("first", as_query=False),
+                call("second", as_query=False),
+            ],
+        )
+        with self.assertRaisesRegex(ValueError, "--pooling last"):
+            run.check_qwen_pooling(encoder, index, mapping, chunks)
+
     def test_prepare_requires_every_question_exactly_once(self):
         questions = {"q1": {}, "q2": {}}
-        provenance = {"chunks_sha256": "chunks"}
+        provenance = {
+            "chunks_sha256": "chunks",
+            "source_index": {"index_sha256": "a" * 64},
+        }
         with (
             TemporaryDirectory() as directory,
             patch.object(
@@ -85,6 +109,9 @@ class EmbeddingBenchmarkTests(unittest.TestCase):
                                 "semantic_pool": 40,
                                 "min_score": -1.0,
                                 "arm": "qwen",
+                                "index_sha256": provenance["source_index"][
+                                    "index_sha256"
+                                ],
                                 "cases": [{"id": case_id} for case_id in ids],
                             }
                         ),
@@ -93,11 +120,48 @@ class EmbeddingBenchmarkTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "exactly once"):
                         current_rerank.prepare([path])
 
+    def test_prepare_checks_source_manifest_and_actual_index_hash(self):
+        source_index = {"manifest_sha256": "a" * 64, "index_sha256": "b" * 64}
+        provenance = {"chunks_sha256": "chunks", "source_index": source_index}
+        report = {
+            **provenance,
+            "semantic_pool": 40,
+            "min_score": -1.0,
+            "arm": "qwen",
+            "index_sha256": source_index["index_sha256"],
+        }
+        with (
+            TemporaryDirectory() as directory,
+            patch.object(
+                current_rerank, "replay_inputs", return_value=({}, provenance)
+            ),
+        ):
+            path = Path(directory) / "candidates.json"
+            cases = [
+                (
+                    {"source_index": {**source_index, "manifest_sha256": "c" * 64}},
+                    "source_index",
+                ),
+                ({"index_sha256": "d" * 64}, "Qwen index_sha256"),
+                (
+                    {"arm": "bge-m3", "index_sha256": None},
+                    "missing or invalid index_sha256",
+                ),
+            ]
+            for overrides, error in cases:
+                with self.subTest(error=error):
+                    path.write_text(
+                        json.dumps({**report, **overrides}), encoding="utf-8"
+                    )
+                    with self.assertRaisesRegex(ValueError, error):
+                        current_rerank.prepare([path])
+
     def test_evaluate_rejects_stale_replay_inputs(self):
         provenance = {
             "packing_version": "new packer",
             "chunks_sha256": "new chunks",
             "suite_sha256": {"suite.json": "new suite"},
+            "source_index": {"manifest_sha256": "new index manifest"},
         }
         with patch.object(
             current_rerank, "replay_inputs", return_value=({}, provenance)
