@@ -1,5 +1,6 @@
 import json
 import unittest
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, call, patch
@@ -49,6 +50,34 @@ class EmbeddingBenchmarkTests(unittest.TestCase):
         self.assertTrue(encode.same_gemma_probe(before, warm.tolist()))
         self.assertFalse(encode.same_gemma_probe(before, different))
         self.assertFalse(encode.same_gemma_probe(before, None))
+
+    def test_gemma_worker_encodes_questions_with_the_qa_prefix(self):
+        question = "Почему происходит затмение?"
+        model_id, revision, dimension = encode.MODELS["gemma2"]
+        encoder = Mock(return_value=np.ones((1, dimension), dtype="float32"))
+        with TemporaryDirectory() as directory:
+            request = {
+                "arm": "gemma2",
+                "gemma_url": "http://localhost:18736/v1/embeddings",
+                "server": {"pooling": "mean"},
+                "weights_file_bytes": 1,
+                "batch_size": 16,
+                "output": directory,
+                "chunk_ids": [],
+                "questions": [question],
+            }
+            with (
+                patch("sys.stdin", StringIO(json.dumps(request))),
+                patch.object(encode, "gemma_encoder", return_value=encoder) as start,
+            ):
+                encode.main()
+            report = json.loads((Path(directory) / "encoder.json").read_bytes())
+
+        start.assert_called_once_with(request["gemma_url"], model_id)
+        query = [f"task: question answering | query: {question}"]
+        self.assertEqual(encoder.call_args_list, [call(query, 1), call(query, 1)])
+        self.assertEqual(report["model"]["query_format"], "QuestionAnswering")
+        self.assertEqual(report["model"]["revision"], revision)
 
     def test_qwen_server_signature_requires_the_pinned_gguf(self):
         with TemporaryDirectory() as directory:
@@ -148,7 +177,11 @@ class EmbeddingBenchmarkTests(unittest.TestCase):
 
     def test_prepare_checks_source_manifest_and_actual_index_hash(self):
         source_index = {"manifest_sha256": "a" * 64, "index_sha256": "b" * 64}
-        provenance = {"chunks_sha256": "chunks", "source_index": source_index}
+        provenance = {
+            "chunks_sha256": "chunks",
+            "source_index": source_index,
+            "retrieval_code_sha256": {"app/catalog/search.py": "c" * 64},
+        }
         report = {
             **provenance,
             "semantic_pool": 40,
@@ -168,6 +201,7 @@ class EmbeddingBenchmarkTests(unittest.TestCase):
                     {"source_index": {**source_index, "manifest_sha256": "c" * 64}},
                     "source_index",
                 ),
+                ({"retrieval_code_sha256": None}, "retrieval_code_sha256"),
                 ({"index_sha256": "d" * 64}, "Qwen index_sha256"),
                 (
                     {"arm": "bge-m3", "index_sha256": None},
@@ -182,12 +216,30 @@ class EmbeddingBenchmarkTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, error):
                         current_rerank.prepare([path])
 
+    def test_retrieval_code_sha_changes_when_rrf_changes(self):
+        path = "app/catalog/search.py"
+        self.assertIn(path, run.RETRIEVAL_CODE_FILES)
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / path
+            source.parent.mkdir(parents=True)
+            source.write_text("RRF_K = 60\n")
+            with (
+                patch.object(run, "REPO_ROOT", root),
+                patch.object(run, "RETRIEVAL_CODE_FILES", (path,)),
+            ):
+                original = run.retrieval_code_sha256()
+                self.assertEqual(original, {path: checksum(source)})
+                source.write_text("RRF_K = 30\n")
+                self.assertNotEqual(run.retrieval_code_sha256(), original)
+
     def test_evaluate_rejects_stale_replay_inputs(self):
         provenance = {
             "packing_version": "new packer",
             "chunks_sha256": "new chunks",
             "suite_sha256": {"suite.json": "new suite"},
             "source_index": {"manifest_sha256": "new index manifest"},
+            "retrieval_code_sha256": {"app/catalog/search.py": "new search"},
         }
         with patch.object(
             current_rerank, "replay_inputs", return_value=({}, provenance)
@@ -201,6 +253,7 @@ class EmbeddingBenchmarkTests(unittest.TestCase):
         provenance = {
             "source_index": {"index_sha256": "source"},
             "packing_version": "packer",
+            "retrieval_code_sha256": {"app/catalog/search.py": "search digest"},
         }
         arms = {"qwen": {"index_sha256": "index", "sha256": "candidate export"}}
         with TemporaryDirectory() as directory:
@@ -241,6 +294,9 @@ class EmbeddingBenchmarkTests(unittest.TestCase):
                 result = json.loads(output.read_bytes())
                 self.assertEqual(result["pools_sha256"], checksum(pool_path))
                 self.assertEqual(result["source_index"], provenance["source_index"])
+                self.assertEqual(
+                    result["retrieval_code_sha256"], provenance["retrieval_code_sha256"]
+                )
                 self.assertEqual(result["embedding_arms"], arms)
                 self.assertEqual(
                     result["rerankers"]["minilm"]["scores_sha256"], checksum(score_path)

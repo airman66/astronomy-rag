@@ -230,7 +230,7 @@ def main() -> None:
             "server": request["server"],
             "pooling": request["server"]["pooling"],
             "document_format": "title | heading + body",
-            "query_format": "SearchQuery",
+            "query_format": "QuestionAnswering",
         }
     else:
         encode, backend = bge_encoder(request, model_id, revision)
@@ -264,7 +264,7 @@ def main() -> None:
         np.save(output / "documents.npy", vectors, allow_pickle=False)
 
     questions = [
-        f"task: search result | query: {question}" if gemma else question
+        f"task: question answering | query: {question}" if gemma else question
         for question in request["questions"]
     ]
     encode(questions[:1], 1)

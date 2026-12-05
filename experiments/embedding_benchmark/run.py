@@ -48,7 +48,20 @@ SUITES = (
     Path("data/eval/assistant/full_questions.json"),
 )
 POOL = 40
+REPO_ROOT = Path(__file__).resolve().parents[2]
+RETRIEVAL_CODE_FILES = (
+    "app/catalog/search.py",
+    "app/catalog/storage.py",
+    "app/catalog/vector.py",
+    "app/assistant/source_policy.py",
+    "app/assistant/retrieval.py",
+)
 type ExpectedGroups = tuple[list[list[dict]], list[list[dict]]]
+
+
+def retrieval_code_sha256() -> dict[str, str]:
+    """Fingerprint dense ranking, FTS, RRF, article scope and context packing."""
+    return {path: checksum(REPO_ROOT / path) for path in RETRIEVAL_CODE_FILES}
 
 
 def read_source_index(root: Path) -> tuple[dict, dict[str, str]]:
@@ -389,6 +402,7 @@ def main() -> None:
     if args.case_limit is not None and args.case_limit < 1:
         parser.error("Use a positive case limit")
 
+    retrieval_hashes = retrieval_code_sha256()
     args.output.parent.mkdir(parents=True, exist_ok=True)
     root = storage.DATA / "index"
     index, mapping, chunks, manifest, _ = load_artifacts(root)
@@ -465,6 +479,8 @@ def main() -> None:
         if qwen_server_signature(args.qwen_url, manifest, model_file) != qwen_server:
             raise ValueError("Qwen server changed during the benchmark")
         check_qwen_pooling(encode, index, mapping, chunks)
+    if retrieval_code_sha256() != retrieval_hashes:
+        raise ValueError("Retrieval code changed during the benchmark")
     all_locales = {"all": summarize(rows)}
     for locale in sorted({row["locale"] for row in rows}):
         all_locales[locale] = summarize(
@@ -483,6 +499,7 @@ def main() -> None:
         "semantic_pool": POOL,
         "min_score": args.min_score,
         "packing_version": retrieval.PACKING_VERSION,
+        "retrieval_code_sha256": retrieval_hashes,
         "peak_process_rss_bytes": peak_rss_bytes(),
         "metrics": all_locales,
         "cases": rows,

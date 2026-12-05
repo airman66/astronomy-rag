@@ -36,7 +36,11 @@ def replay_inputs() -> tuple[dict[str, dict], dict]:
     from app.assistant import retrieval
     from app.catalog import storage
     from app.catalog.index import ARTIFACT_HASH_FIELDS, artifact_generation
-    from experiments.embedding_benchmark.run import benchmark_cases, read_source_index
+    from experiments.embedding_benchmark.run import (
+        benchmark_cases,
+        read_source_index,
+        retrieval_code_sha256,
+    )
 
     storage.ensure_database()
     root = storage.DATA / "index"
@@ -57,6 +61,7 @@ def replay_inputs() -> tuple[dict[str, dict], dict]:
         "chunks_sha256": manifest["chunks_sha256"],
         "source_index": source_index,
         "packing_version": retrieval.PACKING_VERSION,
+        "retrieval_code_sha256": retrieval_code_sha256(),
     }
 
 
@@ -293,7 +298,9 @@ def evaluate(pools: dict, models: dict) -> dict:
     questions, provenance = replay_inputs()
     for key, value in provenance.items():
         if pools.get(key) != value:
-            raise ValueError(f"Frozen candidates no longer match current {key}")
+            raise ValueError(
+                f"Frozen candidates no longer match current {key}; export and prepare again"
+            )
     cases = pools["cases"]
     if cases.keys() != questions.keys() or any(
         row["case"] != questions[case_id] for case_id, row in cases.items()
