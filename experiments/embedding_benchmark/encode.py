@@ -1,0 +1,190 @@
+"""Encode benchmark inputs in a process with its own OpenMP runtime."""
+
+import json
+import platform
+import resource
+import sys
+import time
+from importlib import import_module
+from importlib.metadata import version
+from pathlib import Path
+
+import numpy as np
+import requests
+
+from app.catalog.index import embedding_data
+from app.infra.files import write_json
+
+GEMMA_FILE = "embeddinggemma-2-BF16.gguf"
+GEMMA_SHA = "68bae29d62fb8c7d23e98d21fd4662753ddd636e6b62b8a70dfe059a9844f216"
+MODELS = {
+    "gemma2": (
+        "ggml-org/embeddinggemma-2-GGUF",
+        "6ea3e3a309d12a4779cfda98b8c19800d2d5da71",
+        768,
+    ),
+    "bge-m3": ("BAAI/bge-m3", "5617a9f61b028005a4858fdac845db406aefb181", 1024),
+}
+
+
+def normalize(values, rows: int, dimension: int) -> np.ndarray:
+    matrix = np.ascontiguousarray(np.atleast_2d(values), dtype="float32")
+    if matrix.shape != (rows, dimension):
+        raise ValueError(
+            f"Expected {rows} vectors of dimension {dimension}, got {matrix.shape}"
+        )
+    norms = np.linalg.norm(matrix, axis=1)
+    if not np.isfinite(norms).all() or np.any(norms == 0):
+        raise ValueError("Invalid embedding norms")
+    return matrix / norms[:, None]
+
+
+def gemma_document(row: dict) -> str:
+    passage = "\n".join(filter(None, (row["heading"], row["text"])))
+    return f"title: {row['title'] or 'none'} | text: {passage}"
+
+
+def peak_rss_bytes() -> int:
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return peak if platform.system() == "Darwin" else peak * 1024
+
+
+def gemma_encoder(url: str, model_id: str):
+    session = requests.Session()
+
+    def encode(texts: list[str], batch_size: int, progress: bool = False):
+        embeddings = []
+        for offset in range(0, len(texts), batch_size):
+            batch = texts[offset : offset + batch_size]
+            response = session.post(
+                url,
+                json={
+                    "input": batch,
+                    "model": model_id,
+                    "encoding_format": "float",
+                },
+                timeout=120,
+            )
+            if not response.ok:
+                raise ValueError(
+                    f"Gemma embeddings failed for offset {offset}: {response.text[:400]}"
+                )
+            rows = sorted(
+                embedding_data(response.json(), model_id, GEMMA_FILE),
+                key=lambda row: row["index"],
+            )
+            if [row["index"] for row in rows] != list(range(len(batch))):
+                raise ValueError("Unexpected Gemma result indices")
+            embeddings.extend(row["embedding"] for row in rows)
+            if progress and offset % (batch_size * 32) == 0:
+                print(f"Gemma 2: {len(embeddings)}/{len(texts)} chunks", flush=True)
+        return embeddings
+
+    return encode
+
+
+def bge_encoder(request: dict, model_id: str, revision: str):
+    torch = import_module("torch")
+    sentence_transformers = import_module("sentence_transformers")
+    device, dtype = request["device"], request["dtype"]
+    torch.set_num_threads(request["threads"])
+    load_start = time.perf_counter()
+    model = sentence_transformers.SentenceTransformer(
+        model_id,
+        revision=revision,
+        device=device,
+        model_kwargs={"dtype": getattr(torch, dtype)},
+    )
+    config = {
+        "implementation": "sentence-transformers",
+        "device": device,
+        "dtype": dtype,
+        "model_max_tokens": model.max_seq_length,
+        "torch": version("torch"),
+        "sentence_transformers": version("sentence-transformers"),
+        "transformers": version("transformers"),
+        "weights_load_ms": round(1000 * (time.perf_counter() - load_start), 3),
+        "model_parameter_bytes": sum(
+            p.numel() * p.element_size() for p in model.parameters()
+        ),
+        "document_format": "search_text",
+        "query_format": "unprompted",
+        "threads": request["threads"],
+    }
+
+    def encode(texts: list[str], batch_size: int, progress: bool = False):
+        return model.encode(texts, batch_size=batch_size, show_progress_bar=progress)
+
+    return encode, config
+
+
+def main() -> None:
+    request = json.load(sys.stdin)
+    model_id, revision, dimension = MODELS[request["arm"]]
+    gemma = request["arm"] == "gemma2"
+    if gemma:
+        encode = gemma_encoder(request["gemma_url"], model_id)
+        backend = {
+            "implementation": "llama.cpp",
+            "quantization": "BF16",
+            "weights_sha256": GEMMA_SHA,
+            "weights_file_bytes": request["weights_file_bytes"],
+            "document_format": "title | heading + body",
+            "query_format": "SearchQuery",
+        }
+    else:
+        encode, backend = bge_encoder(request, model_id, revision)
+    config = {
+        **backend,
+        "id": model_id,
+        "revision": revision,
+        "dimension": dimension,
+        "batch_size": request["batch_size"],
+    }
+    output = Path(request["output"])
+    if request["chunk_ids"]:
+        with Path(request["chunks_path"]).open(encoding="utf-8") as file:
+            rows = (json.loads(line) for line in file if line.strip())
+            chunks = {row["id"]: row for row in rows}
+        rows = [chunks[chunk_id] for chunk_id in request["chunk_ids"]]
+        documents = (
+            [gemma_document(row) for row in rows]
+            if gemma
+            else [row["search_text"] for row in rows]
+        )
+        started = time.perf_counter()
+        vectors = normalize(
+            encode(documents, request["batch_size"], progress=True),
+            len(rows),
+            dimension,
+        )
+        config["document_encoding_ms"] = round(
+            1000 * (time.perf_counter() - started), 3
+        )
+        np.save(output / "documents.npy", vectors, allow_pickle=False)
+
+    questions = [
+        f"task: search result | query: {question}" if gemma else question
+        for question in request["questions"]
+    ]
+    encode(questions[:1], 1)
+    vectors, latencies = [], []
+    for question in questions:
+        started = time.perf_counter()
+        vectors.append(normalize(encode([question], 1), 1, dimension)[0])
+        latencies.append(round(1000 * (time.perf_counter() - started), 3))
+    np.save(output / "queries.npy", np.stack(vectors), allow_pickle=False)
+    if not gemma:
+        torch = import_module("torch")
+        config["encoder_peak_rss_bytes"] = peak_rss_bytes()
+        if request["device"] == "mps":
+            config["mps_driver_allocated_bytes"] = torch.mps.driver_allocated_memory()
+        elif request["device"].startswith("cuda"):
+            config["cuda_peak_reserved_bytes"] = torch.cuda.max_memory_reserved(
+                request["device"]
+            )
+    write_json(output / "encoder.json", {"model": config, "embedding_ms": latencies})
+
+
+if __name__ == "__main__":
+    main()
