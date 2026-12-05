@@ -174,6 +174,7 @@ def run_case(
     score: float,
     embedding: np.ndarray | None,
     embed_ms: float | None,
+    export_semantic: bool,
 ) -> dict:
     question, locale = case["question"], case["locale"]
     started = time.perf_counter()
@@ -214,6 +215,7 @@ def run_case(
     return {
         "id": case["id"],
         "locale": locale,
+        **({"semantic_hits": semantic} if export_semantic else {}),
         "embedding_ms": embed_ms,
         "search_ms": search_ms,
         "retrieval_ms": retrieval_ms,
@@ -278,6 +280,11 @@ def main() -> None:
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument("--batch-size", type=int, default=16)
     parser.add_argument("--min-score", type=float, default=-1.0)
+    parser.add_argument(
+        "--export-semantic",
+        action="store_true",
+        help="Save the ordered semantic candidates for paired retrieval replay",
+    )
     parser.add_argument(
         "--case-limit", type=int, help="Truncate the question set for smoke runs"
     )
@@ -354,6 +361,7 @@ def main() -> None:
             args.min_score,
             embedding,
             latency,
+            args.export_semantic,
         )
         for (case, groups), embedding, latency in zip(
             cases, embeddings, latencies, strict=True
