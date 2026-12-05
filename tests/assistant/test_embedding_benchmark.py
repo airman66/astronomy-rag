@@ -4,6 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from app.infra.files import checksum
 from experiments.embedding_benchmark import current_rerank, encode
 
 
@@ -39,6 +40,31 @@ class EmbeddingBenchmarkTests(unittest.TestCase):
         self.assertTrue(encode.same_gemma_probe(before, warm.tolist()))
         self.assertFalse(encode.same_gemma_probe(before, different))
         self.assertFalse(encode.same_gemma_probe(before, None))
+
+    def test_qwen_server_signature_requires_the_pinned_gguf(self):
+        with TemporaryDirectory() as directory:
+            model = Path(directory) / "model.gguf"
+            model.write_bytes(b"weights")
+            other = Path(directory) / "other.gguf"
+            other.write_bytes(b"weights")
+            url = "http://localhost:18735/v1/embeddings"
+            manifest = {"model_sha256": checksum(model)}
+            props = {
+                "model_path": str(model),
+                "build_info": "b13007",
+                "default_generation_settings": {"n_ctx": 4096},
+                "total_slots": 1,
+            }
+            with patch.object(encode.requests, "get") as get:
+                get.return_value.json.return_value = props
+                server = encode.qwen_server_signature(url, manifest, model)
+                self.assertEqual(server["build_info"], "b13007")
+                props["model_path"] = str(other)
+                with self.assertRaisesRegex(ValueError, "pinned"):
+                    encode.qwen_server_signature(url, manifest, model)
+                props["model_path"] = str(model)
+                with self.assertRaisesRegex(ValueError, "checksum"):
+                    encode.qwen_server_signature(url, {"model_sha256": "stale"}, model)
 
     def test_prepare_requires_every_question_exactly_once(self):
         questions = {"q1": {}, "q2": {}}

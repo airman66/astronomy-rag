@@ -14,7 +14,7 @@ import numpy as np
 import requests
 
 from app.catalog.index import embedding_data
-from app.infra.files import write_json
+from app.infra.files import checksum, write_json
 
 GEMMA_FILE = "embeddinggemma-2-BF16.gguf"
 GEMMA_SHA = "68bae29d62fb8c7d23e98d21fd4662753ddd636e6b62b8a70dfe059a9844f216"
@@ -126,6 +126,35 @@ def same_gemma_probe(probe: np.ndarray, reference: list | np.ndarray | None) -> 
     return vectors.shape == probe.shape and bool(
         np.all(np.linalg.norm(probe - vectors, axis=1) <= 0.01)
     )
+
+
+def qwen_server_signature(url: str, manifest: dict, model_file: Path) -> dict:
+    """Verify the Qwen server serves the GGUF pinned in the index manifest.
+
+    llama-server echoes the requested model alias, so the response model ID
+    cannot detect a wrong server; /props model_path plus the weights checksum
+    can. Pooling is not exposed by /props and stays pinned by the documented
+    --pooling last server command.
+    """
+    response = requests.get(urljoin(url, "/props"), timeout=30)
+    response.raise_for_status()
+    props = response.json()
+    served_file = props.get("model_path")
+    if (
+        not served_file
+        or not Path(served_file).exists()
+        or not model_file.samefile(served_file)
+    ):
+        raise ValueError(
+            f"Qwen server must load the GGUF pinned in the index manifest: {served_file!r}"
+        )
+    if checksum(model_file) != manifest["model_sha256"]:
+        raise ValueError("Qwen GGUF checksum does not match the index manifest")
+    return {
+        "build_info": props["build_info"],
+        "context_size": props["default_generation_settings"]["n_ctx"],
+        "parallel_slots": props["total_slots"],
+    }
 
 
 def bge_encoder(request: dict, model_id: str, revision: str):

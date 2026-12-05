@@ -17,7 +17,12 @@ import requests
 
 from app.assistant import retrieval
 from app.catalog import search, storage, vector
-from app.catalog.index import embedding_data, file_generation, load_artifacts
+from app.catalog.index import (
+    embedding_data,
+    file_generation,
+    load_artifacts,
+    model_path,
+)
 from app.infra.files import checksum, write_json
 from experiments.embedding_benchmark.encode import (
     GEMMA_SHA,
@@ -25,6 +30,7 @@ from experiments.embedding_benchmark.encode import (
     gemma_server_signature,
     normalize,
     peak_rss_bytes,
+    qwen_server_signature,
     same_gemma_probe,
 )
 from experiments.rag_ab.retrieval import (
@@ -358,9 +364,13 @@ def main() -> None:
     embeddings: list[np.ndarray | None] = [None] * len(cases)
     latencies: list[float | None] = [None] * len(cases)
     model = None
+    model_file = None
+    qwen_server = None
     index_bytes = 0
     if args.model == "qwen":
         encode = qwen_encoder(args.qwen_url, manifest)
+        model_file = model_path(storage.DATA / "models", manifest)
+        qwen_server = qwen_server_signature(args.qwen_url, manifest, model_file)
         model = {
             key: manifest[key]
             for key in (
@@ -371,6 +381,7 @@ def main() -> None:
                 "quantization",
             )
         }
+        model["server"] = qwen_server
         index_bytes = (root / "index.faiss").stat().st_size
     elif args.model in MODELS:
         queries = [case["question"] for case, _ in cases]
@@ -404,6 +415,12 @@ def main() -> None:
             cases, embeddings, latencies, strict=True
         )
     ]
+    if (
+        qwen_server is not None
+        and model_file is not None
+        and qwen_server_signature(args.qwen_url, manifest, model_file) != qwen_server
+    ):
+        raise ValueError("Qwen server changed during the benchmark")
     all_locales = {"all": summarize(rows)}
     for locale in sorted({row["locale"] for row in rows}):
         all_locales[locale] = summarize(
