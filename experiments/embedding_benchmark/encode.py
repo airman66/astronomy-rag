@@ -1,5 +1,6 @@
 """Encode benchmark inputs in a process with its own OpenMP runtime."""
 
+import hashlib
 import json
 import platform
 import resource
@@ -18,6 +19,7 @@ from app.infra.files import checksum, write_json
 
 GEMMA_FILE = "embeddinggemma-2-BF16.gguf"
 GEMMA_SHA = "68bae29d62fb8c7d23e98d21fd4662753ddd636e6b62b8a70dfe059a9844f216"
+GEMMA_REFERENCE = Path(__file__).with_name("gemma_mean_reference.json")
 MODELS = {
     "gemma2": (
         "ggml-org/embeddinggemma-2-GGUF",
@@ -100,31 +102,45 @@ def gemma_server_signature(
             f"Gemma server must load the GGUF provided via --gemma-file: {served_file!r}"
         )
 
-    # llama-server does not expose pooling in /props. Probe both input formats
-    # so a change in effective encoding invalidates the document index.
-    probes = [
-        "title: Луна | text: Естественный спутник Земли.",
-        "task: search result | query: What causes solar eclipses?",
-    ]
+    if checksum(model_file) != GEMMA_SHA:
+        raise ValueError("Gemma GGUF checksum does not match the pinned release")
+
+    # /props omits pooling. Compare both input formats with a known mean-pooling run.
+    reference_bytes = GEMMA_REFERENCE.read_bytes()
+    reference = json.loads(reference_bytes)
+    probes = reference["inputs"]
     vectors = normalize(
         gemma_encoder(url, model_id)(probes, len(probes)),
         len(probes),
         MODELS["gemma2"][2],
     )
+    if reference["weights_sha256"] != GEMMA_SHA or not same_gemma_probe(
+        vectors, reference["embeddings"], max_distance=0.05
+    ):
+        raise ValueError(
+            "Gemma embeddings do not match the reference; use --pooling mean"
+        )
     return {
         "build_info": props["build_info"],
         "context_size": props["default_generation_settings"]["n_ctx"],
         "parallel_slots": props["total_slots"],
+        "pooling": "mean",
+        "reference_sha256": hashlib.sha256(reference_bytes).hexdigest(),
     }, vectors
 
 
-def same_gemma_probe(probe: np.ndarray, reference: list | np.ndarray | None) -> bool:
+def same_gemma_probe(
+    probe: np.ndarray,
+    reference: list | np.ndarray | None,
+    *,
+    max_distance: float = 0.01,
+) -> bool:
     if reference is None:
         return False
     vectors = np.asarray(reference, dtype="float32")
     # Metal can produce slightly different vectors as the server processes batches.
     return vectors.shape == probe.shape and bool(
-        np.all(np.linalg.norm(probe - vectors, axis=1) <= 0.01)
+        np.all(np.linalg.norm(probe - vectors, axis=1) <= max_distance)
     )
 
 
@@ -159,6 +175,9 @@ def qwen_server_signature(url: str, manifest: dict, model_file: Path) -> dict:
 def bge_encoder(request: dict, model_id: str, revision: str):
     torch = import_module("torch")
     sentence_transformers = import_module("sentence_transformers")
+    Pooling = import_module(
+        "sentence_transformers.sentence_transformer.modules"
+    ).Pooling
     device, dtype = request["device"], request["dtype"]
     torch.set_num_threads(request["threads"])
     load_start = time.perf_counter()
@@ -168,11 +187,17 @@ def bge_encoder(request: dict, model_id: str, revision: str):
         device=device,
         model_kwargs={"dtype": getattr(torch, dtype)},
     )
+    pooling_modes = [
+        module.pooling_mode for module in model if isinstance(module, Pooling)
+    ]
+    if pooling_modes != ["cls"]:
+        raise ValueError(f"BGE-M3 requires CLS pooling, got {pooling_modes!r}")
     config = {
         "implementation": "sentence-transformers",
         "device": device,
         "dtype": dtype,
         "model_max_tokens": model.max_seq_length,
+        "pooling": pooling_modes[0],
         "torch": version("torch"),
         "sentence_transformers": version("sentence-transformers"),
         "transformers": version("transformers"),
@@ -203,6 +228,7 @@ def main() -> None:
             "weights_sha256": GEMMA_SHA,
             "weights_file_bytes": request["weights_file_bytes"],
             "server": request["server"],
+            "pooling": request["server"]["pooling"],
             "document_format": "title | heading + body",
             "query_format": "SearchQuery",
         }

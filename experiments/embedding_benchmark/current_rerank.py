@@ -32,10 +32,6 @@ MODELS = {
 }
 
 
-def read(path: Path):
-    return json.loads(path.read_bytes())
-
-
 def replay_inputs() -> tuple[dict[str, dict], dict]:
     from app.assistant import retrieval
     from app.catalog import storage
@@ -386,7 +382,12 @@ def evaluate(pools: dict, models: dict) -> dict:
                 }
                 for metric in ("passages", "sources")
             }
-    return {"metrics": metrics, "cases": rows}
+    return {
+        **provenance,
+        "embedding_arms": pools["arms"],
+        "metrics": metrics,
+        "cases": rows,
+    }
 
 
 def main():
@@ -421,12 +422,38 @@ def main():
         result["pools_sha256"] = pools_sha
     else:
         models = {"off": None}
+        rerankers = {}
         for path in args.scores:
-            report = read(path)
-            if report["pools_sha256"] != pools_sha or report["model"] in models:
+            source = path.read_bytes()
+            report = json.loads(source)
+            model = report["model"]
+            if (
+                report["pools_sha256"] != pools_sha
+                or model in models
+                or (report["repo"], report["revision"]) != MODELS.get(model)
+            ):
                 raise ValueError(f"Incompatible or repeated score file: {path}")
-            models[report["model"]] = report
-        result = evaluate(pools, models)
+            models[model] = report
+            rerankers[model] = {
+                **{
+                    key: report[key]
+                    for key in (
+                        "repo",
+                        "revision",
+                        "device",
+                        "dtype",
+                        "max_length",
+                        "batch_size",
+                        "versions",
+                    )
+                },
+                "scores_sha256": hashlib.sha256(source).hexdigest(),
+            }
+        result = {
+            "pools_sha256": pools_sha,
+            "rerankers": rerankers,
+            **evaluate(pools, models),
+        }
         print(json.dumps(result["metrics"], indent=2))
     write_json(args.output, result)
 
