@@ -8,9 +8,10 @@ from experiments.embedding_benchmark import current_rerank, encode
 
 
 class EmbeddingBenchmarkTests(unittest.TestCase):
-    def test_gemma_server_signature_changes_with_the_vectors(self):
+    def test_gemma_server_probe_tolerates_numerical_drift_but_detects_a_change(self):
         model_id, _, dimension = encode.MODELS["gemma2"]
         first = [1.0, *([0.0] * (dimension - 1))]
+        drift = [1.0, 0.002, *([0.0] * (dimension - 2))]
         second = [0.0, 1.0, *([0.0] * (dimension - 2))]
         with TemporaryDirectory() as directory:
             model = Path(directory) / "model.gguf"
@@ -25,11 +26,19 @@ class EmbeddingBenchmarkTests(unittest.TestCase):
                     "default_generation_settings": {"n_ctx": 4096},
                     "total_slots": 2,
                 }
-                encoder.return_value.side_effect = [[first, first], [first, second]]
+                encoder.return_value.side_effect = [
+                    [first, first],
+                    [first, drift],
+                    [first, second],
+                ]
                 url = "http://localhost:18736/v1/embeddings"
-                before = encode.gemma_server_signature(url, model_id, model)
-                after = encode.gemma_server_signature(url, model_id, model)
-        self.assertNotEqual(before["probe_sha256"], after["probe_sha256"])
+                server, before = encode.gemma_server_signature(url, model_id, model)
+                same_server, warm = encode.gemma_server_signature(url, model_id, model)
+                _, different = encode.gemma_server_signature(url, model_id, model)
+        self.assertEqual(server, same_server)
+        self.assertTrue(encode.same_gemma_probe(before, warm.tolist()))
+        self.assertFalse(encode.same_gemma_probe(before, different))
+        self.assertFalse(encode.same_gemma_probe(before, None))
 
     def test_prepare_requires_every_question_exactly_once(self):
         questions = {"q1": {}, "q2": {}}

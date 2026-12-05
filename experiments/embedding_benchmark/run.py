@@ -25,6 +25,7 @@ from experiments.embedding_benchmark.encode import (
     gemma_server_signature,
     normalize,
     peak_rss_bytes,
+    same_gemma_probe,
 )
 from experiments.rag_ab.retrieval import (
     canonical_lexical,
@@ -80,11 +81,12 @@ def encode_candidate(
         "batch_size": args.batch_size,
     }
     runtime = {}
+    probe = None
     if args.model == "gemma2":
         if checksum(args.gemma_file) != GEMMA_SHA:
             raise ValueError("Gemma GGUF checksum does not match the pinned release")
         signature["weights_sha256"] = GEMMA_SHA
-        signature["server"] = gemma_server_signature(
+        signature["server"], probe = gemma_server_signature(
             args.gemma_url, model_id, args.gemma_file
         )
         runtime = {
@@ -107,8 +109,12 @@ def encode_candidate(
     generation = file_generation(index_path)
     if generation is not None and manifest_path.exists():
         cached = json.loads(manifest_path.read_bytes())
-        if cached["encoder"] == signature and cached["index_sha256"] == checksum(
-            index_path
+        if (
+            cached["encoder"] == signature
+            and (
+                probe is None or same_gemma_probe(probe, cached.get("embedding_probe"))
+            )
+            and cached["index_sha256"] == checksum(index_path)
         ):
             cached_index = faiss.read_index(str(index_path))
             if (
@@ -140,10 +146,14 @@ def encode_candidate(
         )
         if checksum(chunks_file) != manifest["chunks_sha256"]:
             raise ValueError("Benchmark chunks changed during encoding")
-        if args.model == "gemma2" and signature["server"] != gemma_server_signature(
-            args.gemma_url, model_id, args.gemma_file
-        ):
-            raise ValueError("Gemma server changed during encoding")
+        if probe is not None:
+            server, final_probe = gemma_server_signature(
+                args.gemma_url, model_id, args.gemma_file
+            )
+            if server != signature["server"] or not same_gemma_probe(
+                probe, final_probe
+            ):
+                raise ValueError("Gemma server changed during encoding")
         encoder = json.loads((Path(temp) / "encoder.json").read_bytes())
         config = encoder["model"]
         queries = np.load(Path(temp) / "queries.npy", allow_pickle=False)
@@ -161,6 +171,9 @@ def encode_candidate(
                     "encoder": signature,
                     "index_sha256": index_sha,
                     "document_encoding_ms": config["document_encoding_ms"],
+                    **(
+                        {"embedding_probe": probe.tolist()} if probe is not None else {}
+                    ),
                 },
             )
         else:

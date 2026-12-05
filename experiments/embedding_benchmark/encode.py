@@ -1,6 +1,5 @@
 """Encode benchmark inputs in a process with its own OpenMP runtime."""
 
-import hashlib
 import json
 import platform
 import resource
@@ -85,7 +84,9 @@ def gemma_encoder(url: str, model_id: str):
     return encode
 
 
-def gemma_server_signature(url: str, model_id: str, model_file: Path) -> dict:
+def gemma_server_signature(
+    url: str, model_id: str, model_file: Path
+) -> tuple[dict, np.ndarray]:
     response = requests.get(urljoin(url, "/props"), timeout=30)
     response.raise_for_status()
     props = response.json()
@@ -114,10 +115,17 @@ def gemma_server_signature(url: str, model_id: str, model_file: Path) -> dict:
         "build_info": props["build_info"],
         "context_size": props["default_generation_settings"]["n_ctx"],
         "parallel_slots": props["total_slots"],
-        "probe_sha256": hashlib.sha256(
-            vectors.astype("<f4", copy=False).tobytes()
-        ).hexdigest(),
-    }
+    }, vectors
+
+
+def same_gemma_probe(probe: np.ndarray, reference: list | np.ndarray | None) -> bool:
+    if reference is None:
+        return False
+    vectors = np.asarray(reference, dtype="float32")
+    # Metal can produce slightly different vectors as the server processes batches.
+    return vectors.shape == probe.shape and bool(
+        np.all(np.linalg.norm(probe - vectors, axis=1) <= 0.01)
+    )
 
 
 def bge_encoder(request: dict, model_id: str, revision: str):
