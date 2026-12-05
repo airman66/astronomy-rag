@@ -118,7 +118,7 @@ def evidence_for(
     scope = article_scope if article_scope is not None else explicit_articles(question, context_record_id)
     hits, search_mode = search_with_mode(question, locale, limit=80, allow_index_load=allow_index_load)
     if scope:
-        hits = _scoped_hits(hits, question, locale, scope)
+        hits = scoped_hits(hits, question, locale, scope)
     if trace is not None:
         trace["search_mode"] = search_mode
         trace["vector_hits"] = sum(bool(hit.get("chunk_id")) for hit in hits)
@@ -223,7 +223,8 @@ def evidence_for(
     return packed
 
 
-def _scoped_hits(hits: list[dict], question: str, locale: str, scope: ArticleScope) -> list[dict]:
+def scoped_hits(hits: list[dict], question: str, locale: str, scope: ArticleScope) -> list[dict]:
+    """Reorder hits for an explicit article scope; shared with retrieval benchmarks."""
     query = ARTICLE_ID.sub(" ", question)
     selected = []
     for record_id in scope.record_ids[:EVIDENCE_LIMIT]:

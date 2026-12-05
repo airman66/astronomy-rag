@@ -131,6 +131,14 @@ def search(
     finally:
         count("astronomy_embedding_request_seconds_total", time.perf_counter() - started)
     query_vector = embedding.reshape(1, index.d) / norm
+    return rank_chunks(index, mapping, chunks, query_vector, locale, limit, threshold)
+
+
+def rank_chunks(
+    index, mapping: list[dict], chunks: dict[str, dict], query_vector,
+    locale: str, limit: int, threshold: float,
+) -> list[dict]:
+    """Rank a normalized query vector against the index for a single locale."""
     if limit <= 0 or index.ntotal == 0:
         return []
 
