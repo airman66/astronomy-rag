@@ -17,11 +17,12 @@ import requests
 
 from app.assistant import retrieval
 from app.catalog import search, storage, vector
-from app.catalog.index import embedding_data, load_artifacts
+from app.catalog.index import embedding_data, file_generation, load_artifacts
 from app.infra.files import checksum, write_json
 from experiments.embedding_benchmark.encode import (
     GEMMA_SHA,
     MODELS,
+    gemma_server_signature,
     normalize,
     peak_rss_bytes,
 )
@@ -38,6 +39,7 @@ SUITES = (
     Path("data/eval/assistant/full_questions.json"),
 )
 POOL = 40
+type ExpectedGroups = tuple[list[list[dict]], list[list[dict]]]
 
 
 def qwen_encoder(url: str, manifest: dict):
@@ -66,13 +68,13 @@ def qwen_encoder(url: str, manifest: dict):
 
 
 def encode_candidate(
-    args, mapping: list[dict], questions: list[str], chunks_file: Path, chunks_sha: str
+    args, mapping: list[dict], questions: list[str], chunks_file: Path, manifest: dict
 ):
     model_id, revision, dimension = MODELS[args.model]
     signature = {
         "format": 1,
-        "chunks_sha256": chunks_sha,
-        "vector_map_sha256": checksum(chunks_file.with_name("vector-map.json")),
+        "chunks_sha256": manifest["chunks_sha256"],
+        "vector_map_sha256": manifest["vector_map_sha256"],
         "id": model_id,
         "revision": revision,
         "batch_size": args.batch_size,
@@ -82,6 +84,9 @@ def encode_candidate(
         if checksum(args.gemma_file) != GEMMA_SHA:
             raise ValueError("Gemma GGUF checksum does not match the pinned release")
         signature["weights_sha256"] = GEMMA_SHA
+        signature["server"] = gemma_server_signature(
+            args.gemma_url, model_id, args.gemma_file
+        )
         runtime = {
             "gemma_url": args.gemma_url,
             "weights_file_bytes": args.gemma_file.stat().st_size,
@@ -99,13 +104,18 @@ def encode_candidate(
     manifest_path = args.output.with_suffix(".index.json")
     index = None
     cached_encoding_ms = None
-    if index_path.exists() and manifest_path.exists():
+    generation = file_generation(index_path)
+    if generation is not None and manifest_path.exists():
         cached = json.loads(manifest_path.read_bytes())
         if cached["encoder"] == signature and cached["index_sha256"] == checksum(
             index_path
         ):
             cached_index = faiss.read_index(str(index_path))
-            if cached_index.d == dimension and cached_index.ntotal == len(mapping):
+            if (
+                cached_index.d == dimension
+                and cached_index.ntotal == len(mapping)
+                and file_generation(index_path) == generation
+            ):
                 index = cached_index
                 cached_encoding_ms = cached["document_encoding_ms"]
 
@@ -128,8 +138,12 @@ def encode_candidate(
             text=True,
             check=True,
         )
-        if checksum(chunks_file) != chunks_sha:
+        if checksum(chunks_file) != manifest["chunks_sha256"]:
             raise ValueError("Benchmark chunks changed during encoding")
+        if args.model == "gemma2" and signature["server"] != gemma_server_signature(
+            args.gemma_url, model_id, args.gemma_file
+        ):
+            raise ValueError("Gemma server changed during encoding")
         encoder = json.loads((Path(temp) / "encoder.json").read_bytes())
         config = encoder["model"]
         queries = np.load(Path(temp) / "queries.npy", allow_pickle=False)
@@ -139,12 +153,13 @@ def encode_candidate(
             index.add(vectors)
             temporary = Path(temp) / "index.faiss"
             faiss.write_index(index, str(temporary))
+            index_sha = checksum(temporary)
             temporary.replace(index_path)
             write_json(
                 manifest_path,
                 {
                     "encoder": signature,
-                    "index_sha256": checksum(index_path),
+                    "index_sha256": index_sha,
                     "document_encoding_ms": config["document_encoding_ms"],
                 },
             )
@@ -153,7 +168,7 @@ def encode_candidate(
     return queries, encoder["embedding_ms"], index, config
 
 
-def expectations(case: dict) -> tuple[list[list[dict]], list[list[dict]]]:
+def expectations(case: dict) -> ExpectedGroups:
     sources = list(case.get("evidence", []))
     for fact in case.get("facts", []):
         sources.extend(fact.get("evidence", []))
@@ -162,6 +177,22 @@ def expectations(case: dict) -> tuple[list[list[dict]], list[list[dict]]]:
         [[{"source": source, "quote": ""} for source in group] for group in unique],
         [[passage] for passage in case.get("passages", [])],
     )
+
+
+def benchmark_cases() -> tuple[list[tuple[dict, ExpectedGroups]], dict[str, str]]:
+    cases, suites = [], {}
+    seen = set()
+    for suite in SUITES:
+        questions, suites[str(suite)] = questions_with_sha(suite)
+        for case in questions:
+            groups = expectations(case)
+            if any(groups) and case.get("requested_mode") != "general":
+                case_id = case["id"]
+                if case_id in seen:
+                    raise ValueError(f"Duplicate benchmark question: {case_id}")
+                seen.add(case_id)
+                cases.append((case, groups))
+    return cases, suites
 
 
 def run_case(
@@ -306,14 +337,7 @@ def main() -> None:
     storage.ensure_database()
     if storage.corpus_version() != manifest["corpus_sha256"]:
         raise ValueError("Vector index does not match the SQLite catalogue")
-    cases, suites = [], {}
-    for suite in SUITES:
-        questions, suite_sha = questions_with_sha(suite)
-        suites[str(suite)] = suite_sha
-        for case in questions:
-            groups = expectations(case)
-            if any(groups) and case.get("requested_mode") != "general":
-                cases.append((case, groups))
+    cases, suites = benchmark_cases()
     cases = cases[: args.case_limit]
     faiss.omp_set_num_threads(args.threads)
 
@@ -342,7 +366,7 @@ def main() -> None:
             mapping,
             queries,
             root / "chunks.jsonl",
-            manifest["chunks_sha256"],
+            manifest,
         )
         embeddings = [encoded[i : i + 1] for i in range(len(queries))]
         index_bytes = args.output.with_suffix(".faiss").stat().st_size

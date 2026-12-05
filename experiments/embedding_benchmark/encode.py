@@ -1,5 +1,6 @@
 """Encode benchmark inputs in a process with its own OpenMP runtime."""
 
+import hashlib
 import json
 import platform
 import resource
@@ -8,6 +9,7 @@ import time
 from importlib import import_module
 from importlib.metadata import version
 from pathlib import Path
+from urllib.parse import urljoin
 
 import numpy as np
 import requests
@@ -83,6 +85,41 @@ def gemma_encoder(url: str, model_id: str):
     return encode
 
 
+def gemma_server_signature(url: str, model_id: str, model_file: Path) -> dict:
+    response = requests.get(urljoin(url, "/props"), timeout=30)
+    response.raise_for_status()
+    props = response.json()
+    served_file = props.get("model_path")
+    if (
+        not served_file
+        or not Path(served_file).exists()
+        or not model_file.samefile(served_file)
+    ):
+        raise ValueError(
+            f"Gemma server must load the GGUF provided via --gemma-file: {served_file!r}"
+        )
+
+    # llama-server does not expose pooling in /props. Probe both input formats
+    # so a change in effective encoding invalidates the document index.
+    probes = [
+        "title: Луна | text: Естественный спутник Земли.",
+        "task: search result | query: What causes solar eclipses?",
+    ]
+    vectors = normalize(
+        gemma_encoder(url, model_id)(probes, len(probes)),
+        len(probes),
+        MODELS["gemma2"][2],
+    )
+    return {
+        "build_info": props["build_info"],
+        "context_size": props["default_generation_settings"]["n_ctx"],
+        "parallel_slots": props["total_slots"],
+        "probe_sha256": hashlib.sha256(
+            vectors.astype("<f4", copy=False).tobytes()
+        ).hexdigest(),
+    }
+
+
 def bge_encoder(request: dict, model_id: str, revision: str):
     torch = import_module("torch")
     sentence_transformers = import_module("sentence_transformers")
@@ -129,6 +166,7 @@ def main() -> None:
             "quantization": "BF16",
             "weights_sha256": GEMMA_SHA,
             "weights_file_bytes": request["weights_file_bytes"],
+            "server": request["server"],
             "document_format": "title | heading + body",
             "query_format": "SearchQuery",
         }

@@ -10,7 +10,7 @@ from importlib.metadata import version
 from pathlib import Path
 from unittest.mock import patch
 
-from app.infra.files import write_json
+from app.infra.files import checksum, write_json
 
 TOP = 20
 MAX_LENGTH = 512
@@ -35,15 +35,32 @@ def read(path: Path):
     return json.loads(path.read_bytes())
 
 
-def digest(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+def replay_inputs() -> tuple[dict[str, dict], dict]:
+    from app.assistant import retrieval
+    from app.catalog import storage
+    from app.catalog.index import read_manifest
+    from experiments.embedding_benchmark.run import benchmark_cases
+
+    storage.ensure_database()
+    root = storage.DATA / "index"
+    manifest = read_manifest(root)
+    if manifest["corpus_sha256"] != storage.corpus_version():
+        raise ValueError("The catalogue and current index do not match")
+    chunks_sha = checksum(root / "chunks.jsonl")
+    if chunks_sha != manifest["chunks_sha256"]:
+        raise ValueError("Benchmark chunks do not match the current index")
+    cases, suites = benchmark_cases()
+    return {case["id"]: case for case, _ in cases}, {
+        "suite_sha256": suites,
+        "chunks_sha256": chunks_sha,
+        "packing_version": retrieval.PACKING_VERSION,
+    }
 
 
 def prepare(paths: list[Path]) -> dict:
     from app.assistant import retrieval
-    from app.catalog import search, storage, vector
-    from app.catalog.index import read_manifest
-    from experiments.embedding_benchmark.run import SUITES
+    from app.catalog import search, vector
+    from experiments.embedding_benchmark.run import POOL
     from experiments.rag_ab.retrieval import canonical_lexical
 
     def scoped_pool(case: dict, hits: list[dict]):
@@ -53,30 +70,30 @@ def prepare(paths: list[Path]) -> dict:
             hits, question, locale, scope
         ) if scope else hits, bool(scope)
 
-    storage.ensure_database()
-    manifest = read_manifest(storage.DATA / "index")
-    if manifest["corpus_sha256"] != storage.corpus_version():
-        raise ValueError("The catalogue and current index do not match")
-    suites = {str(path): digest(path) for path in SUITES}
-    questions = {
-        case["id"]: case for path in SUITES for case in read(path)["questions"]
-    }
+    questions, provenance = replay_inputs()
     cases = {}
     arms = {}
     for path in paths:
-        report = read(path)
+        content = path.read_bytes()
+        report = json.loads(content)
         if (
-            report["chunks_sha256"] != manifest["chunks_sha256"]
-            or report["suite_sha256"] != suites
-            or report["semantic_pool"] != 40
+            any(report.get(key) != value for key, value in provenance.items())
+            or report["semantic_pool"] != POOL
             or report["min_score"] != -1.0
-            or report["packing_version"] != retrieval.PACKING_VERSION
         ):
             raise ValueError(f"{path}: unexpected retrieval settings")
         arm = report["arm"]
         if arm in arms:
             raise ValueError(f"Repeated arm: {arm}")
-        arms[arm] = {"model": report["model"], "sha256": digest(path)}
+        ids = {row["id"] for row in report["cases"]}
+        if len(ids) != len(report["cases"]) or ids != questions.keys():
+            raise ValueError(
+                f"{path}: expected all {len(questions)} benchmark questions exactly once"
+            )
+        arms[arm] = {
+            "model": report["model"],
+            "sha256": hashlib.sha256(content).hexdigest(),
+        }
         for saved in report["cases"]:
             case = questions[saved["id"]]
             question, locale = case["question"], case["locale"]
@@ -86,7 +103,7 @@ def prepare(paths: list[Path]) -> dict:
                 raise ValueError(f"{case['id']}: missing semantic hits")
             with (
                 patch.object(vector, "search", return_value=saved["semantic_hits"]),
-                patch.object(search, "SEMANTIC_POOL", 40),
+                patch.object(search, "SEMANTIC_POOL", POOL),
             ):
                 hits, mode = search.search_with_mode(question, locale, limit=80)
             if mode != "hybrid":
@@ -114,14 +131,12 @@ def prepare(paths: list[Path]) -> dict:
                 "texts": texts,
                 "baseline_ranks": saved["ranks"],
             }
-    if not cases or any(row["arms"].keys() != arms.keys() for row in cases.values()):
-        raise ValueError("Each arm must cover the same suite")
+    if not cases:
+        raise ValueError("No benchmark candidates to replay")
     return {
         "arms": arms,
         "cases": cases,
-        "suite_sha256": suites,
-        "chunks_sha256": manifest["chunks_sha256"],
-        "packing_version": retrieval.PACKING_VERSION,
+        **provenance,
     }
 
 
@@ -261,8 +276,20 @@ def evaluate(pools: dict, models: dict) -> dict:
     from experiments.embedding_benchmark.run import expectations
     from experiments.rag_ab.retrieval import stage
 
+    questions, provenance = replay_inputs()
+    for key, value in provenance.items():
+        if pools.get(key) != value:
+            raise ValueError(f"Frozen candidates no longer match current {key}")
+    cases = pools["cases"]
+    if cases.keys() != questions.keys() or any(
+        row["case"] != questions[case_id] for case_id, row in cases.items()
+    ):
+        raise ValueError(
+            "Frozen candidates do not cover the current benchmark questions"
+        )
+
     rows = []
-    for case_id, row in pools["cases"].items():
+    for case_id, row in cases.items():
         case = row["case"]
         for arm, data in row["arms"].items():
             for model, report in models.items():

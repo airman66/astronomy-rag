@@ -1,0 +1,72 @@
+import json
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from experiments.embedding_benchmark import current_rerank, encode
+
+
+class EmbeddingBenchmarkTests(unittest.TestCase):
+    def test_gemma_server_signature_changes_with_the_vectors(self):
+        model_id, _, dimension = encode.MODELS["gemma2"]
+        first = [1.0, *([0.0] * (dimension - 1))]
+        second = [0.0, 1.0, *([0.0] * (dimension - 2))]
+        with TemporaryDirectory() as directory:
+            model = Path(directory) / "model.gguf"
+            model.touch()
+            with (
+                patch.object(encode.requests, "get") as get,
+                patch.object(encode, "gemma_encoder") as encoder,
+            ):
+                get.return_value.json.return_value = {
+                    "model_path": str(model),
+                    "build_info": "b13007",
+                    "default_generation_settings": {"n_ctx": 4096},
+                    "total_slots": 2,
+                }
+                encoder.return_value.side_effect = [[first, first], [first, second]]
+                url = "http://localhost:18736/v1/embeddings"
+                before = encode.gemma_server_signature(url, model_id, model)
+                after = encode.gemma_server_signature(url, model_id, model)
+        self.assertNotEqual(before["probe_sha256"], after["probe_sha256"])
+
+    def test_prepare_requires_every_question_exactly_once(self):
+        questions = {"q1": {}, "q2": {}}
+        provenance = {"chunks_sha256": "chunks"}
+        with (
+            TemporaryDirectory() as directory,
+            patch.object(
+                current_rerank, "replay_inputs", return_value=(questions, provenance)
+            ),
+        ):
+            path = Path(directory) / "candidates.json"
+            for ids in (["q1"], ["q1", "q1"], ["q1", "q2", "q2"], ["q1", "bad"]):
+                with self.subTest(ids=ids):
+                    path.write_text(
+                        json.dumps(
+                            {
+                                **provenance,
+                                "semantic_pool": 40,
+                                "min_score": -1.0,
+                                "arm": "qwen",
+                                "cases": [{"id": case_id} for case_id in ids],
+                            }
+                        ),
+                        encoding="utf-8",
+                    )
+                    with self.assertRaisesRegex(ValueError, "exactly once"):
+                        current_rerank.prepare([path])
+
+    def test_evaluate_rejects_stale_replay_inputs(self):
+        provenance = {
+            "packing_version": "new packer",
+            "chunks_sha256": "new chunks",
+            "suite_sha256": {"suite.json": "new suite"},
+        }
+        with patch.object(
+            current_rerank, "replay_inputs", return_value=({}, provenance)
+        ):
+            for key in provenance:
+                with self.subTest(key=key), self.assertRaisesRegex(ValueError, key):
+                    current_rerank.evaluate({**provenance, key: "stale"}, {})
