@@ -9,7 +9,7 @@ from app.catalog import bge, storage, vector
 from app.infra.metrics import count
 
 SEMANTIC_POOL = 40
-PUBLIC_MIN_SCORE = 0.62
+PUBLIC_MIN_SCORE = 0.51
 RERANK_POOL = 20
 log = logging.getLogger("glossary.search")
 _last_semantic_error = float("-inf")
