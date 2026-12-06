@@ -213,7 +213,7 @@ async def evaluate(variant: str, check_public: bool) -> dict:
     manifest = json.loads(manifest_path.read_bytes())
     storage.ensure_database()
     corpus = storage.corpus_version()
-    if manifest["corpus_sha256"] != corpus:
+    if not corpus or manifest["corpus_sha256"] != corpus:
         raise ValueError("Index and SQLite corpus differ")
 
     rows = []
@@ -271,7 +271,10 @@ async def evaluate(variant: str, check_public: bool) -> dict:
         if check_public:
             from app.api.routes.search import search
             from app.api.schemas.search import SearchResponse
+            from app.catalog import vector
             from public_search import evaluate_held_out
+
+            vector.probe(corpus)
 
             def lookup(query, locale):
                 result = search(q=query, locale=locale, page=1, page_size=5)
