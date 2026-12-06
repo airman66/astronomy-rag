@@ -9,12 +9,13 @@ from zipfile import ZIP_DEFLATED, ZipFile
 import faiss
 import numpy as np
 
-from app.catalog.index import ARTIFACT_HASH_FIELDS, index_writer, read_manifest
+from app.catalog.embedding import ENCODING_SHA256
+from app.catalog.index import ARTIFACT_HASH_FIELDS, check_encoding, index_writer, read_manifest
 from app.infra.files import checksum
 
 
-def cache_path(root: Path, model_sha256: str) -> Path:
-    return root / f"embedding-cache-{model_sha256[:16]}.npz"
+def cache_path(root: Path, encoding_sha256: str) -> Path:
+    return root / f"embedding-cache-{encoding_sha256[:16]}.npz"
 
 
 def read_cache(path: Path) -> dict[str, np.ndarray]:
@@ -43,6 +44,7 @@ def seed(root: Path) -> None:
 
 def _seed(root: Path) -> None:
     manifest = read_manifest(root)
+    check_encoding(manifest)
     # Seeding after re-chunking reuses the previous FAISS and its mapping.
     for name in ("index.faiss", "vector-map.json"):
         if checksum(root / name) != manifest[ARTIFACT_HASH_FIELDS[name]]:
@@ -51,7 +53,7 @@ def _seed(root: Path) -> None:
     index = faiss.read_index(str(root / "index.faiss"))
     if index.ntotal != len(mapping):
         raise SystemExit("index and vector map disagree")
-    cache_file = cache_path(root, manifest["model_sha256"])
+    cache_file = cache_path(root, ENCODING_SHA256)
     cache = read_cache(cache_file)
     added = 0
     for row in mapping:

@@ -6,10 +6,12 @@ _lock = Lock()
 _values: dict[str, int | float] = {
     "astronomy_search_lexical_total": 0,
     "astronomy_search_hybrid_total": 0,
-    "astronomy_search_cache_hits_total": 0,
     "astronomy_embedding_requests_total": 0,
     "astronomy_embedding_errors_total": 0,
     "astronomy_embedding_request_seconds_total": 0.0,
+    "astronomy_rerank_requests_total": 0,
+    "astronomy_rerank_errors_total": 0,
+    "astronomy_rerank_request_seconds_total": 0.0,
     "astronomy_assistant_errors_total": 0,
 }
 

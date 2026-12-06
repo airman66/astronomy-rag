@@ -10,17 +10,9 @@ curl http://127.0.0.1:8001/health
 curl http://127.0.0.1:8001/docs
 ```
 
-По умолчанию поиск лексический. Для гибридного поиска включите профиль `embeddings`: он скачивает и проверяет SHA-256 `Qwen3-Embedding-8B-Q4_K_M.gguf` (4,68 ГБ) в игнорируемый `data/models/` и запускает сервер эмбеддингов на CPU:
+Compose поднимает BGE-M3 на Linux CPU в FP32. Первый запуск скачивает и проверяет 2,27 ГБ весов в volume `bge-models`. При повторном запуске используется кэш. BGE отвечает по адресу `http://bge:8080` внутри Compose; запросы извне идут через API приложения.
 
-```sh
-docker compose --profile embeddings up --build -d
-```
-
-На macOS можно вместо контейнера запустить `llama-server` с Metal и задать `EMBEDDING_URL=http://host.docker.internal:8082/v1/embeddings`:
-
-```sh
-llama-server -m data/models/Qwen3-Embedding-8B-Q4_K_M.gguf --alias Qwen/Qwen3-Embedding-8B-GGUF --embedding --pooling last -ngl 99 -c 4096 --host 0.0.0.0 --port 8082
-```
+Чтобы подключить BGE v2-m3, запустите `BGE_RERANK=1 docker compose up -d --force-recreate bge glossary-rag`. По умолчанию реранкер выключен. `BGE_RERANK_TIMEOUT` задаёт таймаут в секундах. При сбое или таймауте остаётся базовый порядок результатов поиска.
 
 Чтобы настроить ассистента, скопируйте `.env.example` в `.env` и заполните `DEEPSEEK_API_KEY`. Там же описаны дополнительные настройки Compose. `ASSISTANT_DEADLINE` задаётся в секундах и должен быть меньше 150 секунд, срока аренды слота Redis. В локальных командах `DATA_DIR` может указывать на отдельный каталог данных.
 
@@ -34,9 +26,11 @@ python -m scripts.catalog_release verify data/releases/current
 DATA_RELEASE=/app/data/releases/current docker compose up -d --build --force-recreate glossary-rag
 ```
 
-Публикация проверяет происхождение FAISS, собирает SQLite, сверяет медиа и атомарно меняет ссылку `current`. Процесс закрепляет каталог выпуска на весь срок работы. Монтируйте директорию версий на каждый узел и запускайте экземпляры с одним идентификатором версии. Для отката укажите прежний каталог в `DATA_RELEASE` и перезапустите экземпляры. GGUF поставляется через каталог `models/` в источнике и проверяется отдельно. При переносе выпуска на другой узел сохраните расположение этого каталога относительно выпуска. Для чтения без Docker используйте `DATA_RELEASE=data/releases/current`.
+Публикация проверяет происхождение FAISS, собирает SQLite, сверяет медиа и атомарно меняет ссылку `current`. Процесс закрепляет каталог выпуска на весь срок работы. Монтируйте директорию версий на каждый узел и запускайте экземпляры с одним идентификатором версии. Для чтения без Docker используйте `DATA_RELEASE=data/releases/current`.
 
-`/health` проверяет процесс, `/ready` показывает готовность каталога и семантики. Семантика проверяется в фоне. Если задано `REQUIRE_HYBRID=1`, до успешной проверки и при её сбое `/ready` возвращает 503. Сборщик Prometheus может читать `/metrics` у каждого процесса отдельно. Для мониторинга доли fallback используйте счётчики `astronomy_search_lexical_total` и `astronomy_search_hybrid_total`. Гибридный счётчик включает ответы из кэша. Счётчики embedding учитывают также фоновые проверки готовности.
+Откатывайте конкретный образ API и его каталог данных вместе. Для отката через миграцию BGE используйте checkout `9b1c11d` с его `compose.yaml` и Qwen-индексом. Если применялся `DATA_RELEASE`, укажите прежний выпуск, созданный тем же checkout. В предыдущей конфигурации запуск Qwen выполняется с профилем `embeddings` и её прежним каталогом весов. Перед переводом трафика дождитесь `/ready` со статусом `semantic: ready` и проверьте `/api/v1/search` в RU/EN.
+
+`/health` проверяет процесс. `/ready` отвечает 503, пока каталог, индекс и совместимое кодирование BGE не прошли фоновую проверку. Падение BGE меняет readiness после очередной проверки. Публичный поиск при недоступности BGE отвечает `503 search_unavailable`. Для точных названий и алиасов сохраняются совпадения FTS, другие лексические кандидаты проходят отбор по записи из семантической выдачи. `/metrics` включает счётчики запросов и ошибок эмбеддингов и реранкера.
 
 Для RunPod вместо DeepSeek задайте `ASSISTANT_PROVIDER=runpod`, `RUNPOD_API_KEY` и `RUNPOD_ENDPOINT_ID`. Без ключа LLM чтение и поиск работают, ассистент возвращает `503 assistant_unavailable`.
 
@@ -79,17 +73,20 @@ python -m scripts.seed_embedding_cache data/index
 
 Команды используют сохранённые тексты и изображения. Для проверки сборки в отдельной папке передайте `review_exports --output-dir /path/to/pdf`. Для пересборки одного выпуска передайте также `--glob 'oae-document-….json'`. Импорт источников запускается отдельно через `python -m app.pipeline.reviews --media`, извлечение иллюстраций для нового PDF — через `python -m app.pipeline.review_figures --glob 'oae-document-….json'`.
 
-Оригиналы PDF выдаются через `GET /api/v1/articles/{article_id}/source.pdf`, русские издания — через `GET /api/v1/articles/{article_id}/translation.pdf`. Индекс строится по тексту страниц PDF, разделам тем и описаниям иллюстраций. Чанк хранит ID статьи и раздела или ID медиа, связанного с записью. Qwen3-Embedding индексирует текст, а сами файлы доступны по ссылкам API.
+Оригиналы PDF выдаются через `GET /api/v1/articles/{article_id}/source.pdf`, русские издания — через `GET /api/v1/articles/{article_id}/translation.pdf`. Индекс строится по тексту страниц PDF, разделам тем и описаниям иллюстраций. Чанк хранит ID статьи и раздела или ID медиа, связанного с записью. BGE-M3 индексирует текст, а сами файлы доступны по ссылкам API.
 
 `python3 -m app.importer --refresh` сохраняет новые версии API и HTML рядом со старыми снимками и повторно проверяет исходные медиа. При изменении изображения прежняя русская версия снимается с выдачи до повторной локализации. `--refresh --ids 1 2` обновляет только указанные термины, но проверяет медиа всех записей.
 
-`data/index/` создан на временном GPU Pod Runpod. Скрипт `scripts/build_index.py` получает `chunks.jsonl` и `chunk-manifest.json`, один и тот же GGUF Qwen3-Embedding-8B и URL `llama-server --embedding --pooling last --alias Qwen/Qwen3-Embedding-8B-GGUF`. Команда:
+`data/index/` содержит готовый индекс BGE-M3 в FP32, построенный на Linux CPU. Для переиндексации после обновления чанков запустите BGE и дождитесь появления `"embedding":"ready"` в его внутреннем `/health`:
 
 ```sh
-python -m scripts.build_index data/index --model-file data/models/Qwen3-Embedding-8B-Q4_K_M.gguf --embedding-url http://127.0.0.1:8080/v1/embeddings
+docker compose up --build -d bge
+docker compose exec -T bge python -c "from urllib.request import urlopen; print(urlopen('http://127.0.0.1:8080/health').read().decode())"
+docker compose run --rm --no-deps -u "$(id -u):$(id -g)" -v "$PWD/data/index:/work-index" glossary-rag python -m scripts.build_index /work-index
+python -m scripts.index.verify data/index --require-current-chunking
 ```
 
-Скрипт сохраняет FAISS `IndexFlatIP`, таблицу ID, кэш векторов по хэшу текста и манифест с хэшами модели/файлов. Публикуйте артефакты после проверки хэшей. Сервис сверяет их перед загрузкой. Для запросов подаётся инструкция Qwen `Instruct: ...\nQuery: ...`, для документов — исходный текст чанка. Pod для онлайн запросов не нужен.
+Скрипт использует тот же BGE, что и публичный API. В манифесте фиксируются ревизия, FP32, CLS, L2, лимит токенов, версии библиотек и SHA-256 артефактов. Публикуйте `index.faiss`, `index-manifest.json` и `vector-map.json` вместе. Для повторной сборки кэш переиспользует векторы неизменённых чанков с совпадающим отпечатком кодирования.
 
 Карта часовых поясов локализована из [векторного исходника Wikimedia Commons](https://commons.wikimedia.org/wiki/File:World_Time_Zones_Map.svg): 693 текстовые метки, словарь `data/media/localization/world_time_zones.json`. Исходный SVG лежит в `data/raw/world_time_zones_map_source.svg`. Для повторной сборки установите `rsvg-convert` и выполните команду.
 
@@ -165,7 +162,7 @@ ASSISTANT_PROVIDER=runpod RUNPOD_ENDPOINT_ID=qwen3-32b-awq \
 
 Если компактная модель проходит проверку фактов и ссылок, следующий кандидат — Qwen3‑4B‑Instruct‑2507 либо Qwen3.5‑4B на одном GPU RunPod. Сравнивайте thinking на причинных и составных вопросах при одинаковом пределе выходных токенов. Засчитывайте только завершённые и валидные ответы. Для включения reasoning ориентируйтесь на прирост полноты без критических ошибок и измеренный прирост p95.
 
-`python3 -m scripts.smoke_http http://127.0.0.1:8001 --search-mode lexical` проверяет контейнерный запуск без LLM-ключей и с настоящим Redis. При запуске с эмбеддингами укажите `--search-mode hybrid`.
+`python3 -m scripts.smoke_http http://127.0.0.1:8001` проверяет контейнерный запуск с BGE и Redis без LLM-ключей.
 
 ## Ревью переводов и иллюстрации
 
@@ -204,10 +201,9 @@ python -m scripts.media.check_paths --strict --verify-hashes
 `--strict` предназначен для развёртывания с полным датасетом, а не для
 минимального тестового checkout. Если исходник более недоступен или отличается
 по SHA-256, импорт сообщит об этом и не будет принимать подменённый файл.
-Проверка согласованности опубликованных FAISS-артефактов (без GGUF и без
-запуска embedding-сервера): `python -m scripts.index.verify data/index`.
+Проверка согласованности опубликованных FAISS-артефактов без загрузки весов BGE: `python -m scripts.index.verify data/index`.
 Это **не** тест семантического качества: после изменения чанкинга или данных
-перестройте индекс и проведите отдельную RU/EN оценку hybrid retrieval с Qwen.
+перестройте индекс и проведите отдельную RU/EN оценку гибридного поиска с BGE-M3.
 
 Кэш перевода теперь контекстно-зависимый: старые текстовые ключи
 `.translation-cache.json` не используются для новых полей, чтобы одинаковые

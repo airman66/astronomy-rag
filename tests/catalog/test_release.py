@@ -7,7 +7,6 @@ from pathlib import Path
 from unittest import TestCase
 
 from app.catalog.corpus import corpus_digest
-from app.catalog.index import load_index
 from app.catalog.media import local_file
 from app.catalog.release import RELEASE_MANIFEST, release_manifest, verify_release
 from app.infra.files import checksum
@@ -30,7 +29,7 @@ class ReleaseTests(TestCase):
     def test_changed_corpus_does_not_replace_a_valid_release(self):
         first = publish(self.source, self.target)
         self.assertEqual((self.target / "current").resolve(), first)
-        self.assertEqual((first / "models").resolve(), self.source / "models")
+        self.assertFalse((first / "models").exists())
         verify_release(first)
         with closing(sqlite3.connect(first / "glossary.db")) as db:
             self.assertEqual(db.execute("SELECT value FROM meta WHERE key='corpus_sha256'").fetchone(),
@@ -94,30 +93,17 @@ class ReleaseTests(TestCase):
         self.assertEqual(local_file(release, media["original_path"]), release / "media/original/sun.png")
         self.assertEqual(local_file(release, media["ru_path"]), release / "media/ru/sun.png")
 
-    def test_changed_model_location_gets_a_separate_release(self):
-        first = publish(self.source, self.target)
-        second_source = temporary_dir(self).resolve()
-        shutil.copytree(self.source, second_source, dirs_exist_ok=True, ignore=shutil.ignore_patterns("releases"))
-        (self.source / "models" / "small.gguf").unlink()
-
-        second = publish(second_source, self.target)
-        self.assertNotEqual(first, second)
-        self.assertEqual((first / "models").resolve(), self.source / "models")
-        self.assertEqual((second / "models").resolve(), second_source / "models")
-        self.assertEqual((self.target / "current").resolve(), second)
-        load_index(second / "index", second / "models")
-        (second / "models").unlink()
-        (second / "models").symlink_to("../../models")
-        with self.assertRaisesRegex(ValueError, "does not match its manifest"):
-            verify_release(second)
-
-    def test_schema_two_releases_remain_readable(self):
-        release = publish(self.source, self.target)
-        manifest = release_manifest(release, schema_version=2)
-        path = release / RELEASE_MANIFEST
-        path.write_text(json.dumps(manifest))
-        previous = release.rename(self.target / checksum(path))
-        verify_release(previous)
+    def test_schema_two_and_three_releases_remain_readable(self):
+        for version in (2, 3):
+            with self.subTest(version=version):
+                release = publish(self.source, self.target)
+                if version == 3:
+                    (release / "models").symlink_to("../../models")
+                manifest = release_manifest(release, schema_version=version)
+                path = release / RELEASE_MANIFEST
+                path.write_text(json.dumps(manifest))
+                previous = release.rename(self.target / checksum(path))
+                verify_release(previous)
 
     def test_contradictory_chunk_provenance_preserves_current(self):
         first = publish(self.source, self.target)

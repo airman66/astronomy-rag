@@ -3,7 +3,6 @@
 import argparse
 import fcntl
 import json
-import os
 import shutil
 import tempfile
 import uuid
@@ -43,9 +42,6 @@ def publish(source: Path, releases: Path) -> Path:
         (stage / "index").mkdir()
         for name in INDEX_FILES:
             shutil.copy2(source / "index" / name, stage / "index" / name)
-        # Model downloads are independent of the corpus; the runtime verifies GGUF bytes.
-        models = os.path.relpath((source / "models").resolve(), releases.resolve() / "version")
-        (stage / "models").symlink_to(models, target_is_directory=True)
         verify_index(stage / "index", require_current_chunking=True)
         verify_media_files(stage)
         storage.build_database(stage, stage / "glossary.db", immutable=True)

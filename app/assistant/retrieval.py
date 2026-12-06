@@ -6,9 +6,9 @@ from itertools import zip_longest
 from typing import Literal, TypedDict
 
 from app.assistant.source_policy import ARTICLE_ID, ARTICLE_REQUEST, ArticleScope, allows_glossary, explicit_articles
-from app.catalog import storage
+from app.catalog import bge, storage
 from app.catalog.media import IMAGE_SUFFIXES, local_file, localized_digest, localized_filename, media_file_url
-from app.catalog.search import search_with_mode
+from app.catalog.search import rerank_candidates, search_with_mode
 
 
 def image_for(record: dict, section: dict, locale: str) -> dict | None:
@@ -112,13 +112,23 @@ def _page_evidence(record_id: str, locale: str) -> tuple[dict, Evidence] | None:
 def evidence_for(
     question: str, locale: str, *, prefer_article: bool = False,
     context_record_id: str | None = None, trace: dict | None = None, allow_index_load: bool = True,
-    article_scope: ArticleScope | None = None,
+    article_scope: ArticleScope | None = None, require_semantic: bool = False,
 ) -> dict[str, Evidence]:
     """Keep exact passages, diversify by record and reserve space for a matching article."""
     scope = article_scope if article_scope is not None else explicit_articles(question, context_record_id)
-    hits, search_mode = search_with_mode(question, locale, limit=80, allow_index_load=allow_index_load)
     if scope:
-        hits = scoped_hits(hits, question, locale, scope)
+        hits, search_mode = search_with_mode(
+            ARTICLE_ID.sub(" ", question).strip() or question,
+            locale, limit=80, allow_index_load=allow_index_load,
+            record_ids=scope.record_ids[:EVIDENCE_LIMIT], include_glossary=allows_glossary(question),
+        )
+        if not scope.record_ids:
+            hits = [hit for hit in hits if hit["record_id"].startswith("term:")] if allows_glossary(question) else []
+    else:
+        hits, search_mode = search_with_mode(question, locale, limit=80, allow_index_load=allow_index_load)
+    if require_semantic and search_mode != "hybrid":
+        raise bge.SemanticUnavailable("Семантический поиск временно недоступен")
+    hits = rerank_candidates(question, hits)
     if trace is not None:
         trace["search_mode"] = search_mode
         trace["vector_hits"] = sum(bool(hit.get("chunk_id")) for hit in hits)

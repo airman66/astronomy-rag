@@ -8,7 +8,7 @@ permissions:
 jobs:
   checks:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -35,7 +35,7 @@ jobs:
           .venv/bin/python -m scripts.media.check_paths --strict --verify-hashes --report /tmp/media-coverage.json
           .venv/bin/python -m scripts.catalog_release publish data/releases
       - name: Start Docker on a clean checkout
-        run: docker compose up --build -d --wait --wait-timeout 90
+        run: docker compose up --build -d --wait --wait-timeout 720
       - name: Verify atomic Redis rate limiting against live Redis
         run: docker compose exec -T glossary-rag python -m scripts.smoke_redis
       - name: Check HTTP endpoints, WebP, and Redis rate limiting
@@ -66,7 +66,18 @@ jobs:
             exit 1
           fi
           echo "Smoke peer ready after $((SECONDS - peer_start)) seconds"
-          .venv/bin/python -m scripts.smoke_http http://127.0.0.1:8001 --peer http://127.0.0.1:8002 --search-mode lexical
+          .venv/bin/python -m scripts.smoke_http http://127.0.0.1:8001 --peer http://127.0.0.1:8002
+      - name: Check readiness without BGE
+        run: |
+          docker compose stop bge
+          for attempt in {1..20}; do
+            if [ "$(curl -s -o /tmp/not-ready.json -w '%{http_code}' http://127.0.0.1:8001/ready)" = 503 ]; then
+              curl -fsS http://127.0.0.1:8001/health
+              exit 0
+            fi
+            sleep 1
+          done
+          exit 1
       - name: Docker logs
         if: failure()
         run: |

@@ -13,7 +13,7 @@ from app.catalog.media import inspect_media_files, local_file, review_pdf
 from app.infra.files import checksum
 
 RELEASE_MANIFEST = "release-manifest.json"
-RELEASE_SCHEMA_VERSION = 3
+RELEASE_SCHEMA_VERSION = 4
 
 
 def _illustrations_digest(root: Path) -> str | None:
@@ -70,7 +70,7 @@ def release_manifest(root: Path, *, schema_version: int = RELEASE_SCHEMA_VERSION
         "catalog_sha256": checksum(root / "glossary.db"),
         "index_sha256": index_sha,
     }
-    if schema_version == RELEASE_SCHEMA_VERSION:
+    if schema_version == 3:
         models = os.readlink(root / "models")
         if Path(models).is_absolute():
             raise ValueError("Release model link must be relative")
@@ -83,7 +83,7 @@ def verify_release(root: Path, *, expected_id: str | None = None) -> None:
     content = (root / RELEASE_MANIFEST).read_bytes()
     expected = json.loads(content)
     version = expected.get("schema_version")
-    if version not in (2, RELEASE_SCHEMA_VERSION):
+    if version not in (2, 3, RELEASE_SCHEMA_VERSION):
         raise ValueError("Unsupported data release manifest version; publish a new release")
     actual = release_manifest(root, schema_version=version)
     if actual["review_pdf_sha256"] != expected.get("review_pdf_sha256"):

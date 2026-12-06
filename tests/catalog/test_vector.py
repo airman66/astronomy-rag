@@ -1,17 +1,16 @@
-"""Verify that the searcher uses the same model contract as the GPU index."""
+"""The active FAISS generation and the encoder must use the same contract."""
 
-import importlib.util
 import json
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
-from app.catalog import index as index_files
-from app.catalog import search, storage, vector
+import faiss
+import numpy as np
+
+from app.catalog import bge, index as index_files, search, storage, vector
 from app.catalog.corpus import corpus_digest
-from tests.catalog.fixtures import bind_vector_index, seed_vector_index
+from tests.catalog.fixtures import bind_vector_index, embedding_payload, seed_vector_index
 from tests.support.catalog import make_term, temporary_dir, use_catalog, use_vector_root, write_term
-
-requires_faiss = unittest.skipUnless(importlib.util.find_spec("faiss"), "faiss-cpu is not installed")
 
 
 class RankFusionTests(unittest.TestCase):
@@ -24,7 +23,7 @@ class RankFusionTests(unittest.TestCase):
             {**agreed, "chunk_id": "agreed", "evidence_text": "Definition"},
         ]
         with (
-            patch.object(search.storage, "lexical_search_snapshot", return_value=([agreed], "test-corpus")),
+            patch.object(storage, "lexical_search_snapshot", return_value=([agreed], "test-corpus")),
             patch.object(vector, "search", return_value=semantic),
         ):
             results, mode = search.search_with_mode("definition", "en")
@@ -32,7 +31,6 @@ class RankFusionTests(unittest.TestCase):
         self.assertEqual([row["chunk_id"] for row in results], ["agreed", "first"])
 
 
-@requires_faiss
 class CorpusSnapshotTests(unittest.TestCase):
     def test_sqlite_replacement_during_search_never_fuses_different_corpora(self):
         root = use_catalog(self)
@@ -45,81 +43,51 @@ class CorpusSnapshotTests(unittest.TestCase):
         storage.build_database(root, replacement)
         bind_vector_index(root, corpus_digest(root))
         original_load = vector.load
-        response = Mock()
-        response.json.return_value = {"model": index_files.MODEL, "data": [{"embedding": [0.0, 1.0]}]}
 
         def load_after_replacement():
-            replacement.replace(storage.DB)
+            if replacement.exists():
+                replacement.replace(storage.DB)
             return original_load()
 
         with (
             patch.object(storage, "READ_ONLY", True),
-            patch("requests.post", return_value=response) as post,
+            patch.object(bge, "_post", return_value=embedding_payload(1)) as post,
+            patch.object(vector, "load", side_effect=load_after_replacement),
         ):
-            with patch.object(vector, "load", side_effect=load_after_replacement):
-                hits, mode = search.search_with_mode("Луна", "ru")
+            hits, mode = search.search_with_mode("Луна", "ru", limit=1)
             self.assertEqual(mode, "lexical")
             self.assertEqual({hit["record_id"] for hit in hits}, {"term:1"})
             post.assert_not_called()
 
-            hits, mode = search.search_with_mode("Луна", "ru")
+            hits, mode = search.search_with_mode("Луна", "ru", limit=1)
             self.assertEqual(mode, "hybrid")
             self.assertEqual({hit["record_id"] for hit in hits}, {"term:2"})
 
-    def test_page_cache_drops_old_results_after_index_reload(self):
-        root = use_catalog(self)
-        seed_vector_index(root)
-        write_term(root, make_term(1, "Sun", "Солнце", "A star.", "Звезда."))
-        write_term(root, make_term(2, "Moon", "Луна", "Satellite.", "Спутник."))
-        storage.ensure_database()
-        manifest_path = root / "index/index-manifest.json"
-        bind_vector_index(root, corpus_digest(root))
-        manifest = json.loads(manifest_path.read_text())
-        vector.load()
 
-        manifest["query_instruction"] = "Updated query instruction."
-        manifest_path.write_text(json.dumps(manifest))
-        old = Mock()
-        old.json.return_value = {"model": index_files.MODEL, "data": [{"embedding": [1.0, 0.0]}]}
-        new = Mock()
-        new.json.return_value = {"model": index_files.MODEL, "data": [{"embedding": [0.0, 1.0]}]}
-
-        with patch("requests.post", side_effect=[old, new]) as post:
-            hits, mode = search.paged_search("объект", "ru", 200)
-            self.assertEqual((hits[0]["record_id"], mode), ("term:1", "hybrid"))
-            vector.load()
-
-            for _ in range(2):
-                hits, mode = search.paged_search("объект", "ru", 200)
-                self.assertEqual((hits[0]["record_id"], mode), ("term:2", "hybrid"))
-            self.assertEqual(post.call_count, 2)
-
-
-@requires_faiss
 class VectorContractTests(unittest.TestCase):
     def setUp(self) -> None:
         self.root = temporary_dir(self)
         use_vector_root(self, self.root)
         seed_vector_index(self.root)
 
-    def test_query_prompt_and_index_agree(self):
-        response = Mock()
-        response.json.return_value = {"model": "/models/small.gguf", "data": [{"embedding": [1.0, 0.0]}]}
+    def test_query_is_encoded_once_without_a_prefix(self):
         with (
-            patch.object(vector.storage, "corpus_version", return_value="test-corpus"),
-            patch("requests.post", return_value=response) as post,
+            patch.object(storage, "corpus_version", return_value="test-corpus"),
+            patch.object(bge, "_post", return_value=embedding_payload(0)) as post,
         ):
             result = vector.search("Что такое Солнце?", "ru", 2)
-        assert result is not None
         self.assertEqual(result[0]["record_id"], "term:1")
-        self.assertEqual(
-            post.call_args.kwargs["json"]["input"],
-            "Instruct: Find astronomy definitions.\nQuery: Что такое Солнце?",
-        )
+        post.assert_called_once_with("embeddings", {"texts": ["Что такое Солнце?"]}, bge.QUERY_TIMEOUT)
 
-    def test_model_checksum_is_required(self):
-        (self.root / "models/small.gguf").write_bytes(b"changed")
-        with self.assertRaisesRegex(ValueError, "model checksum"):
+    def test_checked_generation_is_rejected_if_replaced_with_legacy_manifest(self):
+        vector.load()
+        path = self.root / "index/index-manifest.json"
+        payload = json.loads(path.read_text())
+        payload["schema_version"] = 1
+        path.write_text(json.dumps(payload))
+        self.assertIsNone(vector.loaded_generation())
+        self.assertIsNone(vector.current())
+        with self.assertRaisesRegex(ValueError, "pinned BGE configuration"):
             vector.load()
 
     def test_failed_generation_is_retried_when_index_file_is_repaired(self):
@@ -128,16 +96,11 @@ class VectorContractTests(unittest.TestCase):
         path.write_bytes(b"[]")
         with self.assertRaisesRegex(ValueError, "checksum mismatch"):
             vector.load()
+        with patch.object(index_files, "checksum", wraps=index_files.checksum) as checksum:
+            with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+                vector.load()
+            checksum.assert_not_called()
         path.write_bytes(intact)
-        self.assertIsNotNone(vector.load())
-
-    def test_model_arrival_invalidates_cached_missing_file_failure(self):
-        path = self.root / "models/small.gguf"
-        content = path.read_bytes()
-        path.unlink()
-        with self.assertRaises(FileNotFoundError):
-            vector.load()
-        path.write_bytes(content)
         self.assertIsNotNone(vector.load())
 
     def test_file_replaced_during_load_is_not_admitted(self):
@@ -156,89 +119,48 @@ class VectorContractTests(unittest.TestCase):
         self.assertIsNone(vector.loaded_generation())
         self.assertIsNotNone(vector.load())
 
-
-@requires_faiss
-class VectorFailureCacheTests(unittest.TestCase):
-    def test_broken_index_is_not_reverified_on_every_request(self):
-        root = temporary_dir(self)
-        use_vector_root(self, root)
-        (root / "index").mkdir()
-        (root / "index/index-manifest.json").write_text(
-            json.dumps(
-                {
-                    "chunks_sha256": "x",
-                    "index_sha256": "x",
-                    "vector_map_sha256": "x",
-                }
-            )
-        )
-        (root / "index/chunks.jsonl").write_text("")
-        with patch.object(index_files, "checksum", wraps=index_files.checksum) as checksum:
-            for _ in range(3):
-                with self.assertRaisesRegex(ValueError, "Index file checksum mismatch"):
-                    vector.load()
-        self.assertEqual(checksum.call_count, 1, "a failed load is cached instead of re-hashing files")
-
-class ModelChecksumTests(unittest.TestCase):
-    def test_stale_verified_marker_does_not_bypass_hash(self):
-        import os
-        import tempfile
-        from pathlib import Path
-
-        with tempfile.TemporaryDirectory() as directory:
-            model = Path(directory) / "small.gguf"
-            model.write_bytes(b"original")
-            stat = model.stat()
-            marker = model.with_name(model.name + ".verified")
-            marker.write_text(f"fakehash {stat.st_size} {int(stat.st_mtime)}\\n")
-            model.write_bytes(b"replaced")
-            os.utime(model, ns=(stat.st_atime_ns, stat.st_mtime_ns))
-            self.assertEqual(index_files.model_checksum(model), index_files.checksum(model))
-            self.assertNotEqual(index_files.model_checksum(model), "fakehash")
+    def test_probing_rejects_normalized_vector_from_wrong_weights(self):
+        with patch.object(bge, "_post", return_value=embedding_payload(0)):
+            with self.assertRaisesRegex(ValueError, "probe does not match"):
+                vector.probe("test-corpus")
+        with patch.object(bge, "_post", return_value=embedding_payload(1)):
+            self.assertEqual(vector.probe("test-corpus"), vector.loaded_generation())
 
 
-@requires_faiss
-class VectorLocaleCoverageTests(unittest.TestCase):
-    def test_mixed_language_shortlist_is_expanded(self):
-        import numpy as np
-
-        class FakeIndex:
-            d = 2
-            ntotal = 52
-
-            def __init__(self):
-                self.pools = []
-
-            def search(self, embedding, pool):
-                self.pools.append(pool)
-                return (
-                    np.array([[0.9] * pool], dtype="float32"),
-                    np.array([list(range(pool))], dtype="int64"),
-                )
-
-        index = FakeIndex()
-        mapping = [{"chunk_id": str(i)} for i in range(index.ntotal)]
+class VectorScopeTests(unittest.TestCase):
+    def test_filtering_by_article_and_language_precedes_top_k(self):
+        index = faiss.IndexFlatIP(3)
+        query = np.array([[1.0, 0, 0]], dtype=np.float32)
+        index.add(np.array([[1, 0, 0], [1, 0, 0], [0.8, 0.6, 0]], dtype=np.float32))
         chunks = {
             str(i): {
-                "id": str(i), "locale": "ru" if i == 51 else "en",
-                "record_id": f"term:{i}", "section_id": "definition",
-                "kind": "term", "title": "Star", "text": "A star",
-                "url": f"/api/v1/terms/{i}", "review_status": "draft",
+                "id": str(i), "locale": locale, "record_id": article, "section_id": "overview",
+                "kind": "article", "title": "Star", "text": "A star", "url": "/article", "review_status": "draft",
             }
-            for i in range(index.ntotal)
+            for i, (locale, article) in enumerate((
+                ("en", "article:wanted"), ("ru", "article:other"), ("ru", "article:wanted"),
+            ))
         }
-        response = Mock()
-        response.json.return_value = {"model": "test", "data": [{"embedding": [1.0, 0.0]}]}
-        manifest = {
-            "query_instruction": "Find astronomy definitions.", "model": "test",
-            "model_file": "small.gguf", "corpus_sha256": "test-corpus",
-        }
+        mapping = [{"chunk_id": str(i)} for i in range(len(chunks))]
+        hits = vector.rank_chunks(index, mapping, chunks, query, "ru", 1, -1.0, record_id="article:wanted")
+        self.assertEqual([item["chunk_id"] for item in hits], ["2"])
+
+    def test_two_requested_articles_share_one_embedding_and_keep_local_sections(self):
+        root = use_catalog(self)
+        seed_vector_index(root)
+        write_term(root, make_term(1, "Sun", "Солнце", "A star.", "Звезда."))
+        storage.build_database(root, storage.DB)
+        bind_vector_index(root, corpus_digest(root))
+        ids = ("article:first", "article:second")
+        lex = [{"record_id": ids[0], "section_id": "local"}]
+        dense = [{"record_id": ids[1], "section_id": "dense"}]
+        corpus = corpus_digest(root)
         with (
-            patch.object(vector, "load", return_value=(index, mapping, chunks, manifest)),
-            patch.object(vector.storage, "corpus_version", return_value="test-corpus"),
-            patch("requests.post", return_value=response),
+            patch.object(bge, "_post", return_value=embedding_payload(0)) as post,
+            patch.object(storage, "lexical_search_snapshot", side_effect=[(lex, corpus), ([], corpus)]),
+            patch.object(vector, "rank", side_effect=[[], dense]) as rank,
         ):
-            hits = vector.search("звезда", "ru", limit=1)
-        assert hits is not None
-        self.assertEqual(index.pools, [50, 52])
-        self.assertEqual(hits[0]["record_id"], "term:51")
+            hits, mode = search.search_with_mode("звезда", "ru", record_ids=ids)
+        self.assertEqual((hits, mode), (lex + dense, "hybrid"))
+        post.assert_called_once()
+        self.assertEqual([call.kwargs["record_id"] for call in rank.call_args_list], list(ids))

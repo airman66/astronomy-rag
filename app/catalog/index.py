@@ -7,10 +7,8 @@ from pathlib import Path
 
 from app.infra.files import checksum
 
-MODEL = "Qwen/Qwen3-Embedding-8B-GGUF"
-MODEL_REVISION = "69d0e58a13e463cd99a9b83e3f5fee7c10265fab"
-MODEL_FILE = "Qwen3-Embedding-8B-Q4_K_M.gguf"
-QUERY_INSTRUCTION = "Retrieve relevant astronomy glossary definitions, explanations, and image captions for the user question."
+from app.catalog.embedding import ENCODING
+
 MANIFEST_NAME = "index-manifest.json"
 CHUNK_MANIFEST_NAME = "chunk-manifest.json"
 ARTIFACT_HASH_FIELDS = {
@@ -67,15 +65,16 @@ def check_chunk_manifest(root: Path, manifest: dict, *, required: bool = True) -
     return chunks
 
 
-def model_checksum(path: Path) -> str:
-    """Hash the GGUF bytes rather than trusting a stale/user-writable marker.
+def check_encoding(manifest: dict) -> None:
+    if manifest.get("schema_version") != 2 or manifest.get("encoding") != ENCODING:
+        raise ValueError("Index encoding does not match the pinned BGE configuration")
+    if manifest.get("dimension") != ENCODING["dimension"] or manifest.get("metric") != "inner_product":
+        raise ValueError("Invalid BGE index dimensions or metric")
 
-    This runs when an index is loaded (in a background startup task), not per query.
-    """
-    return checksum(path)
 
-
-def load_artifacts(root: Path, *, require_provenance: bool = True):
+def load_artifacts(
+    root: Path, *, require_provenance: bool = True, require_current_encoding: bool = False,
+):
     import faiss
     import numpy as np
 
@@ -85,9 +84,10 @@ def load_artifacts(root: Path, *, require_provenance: bool = True):
         if checksum(root / name) != manifest[field]:
             raise ValueError(f"Index file checksum mismatch: {name}")
     config = check_chunk_manifest(root, manifest, required=require_provenance)
-    if manifest.get("model") != MODEL or manifest.get("pooling") != "last":
-        raise ValueError("Unsupported embedding model or pooling")
-    if manifest.get("normalization", "L2") != "L2":
+    current_encoding = require_current_encoding or manifest.get("schema_version") == 2
+    if current_encoding:
+        check_encoding(manifest)
+    elif manifest.get("normalization", "L2") != "L2":
         raise ValueError("Index must use L2-normalized vectors")
 
     index = faiss.read_index(str(root / "index.faiss"))
@@ -97,7 +97,7 @@ def load_artifacts(root: Path, *, require_provenance: bool = True):
     count = manifest["chunk_count"]
     if not (len(rows) == len(chunks) == len(mapping) == index.ntotal == count) or index.d != manifest["dimension"]:
         raise ValueError("Index dimension, count or chunk IDs mismatch")
-    if index.metric_type != faiss.METRIC_INNER_PRODUCT:
+    if not isinstance(index, faiss.IndexFlatIP) or index.metric_type != faiss.METRIC_INNER_PRODUCT:
         raise ValueError("FAISS index must use inner-product metric")
     mapped_ids = set()
     for position, item in enumerate(mapping):
@@ -108,13 +108,12 @@ def load_artifacts(root: Path, *, require_provenance: bool = True):
         if chunk_id in mapped_ids:
             raise ValueError(f"Vector {position} references a duplicate chunk ID: {chunk_id}")
         mapped_ids.add(chunk_id)
-        if item.get("vector_id", position) != position:
+        if item.get("vector_id", None if current_encoding else position) != position:
             raise ValueError(f"Vector {position} has a non-sequential ID")
-        if item.get("content_hash", chunk.get("content_hash")) != chunk.get("content_hash"):
+        if item.get("content_hash", None if current_encoding else chunk.get("content_hash")) != chunk.get("content_hash"):
             raise ValueError(f"Vector {position} hash disagrees with its chunk")
-    for position in {0, count // 2, count - 1} if count else set():
-        if not 0.99 <= float(np.linalg.norm(index.reconstruct(position))) <= 1.01:
-            raise ValueError(f"Index vector {position} is not L2 normalized")
+    if not count or not np.allclose(np.linalg.norm(index.reconstruct_n(0, count), axis=1), 1.0, atol=1e-4):
+        raise ValueError("Index has missing or non-normalized vectors")
     if artifact_generation(root) != generation:
         raise ValueError("Index artifacts changed during loading")
     return index, mapping, chunks, manifest, config
@@ -139,10 +138,3 @@ def embedding_data(payload: object, model: str, filename: str) -> list[dict]:
     if not isinstance(reported, str) or (reported != model and Path(reported).name != filename):
         raise ValueError("Embedding server returned a different or missing model ID")
     return payload["data"]
-
-
-def load_index(root: Path, models: Path):
-    index, mapping, chunks, manifest, _ = load_artifacts(root)
-    if model_checksum(model_path(models, manifest)) != manifest["model_sha256"]:
-        raise ValueError("Embedding model checksum mismatch")
-    return index, mapping, chunks, manifest

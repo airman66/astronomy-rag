@@ -23,16 +23,13 @@ def get_json(base, path):
     return json.loads(body)
 
 
-def run(base, peer, expected_mode):
+def run(base, peer):
     for path in ("/health", "/docs", "/openapi.json"):
         assert request(base, path)[0] == 200, path
     readiness = get_json(base, "/ready")
     assert readiness["catalogue"] == "ready"
-    if expected_mode == "lexical":
-        assert readiness["status"] == "degraded"
-    elif expected_mode == "hybrid":
-        assert readiness["semantic"] == "ready"
-    assert b"astronomy_search_lexical_total" in request(base, "/metrics")[2]
+    assert readiness["semantic"] == "ready"
+    assert b"astronomy_search_hybrid_total" in request(base, "/metrics")[2]
     assert get_json(base, "/api/v1/terms")["total"] == 501
     if peer != base:
         assert get_json(peer, "/ready")["catalogue"] == "ready"
@@ -51,8 +48,7 @@ def run(base, peer, expected_mode):
         params = urlencode({"q": query, "locale": locale, "page_size": 5})
         result = get_json(base, "/api/v1/search?" + params)
         assert any(item["record_id"] == "term:106" for item in result["items"]), result
-        if expected_mode:
-            assert result["mode"] == expected_mode, result["mode"]
+        assert result["mode"] == "hybrid", result["mode"]
         print(locale, result["mode"], "term:106")
 
     illustration = get_json(base, "/api/v1/terms/106")["illustration"]
@@ -83,6 +79,5 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("base")
     parser.add_argument("--peer", help="Second API process sharing the same Redis")
-    parser.add_argument("--search-mode", choices=("hybrid", "lexical"))
     args = parser.parse_args()
-    run(args.base.rstrip("/"), (args.peer or args.base).rstrip("/"), args.search_mode)
+    run(args.base.rstrip("/"), (args.peer or args.base).rstrip("/"))

@@ -1,4 +1,4 @@
-"""Verify shipped FAISS artefacts without downloading the large GGUF model.
+"""Verify shipped FAISS artefacts without downloading model weights.
 
 This catches a stale or partial index push, corrupted vector mapping and
 incorrect manifest versions; it does not assess semantic answer quality.
@@ -16,7 +16,7 @@ from app.pipeline.chunks import CHUNK_VERSION
 
 
 def verify_index(root: Path, *, require_current_chunking: bool = False) -> dict[str, int]:
-    index, _, chunks, manifest, config = load_artifacts(root, require_provenance=False)
+    index, _, chunks, manifest, config = load_artifacts(root, require_current_encoding=True)
     if require_current_chunking:
         if not config:
             raise ValueError("Missing chunk manifest")
