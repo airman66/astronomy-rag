@@ -135,7 +135,6 @@ class AssistantEvaluationReportTests(unittest.TestCase):
         write_term(source, make_term(1, "Sun", "Солнце", "A star.", "Звезда."))
         seed_vector_index(source)
         bind_vector_index(source, corpus_digest(source))
-        (source / "models/small.gguf").unlink()
         release = publish(source, root / "releases")
         workspace = root / "workspace"
         evaluation = workspace / "eval/assistant"

@@ -1,5 +1,6 @@
 *
 !requirements.txt
+!requirements-models.txt
 !app/**
 !scripts/**
 **/__pycache__

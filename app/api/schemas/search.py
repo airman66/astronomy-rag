@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 
 class SearchItem(BaseModel):
@@ -19,7 +19,4 @@ class SearchResponse(BaseModel):
     total: int
     page: int
     page_size: int
-    mode: Literal["hybrid", "lexical"] = Field(
-        "hybrid",
-        description="lexical: семантический индекс или сервер эмбеддингов недоступен, выдача только по FTS",
-    )
+    mode: Literal["hybrid"] = "hybrid"

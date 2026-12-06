@@ -17,7 +17,15 @@ JSON содержит по каждому вопросу ранги источн
 
 ## Запуск
 
-Из корня репозитория, после подготовки текущих артефактов и модели Qwen. Для Gemma нужен llama.cpp с поддержкой `gemma-embedding2`. Проверенная сборка — [b13007](https://github.com/ggml-org/llama.cpp/releases/tag/b13007).
+Исторические команды выполняются в отдельном checkout исходного Qwen-индекса и кода поиска. Снимки предыдущих прогонов относятся к этому checkout.
+
+```sh
+git worktree add --detach ../astronomy-rag-qwen-benchmark 9b1c11d427984a6a663382f3e8324478d20aac21
+cd ../astronomy-rag-qwen-benchmark
+docker compose --profile embeddings run --rm model-fetch
+```
+
+Перенесите сохранённые результаты в этот checkout, если воспроизводите старый прогон по готовым выгрузкам. Для Gemma нужен llama.cpp с поддержкой `gemma-embedding2`. Проверенная сборка — [b13007](https://github.com/ggml-org/llama.cpp/releases/tag/b13007).
 
 ```sh
 uv venv .benchmark-runs/embedding-models-venv

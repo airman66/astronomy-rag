@@ -1,49 +1,51 @@
-import os
+import json
 import sqlite3
 import time
 from contextlib import closing
 from threading import Event
 from unittest.mock import Mock, patch
 
+import requests
 from fastapi.testclient import TestClient
 
 from app.api.routes.health import SemanticReadiness
-from app.catalog import storage, vector
+from app.catalog import bge, storage, vector
 from app.catalog.corpus import corpus_digest
-from app.catalog.index import MODEL
-from tests.catalog.fixtures import bind_vector_index, seed_vector_index
+from app.infra.files import checksum
+from scripts.catalog_release import publish
+from tests.catalog.fixtures import bind_vector_index, embedding_payload, seed_vector_index
 from tests.support.api import ANSWER_PATH, ApiCase
-from tests.support.catalog import seed_star
+from tests.support.catalog import seed_star, write_term
+
+
+def check_once(probe: SemanticReadiness) -> None:
+    stop = Mock(spec=Event)
+    stop.is_set.side_effect = (False, True)
+    probe._check(stop)
 
 
 class ReadinessTests(ApiCase):
-    def test_wrong_embedding_model_fails_readiness_and_search_falls_back(self):
+    def setUp(self) -> None:
+        super().setUp()
         seed_star(self.root)
         seed_vector_index(self.root)
         bind_vector_index(self.root, corpus_digest(self.root))
-        probe = SemanticReadiness()
-        self.app.state.semantic_readiness = probe
+        self.probe = SemanticReadiness()
+        self.app.state.semantic_readiness = self.probe
 
-        for identity in ("other-model", None):
-            stop = Mock(spec=Event)
-            stop.is_set.side_effect = (False, True)
-            embedding = Mock()
-            payload: dict[str, object] = {"data": [{"embedding": [1.0, 0.0]}]}
-            if identity is not None:
-                payload["model"] = identity
-            embedding.json.return_value = payload
-            with (
-                self.subTest(model=identity),
-                patch("requests.post", return_value=embedding),
-                patch.dict(os.environ, {"REQUIRE_HYBRID": "1"}),
-            ):
-                probe._check(stop)
+    def test_wrong_embedding_configuration_fails_readiness_and_search(self):
+        for config in ({"model": "other-model"}, None):
+            payload = {**embedding_payload(1), "encoding": config}
+            with self.subTest(config=config), patch.object(bge, "_post", return_value=payload):
+                check_once(self.probe)
                 self.assertEqual(self.client.get("/ready").status_code, 503)
                 response = self.client.get("/api/v1/search", params={"q": "звезда"})
-                self.assertEqual(response.json()["mode"], "lexical")
+                self.assertEqual(response.status_code, 503)
+                self.assertEqual(response.json()["code"], "search_unavailable")
 
     def test_catalogue_with_metadata_but_without_fts_is_unavailable(self):
-        seed_star(self.root)
+        with patch.object(bge, "_post", return_value=embedding_payload(1)):
+            check_once(self.probe)
         self.assertEqual(self.client.get("/ready").status_code, 200)
         with closing(sqlite3.connect(storage.DB)) as db:
             db.execute("DROP TABLE search_fts")
@@ -52,80 +54,123 @@ class ReadinessTests(ApiCase):
         self.assertEqual(response.status_code, 503)
         self.assertEqual(response.json()["catalogue"], "unavailable")
 
-    def test_slow_embeddings_do_not_block_readiness(self):
-        seed_star(self.root)
-        started = Event()
-        unblock = Event()
-        finished = Event()
-        timeouts = []
+    def test_slow_initial_probe_does_not_block_health_or_readiness(self):
+        started, unblock = Event(), Event()
 
-        def slow_embedding(*args, timeout=vector.QUERY_TIMEOUT, **kwargs):
-            timeouts.append(timeout)
+        def slow_embedding(*args, **kwargs):
             started.set()
             unblock.wait(5)
-            finished.set()
-            return []
+            return embedding_payload(1)
 
-        with (
-            patch.object(vector, "search", side_effect=slow_embedding),
-            patch.dict(os.environ, {"REQUIRE_HYBRID": "0"}),
-            TestClient(self.app) as client,
-        ):
+        with patch.object(bge, "_post", side_effect=slow_embedding), TestClient(self.app) as client:
             try:
                 self.assertTrue(started.wait(2))
-                self.assertEqual(timeouts, [vector.QUERY_TIMEOUT])
-                degraded = client.get("/ready")
-                self.assertEqual(degraded.status_code, 200)
-                self.assertEqual(degraded.json()["status"], "degraded")
-                with patch.dict(os.environ, {"REQUIRE_HYBRID": "1"}):
-                    unavailable = client.get("/ready")
-                    self.assertEqual(unavailable.status_code, 503)
-                    self.assertEqual(unavailable.json()["semantic"], "unavailable")
-                self.assertFalse(finished.is_set())
+                self.assertEqual(client.get("/health").status_code, 200)
+                waiting = client.get("/ready")
+                self.assertEqual(waiting.status_code, 503)
+                self.assertTrue(waiting.json()["hybrid_required"])
             finally:
                 unblock.set()
-
-            with patch.dict(os.environ, {"REQUIRE_HYBRID": "1"}):
+            deadline = time.monotonic() + 2
+            ready = client.get("/ready")
+            while ready.status_code != 200 and time.monotonic() < deadline:
+                time.sleep(0.01)
                 ready = client.get("/ready")
-                deadline = time.monotonic() + 2
-                while ready.status_code != 200 and time.monotonic() < deadline:
-                    time.sleep(0.01)
-                    ready = client.get("/ready")
             self.assertEqual(ready.status_code, 200)
             self.assertEqual(ready.json()["semantic"], "ready")
-            self.assertEqual(client.get("/health").status_code, 200)
-            self.assertIn("astronomy_search_lexical_total", client.get("/metrics").text)
-            with patch.dict(os.environ, {"REQUIRE_HYBRID": "1"}), patch.object(
-                storage, "corpus_version", return_value="replacement",
-            ):
+            self.assertIn("astronomy_search_hybrid_total", client.get("/metrics").text)
+            with patch.object(storage, "corpus_version", return_value="replacement"):
                 self.assertEqual(client.get("/ready").status_code, 503)
 
-    def test_http_search_and_assistant_can_serve_while_index_load_is_blocked(self):
-        seed_star(self.root)
-        seed_vector_index(self.root)
-        bind_vector_index(self.root, corpus_digest(self.root))
-        started, unblock = Event(), Event()
-        original = vector.load_index
+    def test_bge_loss_marks_ready_and_search_unavailable_after_a_good_probe(self):
+        with patch.object(bge, "_post", return_value=embedding_payload(1)):
+            check_once(self.probe)
+            self.assertEqual(self.client.get("/ready").status_code, 200)
+            self.assertEqual(self.client.get("/api/v1/search", params={"q": "звезда"}).status_code, 200)
+        with patch.object(bge, "_post", side_effect=requests.ConnectionError("BGE stopped")):
+            check_once(self.probe)
+            self.assertEqual(self.client.get("/health").status_code, 200)
+            self.assertEqual(self.client.get("/ready").status_code, 503)
+            self.assertEqual(self.client.get("/api/v1/terms").status_code, 200)
+            self.assertEqual(self.client.get("/api/v1/search", params={"q": "звезда"}).status_code, 503)
 
-        def slow_load(*args):
+    def test_index_replacement_immediately_invalidates_last_successful_probe(self):
+        with patch.object(bge, "_post", return_value=embedding_payload(1)):
+            check_once(self.probe)
+        self.assertEqual(self.client.get("/ready").status_code, 200)
+        manifest = self.root / "index/index-manifest.json"
+        doc = json.loads(manifest.read_text())
+        doc["encoding"]["revision"] = "invalid"
+        manifest.write_text(json.dumps(doc))
+        self.assertEqual(self.client.get("/ready").status_code, 503)
+        self.assertEqual(self.client.get("/api/v1/search", params={"q": "звезда"}).status_code, 503)
+
+    def test_incompatible_probe_invalidates_public_search_and_grounded_answer(self):
+        with patch.object(bge, "_post", return_value=embedding_payload(1)):
+            check_once(self.probe)
+        self.assertEqual(self.client.get("/ready").status_code, 200)
+        with patch.object(bge, "_post", return_value=embedding_payload(0)) as post:
+            check_once(self.probe)
+            self.assertEqual(self.client.get("/ready").status_code, 503)
+            self.assertEqual(self.client.get("/api/v1/search", params={"q": "звезда"}).status_code, 503)
+            answer = self.client.post(ANSWER_PATH, json={"question": "Что такое звезда?", "locale": "ru"})
+            self.assertEqual(answer.status_code, 503)
+            self.assertEqual(answer.json()["code"], "search_unavailable")
+            post.assert_called_once()
+
+    def test_published_release_with_an_invalid_index_keeps_catalogue_reads(self):
+        term = json.loads((self.root / "processed/terms/1.json").read_text())
+        media = term["media"][0]
+        media["sha256"] = checksum(self.root / "media/original/example.png")
+        write_term(self.root, term)
+        bind_vector_index(self.root, corpus_digest(self.root))
+        release = publish(self.root, self.root / "releases")
+        path = release / "index/index-manifest.json"
+        original = path.read_text()
+        wrong_corpus = json.loads(original)
+        wrong_corpus["corpus_sha256"] = "different"
+        for label, content in (("checksum", original + "\n"), ("corpus", json.dumps(wrong_corpus))):
+            path.write_text(content)
+            with (
+                self.subTest(label=label),
+                patch("app.main.RELEASE_DIR", release),
+                patch.multiple(storage, DATA=release, DB=release / "glossary.db", READ_ONLY=True),
+                patch.object(vector, "DATA", release),
+                patch.object(bge, "_post") as post,
+                TestClient(self.app) as client,
+            ):
+                self.assertEqual(client.get("/health").status_code, 200)
+                ready = client.get("/ready")
+                self.assertEqual(ready.status_code, 503)
+                self.assertEqual(ready.json()["catalogue"], "ready")
+                self.assertEqual(ready.json()["semantic"], "unavailable")
+                self.assertEqual(client.get("/api/v1/terms").status_code, 200)
+                result = client.get("/api/v1/search", params={"q": "звезда"})
+                self.assertEqual(result.status_code, 503)
+                post.assert_not_called()
+
+    def test_public_search_and_catalogue_assistant_require_a_ready_index(self):
+        started, unblock = Event(), Event()
+        original = vector.load_artifacts
+
+        def slow_load(*args, **kwargs):
             started.set()
             if not unblock.wait(5):
                 raise AssertionError("Test did not release index loader")
-            return original(*args)
+            return original(*args, **kwargs)
 
-        embedding = Mock()
-        embedding.json.return_value = {"model": MODEL, "data": [{"embedding": [1.0, 0.0]}]}
         with (
-            patch.object(vector, "load_index", side_effect=slow_load),
-            patch("requests.post", return_value=embedding),
+            patch.object(vector, "load_artifacts", side_effect=slow_load),
+            patch.object(bge, "_post", return_value=embedding_payload(1)),
             TestClient(self.app) as client,
         ):
             try:
                 self.assertTrue(started.wait(2))
                 response = client.get("/api/v1/search", params={"q": "звезда"})
-                self.assertEqual(response.json()["mode"], "lexical")
+                self.assertEqual(response.status_code, 503)
                 answer = client.post(ANSWER_PATH, json={"question": "Что такое звезда?", "locale": "ru"})
-                self.assertEqual(answer.status_code, 200, answer.text)
+                self.assertEqual(answer.status_code, 503, answer.text)
+                self.assertEqual(answer.json()["code"], "search_unavailable")
                 self.assertFalse(unblock.is_set())
                 self.assertIsNone(vector.loaded_generation())
             finally:

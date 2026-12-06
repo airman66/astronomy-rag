@@ -4,11 +4,11 @@ from unittest.mock import AsyncMock, Mock, patch
 import redis
 
 from app.assistant.client import AssistantNotConfigured, Completion, LLMClient
-from tests.support.api import ANSWER_PATH, ApiCase
+from tests.support.api import ANSWER_PATH, AssistantApiCase
 from tests.support.catalog import seed_search_terms
 
 
-class AssistantErrorTests(ApiCase):
+class AssistantErrorTests(AssistantApiCase):
     def setUp(self) -> None:
         super().setUp()
         seed_search_terms(self.root)

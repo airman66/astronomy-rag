@@ -9,7 +9,7 @@ class HealthResponse(BaseModel):
 
 
 class ReadyResponse(BaseModel):
-    status: Literal["ready", "degraded", "unavailable"]
+    status: Literal["ready", "unavailable"]
     catalogue: Literal["ready", "unavailable"]
     semantic: Literal["ready", "unavailable"]
     hybrid_required: bool

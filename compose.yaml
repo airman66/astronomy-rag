@@ -2,7 +2,7 @@ services:
   glossary-rag:
     build: .
     ports:
-      - "127.0.0.1:8001:8000"
+      - "127.0.0.1:${API_PORT:-8001}:8000"
     environment:
       ASSISTANT_PROVIDER:
       ASSISTANT_DEADLINE:
@@ -18,53 +18,28 @@ services:
       TRUSTED_PROXIES:
       SESSION_SECRET:
       EMBEDDING_TIMEOUT:
-      SEMANTIC_MIN_SCORE:
-      SEMANTIC_POOL:
-      EMBEDDING_URL: ${EMBEDDING_URL:-http://embeddings:8080/v1/embeddings}
+      BGE_RERANK:
+      BGE_RERANK_TIMEOUT:
       REDIS_URL: redis://redis:6379/0
       CATALOG_DB_PATH: /app/state/glossary.db
       DATA_RELEASE:
-      REQUIRE_HYBRID:
     depends_on:
+      bge:
+        condition: service_started
       redis:
         condition: service_healthy
     volumes:
       - ./data:/app/data:ro
       - catalog-db:/app/state
     restart: unless-stopped
-  model-fetch:
-    profiles: ["embeddings"]
-    image: &llama-server ghcr.io/ggml-org/llama.cpp:server@sha256:c2cf6c72d913b6c89a5f0929f2a866e6161e09e7dc187e0f3b0f21e923e26db3
-    entrypoint: ["/bin/sh", "/scripts/fetch_model.sh"]
+  bge:
+    build:
+      context: .
+      dockerfile: Dockerfile.models
+    environment:
+      BGE_RERANK:
     volumes:
-      - ./data/models:/models
-      - ./scripts/index/fetch_model.sh:/scripts/fetch_model.sh:ro
-  embeddings:
-    profiles: ["embeddings"]
-    image: *llama-server
-    depends_on:
-      model-fetch:
-        condition: service_completed_successfully
-    command:
-      - -m
-      - /models/Qwen3-Embedding-8B-Q4_K_M.gguf
-      - --alias
-      - Qwen/Qwen3-Embedding-8B-GGUF
-      - --embedding
-      - --pooling
-      - last
-      - -c
-      - "4096"
-      - -b
-      - "4096"
-      - -ub
-      - "2048"
-      - --host
-      - 0.0.0.0
-      - --port
-      - "8080"
-    volumes:
-      - ./data/models:/models:ro
+      - bge-models:/models
     restart: unless-stopped
   redis:
     image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
@@ -78,3 +53,4 @@ services:
 
 volumes:
   catalog-db:
+  bge-models:

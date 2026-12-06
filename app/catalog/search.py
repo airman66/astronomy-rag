@@ -1,47 +1,22 @@
-"""Merge lexical and semantic result lists with reciprocal rank fusion."""
+"""Select, scope and fuse catalogue candidates before context packing."""
 
 import logging
-import os
+import sqlite3
 import time
-from collections import OrderedDict
-from threading import Lock
 from typing import Literal
 
-from app.catalog import storage, vector
-from app.catalog.index import MANIFEST_NAME
+from app.catalog import bge, storage, vector
 from app.infra.metrics import count
 
-SEMANTIC_POOL = int(os.getenv("SEMANTIC_POOL") or "40")
+SEMANTIC_POOL = 40
+PUBLIC_MIN_SCORE = 0.51
+RERANK_POOL = 20
 log = logging.getLogger("glossary.search")
-
-
 _last_semantic_error = float("-inf")
+SearchMode = Literal["hybrid", "lexical"]
 
 
-def search_with_mode(
-    query: str, locale: str, limit: int = 20, *, allow_index_load: bool = True,
-) -> tuple[list[dict], Literal["hybrid", "lexical"]]:
-    """Hybrid FTS + vector search; falls back to FTS alone when embeddings are unavailable."""
-    global _last_semantic_error
-
-    lexical, corpus_sha = storage.lexical_search_snapshot(query, locale, limit)
-    if corpus_sha is None:
-        count("astronomy_search_lexical_total")
-        return lexical, "lexical"
-
-    try:
-        semantic = vector.search(
-            query, locale, min(limit, SEMANTIC_POOL), corpus_sha=corpus_sha, allow_index_load=allow_index_load,
-        )
-    except Exception as exc:  # embedding server/model/index problems must not break search
-        now = time.monotonic()
-        if now - _last_semantic_error > 60:
-            log.warning("semantic search unavailable, using lexical results: %s: %s", type(exc).__name__, exc)
-            _last_semantic_error = now
-        semantic = None
-    if semantic is None:
-        count("astronomy_search_lexical_total")
-        return lexical, "lexical"
+def _fuse(lexical: list[dict], semantic: list[dict], limit: int) -> list[dict]:
     fused: dict[tuple[str, str], dict] = {}
     for ranked in (lexical, semantic):
         seen: set[tuple[str, str]] = set()
@@ -55,47 +30,98 @@ def search_with_mode(
             if "chunk_id" in item and "chunk_id" not in fused[key]:
                 fused[key].update(chunk_id=item["chunk_id"], evidence_text=item["evidence_text"])
             fused[key]["score"] += 1.0 / (60 + len(seen))
-    count("astronomy_search_hybrid_total")
-    return sorted(fused.values(), key=lambda row: row["score"], reverse=True)[:limit], "hybrid"
+    return sorted(fused.values(), key=lambda row: (bool(row.get("exact_title")), row["score"]), reverse=True)[:limit]
 
 
-_PAGE_CACHE_TTL = 15.0
-_PAGE_CACHE_LIMIT = 128
-_page_cache: OrderedDict[tuple, tuple[float, list[dict]]] = OrderedDict()
-_page_lock = Lock()
+def search_with_mode(
+    query: str, locale: str, limit: int = 20, *, allow_index_load: bool = True,
+    record_ids: tuple[str, ...] = (), include_glossary: bool = False,
+) -> tuple[list[dict], SearchMode]:
+    global _last_semantic_error
 
-
-def _page_generation() -> tuple | None:
     try:
-        files = (storage.DB, vector.DATA / "index" / MANIFEST_NAME)
-        stamps = []
-        for file in files:
-            stat = file.stat()
-            stamps.append((file.resolve(), stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size))
-    except OSError:
-        return None
-    return tuple(stamps), vector.loaded_generation()
+        if record_ids and not include_glossary:
+            lexical, corpus = [], storage.corpus_version()
+        else:
+            lexical, corpus = storage.lexical_search_snapshot(query, locale, limit)
+        scope_hits = []
+        for record_id in record_ids:
+            local, local_corpus = storage.lexical_search_snapshot(query, locale, 8, record_id=record_id)
+            if local_corpus != corpus:
+                raise bge.SemanticUnavailable("Catalogue changed during search")
+            scope_hits.append(local)
+    except (sqlite3.Error, OSError, ValueError) as exc:
+        raise bge.SemanticUnavailable("Catalogue is unavailable") from exc
+    try:
+        if record_ids:
+            index, embedding = vector.encode_query(query, corpus, allow_index_load=allow_index_load)
+            within_articles = [
+                _scoped_rank(local, vector.rank(index, embedding, locale, 8, -1.0, record_id=record_id))
+                for record_id, local in zip(record_ids, scope_hits)
+            ]
+            if include_glossary:
+                semantic = vector.rank(index, embedding, locale, SEMANTIC_POOL, -1.0)
+                glossary = [
+                    item for item in _fuse(lexical, semantic, limit) if item["record_id"].startswith("term:")
+                ]
+            else:
+                glossary = []
+            results = [item for group in within_articles for item in group] + glossary
+        elif corpus:
+            semantic = vector.search(
+                query, locale, min(limit, SEMANTIC_POOL), corpus_sha=corpus, allow_index_load=allow_index_load,
+            )
+            if semantic is None:
+                raise bge.SemanticUnavailable("No semantic candidates are available")
+            results = _fuse(lexical, semantic, limit)
+        else:
+            raise bge.SemanticUnavailable("No catalogue is available")
+    except (OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
+        now = time.monotonic()
+        if now - _last_semantic_error > 60:
+            log.warning("semantic search unavailable: %s: %s", type(exc).__name__, exc)
+            _last_semantic_error = now
+        count("astronomy_search_lexical_total")
+        if record_ids:
+            return [item for group in scope_hits for item in group] + [
+                item for item in lexical if item["record_id"].startswith("term:")
+            ], "lexical"
+        return lexical, "lexical"
+    count("astronomy_search_hybrid_total")
+    return results, "hybrid"
 
 
-def paged_search(query: str, locale: str, limit: int) -> tuple[list[dict], Literal["hybrid", "lexical"]]:
-    # Share a pool across pages without changing the case of semantic query terms.
+def _scoped_rank(lexical: list[dict], semantic: list[dict]) -> list[dict]:
+    exact = {hit["section_id"]: hit for hit in reversed(semantic)}
+    seen = {hit["section_id"] for hit in lexical}
+    return [exact.get(hit["section_id"], hit) for hit in lexical] + [
+        hit for hit in semantic if hit["section_id"] not in seen
+    ]
+
+
+def rerank_candidates(query: str, hits: list[dict]) -> list[dict]:
+    if not bge.RERANK_ENABLED:
+        return hits
+    head = hits[:RERANK_POOL]
+    scores = bge.rerank(query, [f"{hit['title']}\n{hit.get('evidence_text') or hit['excerpt']}" for hit in head])
+    if scores is None:
+        return hits
+    ranked = sorted(zip(scores, head), key=lambda row: row[0], reverse=True)
+    return [hit for _, hit in ranked] + hits[RERANK_POOL:]
+
+
+def paged_search(query: str, locale: str, limit: int) -> tuple[list[dict], Literal["hybrid"]]:
     query = " ".join(query.split())
-    generation = _page_generation()
-    if generation is None:
-        return search_with_mode(query, locale, limit, allow_index_load=False)
-    key = (query, locale, limit, generation)
-    with _page_lock:
-        cached = _page_cache.get(key)
-        if cached and time.monotonic() - cached[0] < _PAGE_CACHE_TTL:
-            _page_cache.move_to_end(key)
-            count("astronomy_search_cache_hits_total")
-            count("astronomy_search_hybrid_total")
-            return cached[1], "hybrid"
-    rows, mode = search_with_mode(query, locale, limit, allow_index_load=False)
-    if mode == "hybrid" and _page_generation() == generation:
-        with _page_lock:
-            _page_cache[key] = time.monotonic(), rows
-            _page_cache.move_to_end(key)
-            if len(_page_cache) > _PAGE_CACHE_LIMIT:
-                _page_cache.popitem(last=False)
-    return rows, mode
+    try:
+        lexical, corpus = storage.lexical_search_snapshot(query, locale, limit, include_exact=True)
+        if not corpus:
+            raise bge.SemanticUnavailable("No catalogue is available")
+        semantic = vector.search(
+            query, locale, min(limit, SEMANTIC_POOL), PUBLIC_MIN_SCORE, corpus_sha=corpus, allow_index_load=False,
+        )
+    except (sqlite3.Error, OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
+        raise bge.SemanticUnavailable("Semantic search unavailable") from exc
+    matching_records = {item["record_id"] for item in semantic}
+    confirmed = [item for item in lexical if item.get("exact_title") or item["record_id"] in matching_records]
+    count("astronomy_search_hybrid_total")
+    return _fuse(confirmed, semantic, limit), "hybrid"
