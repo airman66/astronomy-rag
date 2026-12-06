@@ -134,6 +134,18 @@ def search_variant(variant: str):
             stack.enter_context(patch.object(storage, "DB", catalogue))
             stack.enter_context(patch.object(storage, "READ_ONLY", True))
 
+            def no_fts_ready_corpus(db):
+                compatible = db.execute(
+                    "SELECT 1 FROM meta WHERE key='schema_version' AND value=? "
+                    "AND EXISTS (SELECT 1 FROM terms)",
+                    (storage.SCHEMA_VERSION,),
+                ).fetchone()
+                return storage._corpus_version(db) if compatible else None
+
+            stack.enter_context(
+                patch.object(storage, "_ready_corpus", no_fts_ready_corpus)
+            )
+
             original_encode = bge.encode
             original_rank = vector.rank
             query_state = local()
