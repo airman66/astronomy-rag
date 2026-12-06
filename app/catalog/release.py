@@ -51,24 +51,29 @@ def _review_pdf_digests(root: Path) -> dict[str, str]:
     return digests
 
 
-def release_manifest(root: Path, *, schema_version: int = RELEASE_SCHEMA_VERSION) -> dict:
-    root = root.resolve()
-    digest = corpus_digest(root)
-    index = read_manifest(root / "index")
-    check_chunk_manifest(root / "index", index)
-    if index["corpus_sha256"] != digest or storage.database_corpus(root / "glossary.db") != digest:
+def _index_digests(root: Path, corpus: str) -> dict[str, str]:
+    index_root = root / "index"
+    index = read_manifest(index_root)
+    check_chunk_manifest(index_root, index)
+    if index["corpus_sha256"] != corpus:
         raise ValueError("Release catalogue and index must match the canonical corpus")
-    index_sha = {name: checksum(root / "index" / name) for name in INDEX_FILES}
+    digests = {name: checksum(index_root / name) for name in INDEX_FILES}
     for name, field in ARTIFACT_HASH_FIELDS.items():
-        if index_sha[name] != index[field]:
+        if digests[name] != index[field]:
             raise ValueError(f"Index file checksum mismatch: {name}")
+    return digests
+
+
+def _catalog_manifest(root: Path, schema_version: int) -> dict:
+    digest = corpus_digest(root)
+    if storage.database_corpus(root / "glossary.db") != digest:
+        raise ValueError("Release catalogue must match the canonical corpus")
     manifest = {
         "schema_version": schema_version,
         "corpus_sha256": digest,
         "illustrations_sha256": _illustrations_digest(root),
         "review_pdf_sha256": _review_pdf_digests(root),
         "catalog_sha256": checksum(root / "glossary.db"),
-        "index_sha256": index_sha,
     }
     if schema_version == 3:
         models = os.readlink(root / "models")
@@ -78,14 +83,22 @@ def release_manifest(root: Path, *, schema_version: int = RELEASE_SCHEMA_VERSION
     return manifest
 
 
-def verify_release(root: Path, *, expected_id: str | None = None) -> None:
+def release_manifest(root: Path, *, schema_version: int = RELEASE_SCHEMA_VERSION) -> dict:
+    root = root.resolve()
+    manifest = _catalog_manifest(root, schema_version)
+    manifest["index_sha256"] = _index_digests(root, manifest["corpus_sha256"])
+    return manifest
+
+
+def verify_release(root: Path, *, expected_id: str | None = None, allow_unavailable_index: bool = False) -> bool:
     root = root.resolve(strict=True)
     content = (root / RELEASE_MANIFEST).read_bytes()
     expected = json.loads(content)
     version = expected.get("schema_version")
     if version not in (2, 3, RELEASE_SCHEMA_VERSION):
         raise ValueError("Unsupported data release manifest version; publish a new release")
-    actual = release_manifest(root, schema_version=version)
+    expected_index = expected.pop("index_sha256", None)
+    actual = _catalog_manifest(root, version)
     if actual["review_pdf_sha256"] != expected.get("review_pdf_sha256"):
         raise ValueError("Published PDF checksums do not match the release manifest")
     if expected != actual:
@@ -95,6 +108,14 @@ def verify_release(root: Path, *, expected_id: str | None = None) -> None:
     if expected_id is not None and hashlib.sha256(content).hexdigest() != expected_id:
         raise ValueError("Published manifest does not match its release ID")
     verify_media_files(root)
+    try:
+        if _index_digests(root, actual["corpus_sha256"]) != expected_index:
+            raise ValueError("Published data release does not match its manifest")
+    except (OSError, ValueError, KeyError, TypeError):
+        if not allow_unavailable_index:
+            raise
+        return False
+    return True
 
 
 def verify_media_files(root: Path) -> None:

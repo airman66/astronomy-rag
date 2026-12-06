@@ -16,19 +16,24 @@ PROBE_INTERVAL = 5.0
 
 
 class SemanticReadiness:
-    def __init__(self) -> None:
+    def __init__(self, *, index_allowed: bool = True) -> None:
+        self._index_allowed = index_allowed
         self._result: tuple[float, str | None, tuple | None] = (float("-inf"), None, None)
 
     def ready(self, corpus: str) -> bool:
         checked, probed_corpus, generation = self._result
+        current = vector.current()
         return (
-            corpus == probed_corpus and generation is not None
-            and generation == vector.loaded_generation()
+            corpus == probed_corpus and current is not None and generation == current.generation
             and time.monotonic() - checked < PROBE_INTERVAL + bge.QUERY_TIMEOUT
         )
 
     @contextmanager
     def monitor(self) -> Iterator[None]:
+        if not self._index_allowed:
+            vector.invalidate_probe()
+            yield
+            return
         stop = Event()
         Thread(target=self._check, args=(stop,), name="semantic-readiness", daemon=True).start()
         try:
@@ -41,10 +46,9 @@ class SemanticReadiness:
             corpus, generation = None, None
             try:
                 corpus = storage.corpus_version()
-                if corpus:
-                    generation = vector.probe(corpus)
+                generation = vector.probe(corpus)
             except (OSError, RuntimeError, ValueError, KeyError, TypeError, sqlite3.Error):
-                pass
+                vector.invalidate_probe()
             self._result = (time.monotonic(), corpus, generation)
             stop.wait(PROBE_INTERVAL)
 

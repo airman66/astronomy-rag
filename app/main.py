@@ -26,8 +26,11 @@ from app.middleware.request_limits import request_limits
 
 @asynccontextmanager
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+    index_allowed = True
     if RELEASE_DIR is not None:
-        await run_in_threadpool(verify_release, RELEASE_DIR)
+        index_allowed = await run_in_threadpool(verify_release, RELEASE_DIR, allow_unavailable_index=True)
+        if not index_allowed:
+            logging.getLogger("uvicorn.error").warning("Published index is unavailable; catalogue reads remain enabled")
     cold_start = not storage.DB.exists()
     catalog_started = time.perf_counter()
     await run_in_threadpool(storage.ensure_database, True)
@@ -37,7 +40,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         action,
         time.perf_counter() - catalog_started,
     )
-    readiness = health.SemanticReadiness()
+    readiness = health.SemanticReadiness(index_allowed=index_allowed)
     application.state.semantic_readiness = readiness
     with readiness.monitor():
         client = application.state.llm_client

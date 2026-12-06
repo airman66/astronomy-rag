@@ -1,7 +1,8 @@
+import sqlite3
 from unittest.mock import patch
 
 from app.catalog import storage, vector
-from tests.support.api import ApiCase
+from tests.support.api import ANSWER_PATH, ApiCase
 from tests.support.catalog import make_term, seed_search_terms, write_term
 
 
@@ -38,6 +39,14 @@ class SearchTests(ApiCase):
             response = self.client.get("/api/v1/search", params={"q": "дыра", "locale": "ru"})
         self.assertEqual(response.status_code, 503, response.text)
         self.assertEqual(response.json()["code"], "search_unavailable")
+
+    def test_unavailable_sqlite_has_search_error_for_public_search_and_assistant(self):
+        with patch.object(storage, "lexical_search_snapshot", side_effect=sqlite3.OperationalError("corrupt FTS")):
+            search = self.client.get("/api/v1/search", params={"q": "дыра", "locale": "ru"})
+            answer = self.client.post(ANSWER_PATH, json={"question": "Что такое чёрная дыра?", "locale": "ru"})
+        for response in (search, answer):
+            self.assertEqual(response.status_code, 503)
+            self.assertEqual(response.json()["code"], "search_unavailable")
 
     def test_term_listing_ignores_case_yo_and_word_forms(self):
         self.assertEqual(self.client.get("/api/v1/terms", params={"q": "звезды"}).json()["total"], 1)

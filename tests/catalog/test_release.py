@@ -42,6 +42,18 @@ class ReleaseTests(TestCase):
         self.assertEqual((self.target / "current").resolve(), first)
         verify_release(first)
 
+    def test_runtime_tolerates_only_index_failure_in_a_verified_release(self):
+        release = publish(self.source, self.target)
+        verify_release(release)
+        (release / "index/index.faiss").unlink()
+        self.assertFalse(verify_release(release, allow_unavailable_index=True))
+        with self.assertRaises(FileNotFoundError):
+            verify_release(release)
+        with (release / "glossary.db").open("ab") as fp:
+            fp.write(b"altered catalogue")
+        with self.assertRaisesRegex(ValueError, "does not match its manifest"):
+            verify_release(release, allow_unavailable_index=True)
+
     def test_publication_reuses_version_after_only_source_mtime_changes(self):
         first = publish(self.source, self.target)
         record = self.source / "processed/terms/1.json"

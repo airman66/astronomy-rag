@@ -11,9 +11,11 @@ from fastapi.testclient import TestClient
 from app.api.routes.health import SemanticReadiness
 from app.catalog import bge, storage, vector
 from app.catalog.corpus import corpus_digest
+from app.infra.files import checksum
+from scripts.catalog_release import publish
 from tests.catalog.fixtures import bind_vector_index, embedding_payload, seed_vector_index
 from tests.support.api import ANSWER_PATH, ApiCase
-from tests.support.catalog import seed_star
+from tests.support.catalog import seed_star, write_term
 
 
 def check_once(probe: SemanticReadiness) -> None:
@@ -102,6 +104,50 @@ class ReadinessTests(ApiCase):
         manifest.write_text(json.dumps(doc))
         self.assertEqual(self.client.get("/ready").status_code, 503)
         self.assertEqual(self.client.get("/api/v1/search", params={"q": "звезда"}).status_code, 503)
+
+    def test_incompatible_probe_invalidates_public_search_and_grounded_answer(self):
+        with patch.object(bge, "_post", return_value=embedding_payload(1)):
+            check_once(self.probe)
+        self.assertEqual(self.client.get("/ready").status_code, 200)
+        with patch.object(bge, "_post", return_value=embedding_payload(0)) as post:
+            check_once(self.probe)
+            self.assertEqual(self.client.get("/ready").status_code, 503)
+            self.assertEqual(self.client.get("/api/v1/search", params={"q": "звезда"}).status_code, 503)
+            answer = self.client.post(ANSWER_PATH, json={"question": "Что такое звезда?", "locale": "ru"})
+            self.assertEqual(answer.status_code, 503)
+            self.assertEqual(answer.json()["code"], "search_unavailable")
+            post.assert_called_once()
+
+    def test_published_release_with_an_invalid_index_keeps_catalogue_reads(self):
+        term = json.loads((self.root / "processed/terms/1.json").read_text())
+        media = term["media"][0]
+        media["sha256"] = checksum(self.root / "media/original/example.png")
+        write_term(self.root, term)
+        bind_vector_index(self.root, corpus_digest(self.root))
+        release = publish(self.root, self.root / "releases")
+        path = release / "index/index-manifest.json"
+        original = path.read_text()
+        wrong_corpus = json.loads(original)
+        wrong_corpus["corpus_sha256"] = "different"
+        for label, content in (("checksum", original + "\n"), ("corpus", json.dumps(wrong_corpus))):
+            path.write_text(content)
+            with (
+                self.subTest(label=label),
+                patch("app.main.RELEASE_DIR", release),
+                patch.multiple(storage, DATA=release, DB=release / "glossary.db", READ_ONLY=True),
+                patch.object(vector, "DATA", release),
+                patch.object(bge, "_post") as post,
+                TestClient(self.app) as client,
+            ):
+                self.assertEqual(client.get("/health").status_code, 200)
+                ready = client.get("/ready")
+                self.assertEqual(ready.status_code, 503)
+                self.assertEqual(ready.json()["catalogue"], "ready")
+                self.assertEqual(ready.json()["semantic"], "unavailable")
+                self.assertEqual(client.get("/api/v1/terms").status_code, 200)
+                result = client.get("/api/v1/search", params={"q": "звезда"})
+                self.assertEqual(result.status_code, 503)
+                post.assert_not_called()
 
     def test_public_search_and_catalogue_assistant_require_a_ready_index(self):
         started, unblock = Event(), Event()

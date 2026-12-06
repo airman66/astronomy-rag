@@ -38,16 +38,6 @@ def build(root: Path, batch_size: int) -> None:
         _build(root, batch_size)
 
 
-def _embedding_matrix(vectors: list) -> np.ndarray:
-    matrix = np.asarray(vectors, dtype="float32")
-    if matrix.ndim != 2 or not matrix.size:
-        raise ValueError("Expected a matrix of embedding vectors")
-    norms = np.linalg.norm(matrix, axis=1)
-    if not np.isfinite(norms).all() or np.any(norms <= 0):
-        raise ValueError("Embedding vectors must have finite, nonzero norms")
-    return matrix
-
-
 def _build(root: Path, batch_size: int) -> None:
     chunks_file = root / "chunks.jsonl"
     config_file = root / CHUNK_MANIFEST_NAME
@@ -79,7 +69,7 @@ def _build(root: Path, batch_size: int) -> None:
             save_cache(cache_file, cache)
             checkpoint = start + len(batch)
         print(f"embedded {min(start + len(batch), len(missing))}/{len(missing)}", flush=True)
-    matrix = _embedding_matrix([cache[key] for key in keys])
+    matrix = np.asarray([cache[key] for key in keys], dtype=np.float32)
     if matrix.shape != (len(chunks), ENCODING["dimension"]):
         raise ValueError("Cached vectors have an incompatible dimension")
     if not np.allclose(np.linalg.norm(matrix, axis=1), 1.0, atol=1e-4):

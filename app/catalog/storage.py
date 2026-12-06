@@ -515,10 +515,15 @@ def lexical_search_snapshot(
 
 def _exact_terms(db: sqlite3.Connection, query: str, locale: str) -> list[dict]:
     name = normalize(query)
+    if not name.strip():
+        return []
     matches = []
-    for row in db.execute("SELECT number, title_en, title_ru, aliases_norm, review_status FROM terms ORDER BY number"):
+    for row in db.execute(
+        "SELECT number, title_en, title_ru, title_en_norm, title_ru_norm, aliases_norm, review_status "
+        "FROM terms ORDER BY number"
+    ):
         title = row[f"title_{locale}"]
-        if name != normalize(title) and name not in row["aliases_norm"].split(" | "):
+        if name != row[f"title_{locale}_norm"] and name not in row["aliases_norm"].split(" | "):
             continue
         number = row["number"]
         matches.append({

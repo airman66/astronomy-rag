@@ -1,4 +1,5 @@
 import asyncio
+import sqlite3
 
 import redis
 from fastapi import APIRouter, Body, Request
@@ -121,9 +122,9 @@ async def assistant_answer(
         count("astronomy_assistant_errors_total")
         details = {"upstream_status": exc.status} if exc.status is not None else None
         return error(503, "assistant_unavailable", str(exc), details)
-    except SemanticUnavailable as exc:
+    except (SemanticUnavailable, sqlite3.Error):
         count("astronomy_assistant_errors_total")
-        return error(503, "search_unavailable", str(exc))
+        return error(503, "search_unavailable", "Семантический поиск временно недоступен")
     except AssistantUnavailable as exc:
         count("astronomy_assistant_errors_total")
         return error(502, "assistant_error", str(exc))

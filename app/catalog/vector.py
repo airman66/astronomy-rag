@@ -31,6 +31,7 @@ class VectorIndex:
 
 
 _loaded: VectorIndex | None = None
+_confirmed_generation: tuple | None = None
 _failure: tuple[tuple, float, str] | None = None
 
 
@@ -77,7 +78,14 @@ def load() -> VectorIndex | None:
 
 def current() -> VectorIndex | None:
     loaded = _loaded
-    return loaded if loaded is not None and loaded.generation == loaded_generation() else None
+    if loaded is not None and _confirmed_generation == loaded.generation == _generation(DATA / "index"):
+        return loaded
+    return None
+
+
+def invalidate_probe() -> None:
+    global _confirmed_generation
+    _confirmed_generation = None
 
 
 def compatible_index(corpus: str | None, *, allow_index_load: bool = True) -> VectorIndex:
@@ -87,14 +95,22 @@ def compatible_index(corpus: str | None, *, allow_index_load: bool = True) -> Ve
     return loaded
 
 
-def probe(corpus: str) -> tuple:
-    loaded = compatible_index(corpus)
-    position = len(loaded.mapping) // 2
-    sample = loaded.chunks[loaded.mapping[position]["chunk_id"]]["search_text"]
-    [query] = bge.encode([sample])
-    if float(query @ loaded.index.reconstruct(position)) < 0.999:
-        raise bge.SemanticUnavailable("BGE probe does not match the index")
-    return loaded.generation
+def probe(corpus: str | None) -> tuple:
+    global _confirmed_generation
+    confirmed = None
+    try:
+        loaded = compatible_index(corpus)
+        position = len(loaded.mapping) // 2
+        sample = loaded.chunks[loaded.mapping[position]["chunk_id"]]["search_text"]
+        [query] = bge.encode([sample])
+        if float(query @ loaded.index.reconstruct(position)) < 0.999:
+            raise bge.SemanticUnavailable("BGE probe does not match the index")
+        if loaded.generation != loaded_generation():
+            raise bge.SemanticUnavailable("Vector index changed during compatibility probe")
+        confirmed = loaded.generation
+        return confirmed
+    finally:
+        _confirmed_generation = confirmed
 
 
 def search(
@@ -113,7 +129,11 @@ def encode_query(
 ) -> tuple[VectorIndex, np.ndarray]:
     loaded = compatible_index(corpus, allow_index_load=allow_index_load)
     query_vector = bge.encode([query], timeout=timeout)
-    if loaded.generation != loaded_generation():
+    if allow_index_load:
+        valid = loaded.generation == loaded_generation()
+    else:
+        valid = loaded is current()
+    if not valid:
         raise bge.SemanticUnavailable("Vector index changed during search")
     return loaded, query_vector
 

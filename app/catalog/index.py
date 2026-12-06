@@ -48,19 +48,17 @@ def read_chunks(path: Path) -> list[dict]:
         return [json.loads(line) for line in source if line.strip()]
 
 
-def check_chunk_manifest(root: Path, manifest: dict, *, required: bool = True) -> dict:
+def check_chunk_manifest(root: Path, manifest: dict) -> dict:
     try:
         chunks = json.loads((root / CHUNK_MANIFEST_NAME).read_text(encoding="utf-8"))
     except FileNotFoundError:
-        if required:
-            raise ValueError("Missing chunk manifest") from None
-        return {}
+        raise ValueError("Missing chunk manifest") from None
     if (chunks["chunks_sha256"] != manifest["chunks_sha256"]
             or chunks["chunk_count"] != manifest["chunk_count"]
             or chunks.get("corpus_sha256") != manifest.get("corpus_sha256")
             or manifest.get("chunk_config", chunks) != chunks):
         raise ValueError("Chunk manifest does not match index manifest")
-    if required and (not manifest.get("corpus_sha256") or "chunk_config" not in manifest):
+    if not manifest.get("corpus_sha256") or "chunk_config" not in manifest:
         raise ValueError("Missing index corpus provenance")
     return chunks
 
@@ -73,7 +71,7 @@ def check_encoding(manifest: dict) -> None:
 
 
 def load_artifacts(
-    root: Path, *, require_provenance: bool = True, require_current_encoding: bool = False,
+    root: Path, *, require_current_encoding: bool = False,
 ):
     import faiss
     import numpy as np
@@ -83,7 +81,7 @@ def load_artifacts(
     for name, field in ARTIFACT_HASH_FIELDS.items():
         if checksum(root / name) != manifest[field]:
             raise ValueError(f"Index file checksum mismatch: {name}")
-    config = check_chunk_manifest(root, manifest, required=require_provenance)
+    config = check_chunk_manifest(root, manifest)
     current_encoding = require_current_encoding or manifest.get("schema_version") == 2
     if current_encoding:
         check_encoding(manifest)

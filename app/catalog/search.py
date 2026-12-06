@@ -1,6 +1,7 @@
 """Select, scope and fuse catalogue candidates before context packing."""
 
 import logging
+import sqlite3
 import time
 from typing import Literal
 
@@ -34,24 +35,23 @@ def _fuse(lexical: list[dict], semantic: list[dict], limit: int) -> list[dict]:
 
 def search_with_mode(
     query: str, locale: str, limit: int = 20, *, allow_index_load: bool = True,
-    public: bool = False, record_ids: tuple[str, ...] = (), include_glossary: bool = False,
+    record_ids: tuple[str, ...] = (), include_glossary: bool = False,
 ) -> tuple[list[dict], SearchMode]:
     global _last_semantic_error
 
-    if record_ids and not include_glossary:
-        lexical, corpus = [], storage.corpus_version()
-    elif public:
-        lexical, corpus = storage.lexical_search_snapshot(query, locale, limit, include_exact=True)
-    else:
-        lexical, corpus = storage.lexical_search_snapshot(query, locale, limit)
-    scope_hits = []
-    for record_id in record_ids:
-        article_lexical, article_corpus = storage.lexical_search_snapshot(query, locale, 8, record_id=record_id)
-        if article_corpus != corpus:
-            if public:
+    try:
+        if record_ids and not include_glossary:
+            lexical, corpus = [], storage.corpus_version()
+        else:
+            lexical, corpus = storage.lexical_search_snapshot(query, locale, limit)
+        scope_hits = []
+        for record_id in record_ids:
+            local, local_corpus = storage.lexical_search_snapshot(query, locale, 8, record_id=record_id)
+            if local_corpus != corpus:
                 raise bge.SemanticUnavailable("Catalogue changed during search")
-            return [], "lexical"
-        scope_hits.append(article_lexical)
+            scope_hits.append(local)
+    except (sqlite3.Error, OSError, ValueError) as exc:
+        raise bge.SemanticUnavailable("Catalogue is unavailable") from exc
     try:
         if record_ids:
             index, embedding = vector.encode_query(query, corpus, allow_index_load=allow_index_load)
@@ -68,25 +68,15 @@ def search_with_mode(
                 glossary = []
             results = [item for group in within_articles for item in group] + glossary
         elif corpus:
-            if public:
-                semantic = vector.search(
-                    query, locale, min(limit, SEMANTIC_POOL), PUBLIC_MIN_SCORE,
-                    corpus_sha=corpus, allow_index_load=allow_index_load,
-                )
-                matching_records = {item["record_id"] for item in semantic}
-                lexical = [item for item in lexical if item.get("exact_title") or item["record_id"] in matching_records]
-            else:
-                semantic = vector.search(
-                    query, locale, min(limit, SEMANTIC_POOL), corpus_sha=corpus, allow_index_load=allow_index_load,
-                )
+            semantic = vector.search(
+                query, locale, min(limit, SEMANTIC_POOL), corpus_sha=corpus, allow_index_load=allow_index_load,
+            )
             if semantic is None:
                 raise bge.SemanticUnavailable("No semantic candidates are available")
             results = _fuse(lexical, semantic, limit)
         else:
             raise bge.SemanticUnavailable("No catalogue is available")
     except (OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
-        if public:
-            raise bge.SemanticUnavailable("Semantic search unavailable") from exc
         now = time.monotonic()
         if now - _last_semantic_error > 60:
             log.warning("semantic search unavailable: %s: %s", type(exc).__name__, exc)
@@ -120,5 +110,18 @@ def rerank_candidates(query: str, hits: list[dict]) -> list[dict]:
     return [hit for _, hit in ranked] + hits[RERANK_POOL:]
 
 
-def paged_search(query: str, locale: str, limit: int) -> tuple[list[dict], SearchMode]:
-    return search_with_mode(" ".join(query.split()), locale, limit, allow_index_load=False, public=True)
+def paged_search(query: str, locale: str, limit: int) -> tuple[list[dict], Literal["hybrid"]]:
+    query = " ".join(query.split())
+    try:
+        lexical, corpus = storage.lexical_search_snapshot(query, locale, limit, include_exact=True)
+        if not corpus:
+            raise bge.SemanticUnavailable("No catalogue is available")
+        semantic = vector.search(
+            query, locale, min(limit, SEMANTIC_POOL), PUBLIC_MIN_SCORE, corpus_sha=corpus, allow_index_load=False,
+        )
+    except (sqlite3.Error, OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
+        raise bge.SemanticUnavailable("Semantic search unavailable") from exc
+    matching_records = {item["record_id"] for item in semantic}
+    confirmed = [item for item in lexical if item.get("exact_title") or item["record_id"] in matching_records]
+    count("astronomy_search_hybrid_total")
+    return _fuse(confirmed, semantic, limit), "hybrid"

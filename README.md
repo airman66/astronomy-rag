@@ -100,6 +100,8 @@ python3 scripts/localize_timezone_svg.py data/raw/world_time_zones_map_source.sv
 
 `requirements.txt` содержит зависимости сервиса и команд импорта и индексации. `requirements-media.txt` добавляет OCR. `requirements-dev.txt` включает оба набора и BasedPyright.
 
+Сравнения до миграции воспроизводятся в [историческом checkout с индексом Qwen](experiments/embedding_benchmark/README.md#запуск).
+
 После правок в `requirements.in` обновите фиксированные версии для Python 3.12:
 
 ```sh

@@ -119,12 +119,23 @@ class VectorContractTests(unittest.TestCase):
         self.assertIsNone(vector.loaded_generation())
         self.assertIsNotNone(vector.load())
 
-    def test_probing_rejects_normalized_vector_from_wrong_weights(self):
+    def test_online_queries_require_and_lose_proof_of_matching_weights(self):
+        with patch.object(bge, "_post", return_value=embedding_payload(0)) as post:
+            with self.assertRaisesRegex(ValueError, "probe does not match"):
+                vector.probe("test-corpus")
+            with self.assertRaises(bge.SemanticUnavailable):
+                vector.encode_query("звезда", "test-corpus", allow_index_load=False)
+            post.assert_called_once()
+        with patch.object(bge, "_post", return_value=embedding_payload(1)):
+            self.assertEqual(vector.probe("test-corpus"), vector.loaded_generation())
+            self.assertIsNotNone(vector.current())
+            vector.encode_query("звезда", "test-corpus", allow_index_load=False)
         with patch.object(bge, "_post", return_value=embedding_payload(0)):
             with self.assertRaisesRegex(ValueError, "probe does not match"):
                 vector.probe("test-corpus")
-        with patch.object(bge, "_post", return_value=embedding_payload(1)):
-            self.assertEqual(vector.probe("test-corpus"), vector.loaded_generation())
+            self.assertIsNone(vector.current())
+            with self.assertRaises(bge.SemanticUnavailable):
+                vector.encode_query("звезда", "test-corpus", allow_index_load=False)
 
 
 class VectorScopeTests(unittest.TestCase):
