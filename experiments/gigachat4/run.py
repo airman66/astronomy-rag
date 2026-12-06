@@ -76,7 +76,7 @@ async def freeze(out: Path) -> None:
         )
         if mode != "general" and trace.get("search_mode") != "hybrid":
             raise SystemExit(
-                f"{case['id']}: hybrid search not available; check EMBEDDING_URL"
+                f"{case['id']}: hybrid search not available; check BGE_URL"
             )
         rows.append(
             {

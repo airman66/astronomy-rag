@@ -2,12 +2,13 @@
 
 import os
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import redis
 from fastapi.testclient import TestClient
 
 from app.assistant.client import Completion
+from app.catalog import vector
 from app.main import create_app
 from tests.support.catalog import use_catalog
 
@@ -57,3 +58,11 @@ class ApiCase(TestCase):
         self.app = create_app(rate_limiter=self.limiter, llm_client=FakeModel())
         self.client = TestClient(self.app)
         self.addCleanup(self.client.close)
+
+
+class AssistantApiCase(ApiCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.enterContext(patch.object(vector, "search", return_value=[]))
+        self.enterContext(patch.object(vector, "encode_query", return_value=(Mock(), Mock())))
+        self.enterContext(patch.object(vector, "rank", return_value=[]))

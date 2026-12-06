@@ -5,11 +5,11 @@ from app.assistant import service
 from app.assistant.client import Completion
 from app.assistant.prompts import ANSWER_PROMPT, PROMPT_VERSION
 from app.infra.config import ROOT
-from tests.support.api import ANSWER_PATH, ApiCase
+from tests.support.api import ANSWER_PATH, AssistantApiCase
 from tests.support.catalog import seed_star
 
 
-class AssistantSourceTests(ApiCase):
+class AssistantSourceTests(AssistantApiCase):
     def setUp(self) -> None:
         super().setUp()
         seed_star(self.root)

@@ -1,14 +1,19 @@
 {
-  "schema_version": 1,
-  "built_at": "2026-11-22T11:47:16.575350+00:00",
-  "model": "Qwen/Qwen3-Embedding-8B-GGUF",
-  "model_revision": "69d0e58a13e463cd99a9b83e3f5fee7c10265fab",
-  "model_file": "Qwen3-Embedding-8B-Q4_K_M.gguf",
-  "model_sha256": "3fcd3febec8b3fd64435204db75bf0dd73b91e8d0661e0331acfe7e7c3120b85",
-  "quantization": "Q4_K_M",
-  "pooling": "last",
-  "query_instruction": "Retrieve relevant astronomy glossary definitions, explanations, and image captions for the user question.",
-  "dimension": 4096,
+  "schema_version": 2,
+  "built_at": "2026-12-06T02:51:08.547395+00:00",
+  "encoding": {
+    "model": "BAAI/bge-m3",
+    "revision": "5617a9f61b028005a4858fdac845db406aefb181",
+    "weights_sha256": "b5e0ce3470abf5ef3831aa1bd5553b486803e83251590ab7ff35a117cf6aad38",
+    "dtype": "float32",
+    "pooling": "cls",
+    "max_tokens": 8192,
+    "dimension": 1024,
+    "normalization": "L2",
+    "torch": "2.15.0",
+    "transformers": "5.26.0"
+  },
+  "dimension": 1024,
   "chunk_count": 4964,
   "chunk_config": {
     "chunk_version": "3",
@@ -19,11 +24,9 @@
     "chunk_count": 4964,
     "chunks_sha256": "2744727eded367bd43623fc0da0f1d646053ae103998f0108bc51f879a748615"
   },
+  "corpus_sha256": "db3b5a876a0aedc370e6ee1fa4af33f68069a984f5929a781bb5171cad1d1fa5",
   "chunks_sha256": "2744727eded367bd43623fc0da0f1d646053ae103998f0108bc51f879a748615",
-  "index_sha256": "7983fc2affeecb89dee9abd85c6687293e791e717db4747d83bd225098b5d076",
+  "index_sha256": "a86415983c06b1763f330dd7c19f8cb31eebc5f86ddeeb7a5595f624082e49cc",
   "vector_map_sha256": "548ef128ad3549ac37867088e7a5fddc9f447abcdfab36d99cc8dfd048cc8726",
-  "embedding_cache_sha256": "338b15a17e6b990544efa69d216ddac6fb63214121b71c5d788ec8fa69bc92cb",
-  "normalization": "L2",
-  "metric": "inner_product",
-  "corpus_sha256": "db3b5a876a0aedc370e6ee1fa4af33f68069a984f5929a781bb5171cad1d1fa5"
+  "metric": "inner_product"
 }

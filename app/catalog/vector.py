@@ -1,179 +1,197 @@
-"""CPU search over a verified Runpod/GPU-built FAISS index.
+"""Load a verified FAISS generation and rank vectors within the requested scope."""
 
-The index is optional for the service: when the manifest, model file or embedding server is
-missing, callers fall back to lexical search. Load failures are cached briefly so a broken
-index is not re-verified (4.7 GB model hash) on every request.
-"""
 from __future__ import annotations
 
 import logging
-import os
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from threading import Lock
-from typing import NamedTuple
 
-from app.catalog import storage
-from app.catalog.index import MANIFEST_NAME, artifact_generation, embedding_data, file_generation, load_index, model_path, read_manifest
+import faiss
+import numpy as np
+
+from app.catalog import bge, storage
+from app.catalog.index import MANIFEST_NAME, artifact_generation, load_artifacts
 from app.infra.config import data_directory
-from app.infra.metrics import count
 
 DATA = data_directory()
-QUERY_TIMEOUT = float(os.getenv("EMBEDDING_TIMEOUT") or "15")
-# Cosine similarity below which a neighbour is not a match. Calibrated on Qwen3-Embedding-8B: relevant
-# Russian hits 0.58–0.83, off-topic queries up to 0.46, nonsense up to 0.54 (scripts/calibrate, 2026-11-14).
-MIN_SCORE = float(os.getenv("SEMANTIC_MIN_SCORE") or "0.55")
 RETRY_AFTER_FAILURE = 60.0
+PROBE_INTERVAL = 5.0
 _lock = Lock()
-
-
-class _LoadedIndex(NamedTuple):
-    generation: tuple
-    artifacts: tuple
-
-
-_loaded: _LoadedIndex | None = None
-_failure: tuple[tuple, float, str] | None = None
 log = logging.getLogger("glossary.vector")
+
+
+@dataclass(frozen=True)
+class VectorIndex:
+    generation: tuple
+    index: faiss.IndexFlatIP
+    mapping: list[dict]
+    chunks: dict[str, dict]
+    corpus: str
+
+
+_loaded: VectorIndex | None = None
+_confirmation: tuple[float, tuple] | None = None
+_failure: tuple[tuple, float, str] | None = None
+
+
+def _generation(root: Path) -> tuple:
+    return root.resolve(), artifact_generation(root)
 
 
 def loaded_generation() -> tuple | None:
     loaded = _loaded
-    return loaded.generation if loaded is not None else None
+    if loaded is not None and loaded.generation == _generation(DATA / "index"):
+        return loaded.generation
+    return None
 
 
-def _generation(root: Path, models: Path) -> tuple:
-    stamps = artifact_generation(root)
-    try:
-        path = model_path(models, read_manifest(root))
-        model_stamp = file_generation(path)
-    except (OSError, ValueError, AttributeError):
-        model_stamp = None
-    return root.resolve(), stamps, model_stamp
-
-
-def load():
+def load() -> VectorIndex | None:
     global _loaded, _failure
     root = DATA / "index"
-    models = DATA / "models"
     if not _lock.acquire(blocking=False):
-        current = _loaded
-        return current.artifacts if current is not None else None
+        return current()
     try:
-        current = _loaded
-        previous = current.artifacts if current is not None else None
         if not (root / MANIFEST_NAME).is_file():
-            return previous
-        generation = _generation(root, models)
-        if current is not None and current.generation == generation:
-            return previous
+            return None
+        generation = _generation(root)
+        if _loaded is not None and _loaded.generation == generation:
+            return _loaded
         failed = _failure
         if failed is not None and failed[0] == generation and time.monotonic() - failed[1] < RETRY_AFTER_FAILURE:
-            if previous is not None:
-                return previous
             raise ValueError(failed[2])
         try:
-            loaded = load_index(root, models)
-            if generation != _generation(root, models):
-                raise ValueError("Index artifacts or model changed during loading")
-        except Exception as exc:
+            index, mapping, chunks, manifest, _ = load_artifacts(root, require_current_encoding=True)
+            if generation != _generation(root):
+                raise ValueError("Index artifacts changed during loading")
+        except (OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
             _failure = (generation, time.monotonic(), str(exc))
-            if previous is not None:
-                log.warning("new vector index rejected, keeping the loaded one: %s", exc)
-                return previous
             log.warning("vector index unavailable: %s", exc)
             raise
         _failure = None
-        _loaded = _LoadedIndex(generation, loaded)
-        log.info("vector index loaded: %s chunks", loaded[0].ntotal)
-        return loaded
+        _loaded = VectorIndex(generation, index, mapping, chunks, manifest["corpus_sha256"])
+        log.info("vector index loaded: %s chunks", index.ntotal)
+        return _loaded
     finally:
         _lock.release()
 
 
-def search(
-    query: str, locale: str, limit: int = 20, min_score: float | None = None,
-    *, timeout: float = QUERY_TIMEOUT, corpus_sha: str | None = None, allow_index_load: bool = True,
-) -> list[dict] | None:
-    """Return None when no index exists and an empty list after a successful query with no hits."""
-    current = _loaded
-    loaded = load() if allow_index_load else current.artifacts if current is not None else None
-    if loaded is None:
+def current() -> VectorIndex | None:
+    loaded, confirmation = _loaded, _confirmation
+    if loaded is None or confirmation is None:
         return None
-    index, mapping, chunks, manifest = loaded
-    source_sha = manifest.get("corpus_sha256")
-    catalog_sha = corpus_sha if corpus_sha is not None else storage.corpus_version()
-    if not source_sha or source_sha != catalog_sha:
-        raise ValueError("Vector index does not match the SQLite catalogue")
-    import numpy as np
-    import requests
+    checked, generation = confirmation
+    if time.monotonic() - checked >= PROBE_INTERVAL + bge.QUERY_TIMEOUT:
+        return None
+    if generation == loaded.generation == _generation(DATA / "index"):
+        return loaded
+    return None
 
-    threshold = MIN_SCORE if min_score is None else min_score
-    prompt = f"Instruct: {manifest['query_instruction']}\nQuery: {query}"
-    url = os.getenv("EMBEDDING_URL", "http://127.0.0.1:8080/v1/embeddings")
-    started = time.perf_counter()
-    count("astronomy_embedding_requests_total")
+
+def invalidate_probe() -> None:
+    global _confirmation
+    _confirmation = None
+
+
+def compatible_index(corpus: str | None, *, allow_index_load: bool = True) -> VectorIndex:
+    loaded = load() if allow_index_load else current()
+    if loaded is None or not corpus or loaded.corpus != corpus:
+        raise bge.SemanticUnavailable("Vector index does not match the SQLite catalogue")
+    return loaded
+
+
+def probe(corpus: str | None) -> tuple:
+    global _confirmation
     try:
-        response = requests.post(
-            url, json={"input": prompt, "model": manifest["model"], "encoding_format": "float"}, timeout=timeout,
-        )
-        response.raise_for_status()
-        rows = embedding_data(response.json(), manifest["model"], manifest["model_file"])
-        embedding = np.asarray(rows[0]["embedding"], dtype="float32")
-        if embedding.shape != (index.d,) or not np.isfinite(embedding).all():
-            raise ValueError("Invalid query embedding for vector index")
-        norm = float(np.linalg.norm(embedding))
-        if not 0 < norm < float("inf"):
-            raise ValueError("Invalid query embedding norm for vector index")
-    except (requests.RequestException, ValueError, KeyError, IndexError, TypeError):
-        count("astronomy_embedding_errors_total")
+        loaded = compatible_index(corpus)
+        position = len(loaded.mapping) // 2
+        sample = loaded.chunks[loaded.mapping[position]["chunk_id"]]["search_text"]
+        [query] = bge.encode([sample])
+        if float(query @ loaded.index.reconstruct(position)) < 0.999:
+            raise bge.SemanticUnavailable("BGE probe does not match the index")
+        if loaded.generation != loaded_generation():
+            raise bge.SemanticUnavailable("Vector index changed during compatibility probe")
+    except bge.EmbeddingBusy:
         raise
-    finally:
-        count("astronomy_embedding_request_seconds_total", time.perf_counter() - started)
-    query_vector = embedding.reshape(1, index.d) / norm
-    return rank_chunks(index, mapping, chunks, query_vector, locale, limit, threshold)
+    except Exception:
+        invalidate_probe()
+        raise
+    _confirmation = (time.monotonic(), loaded.generation)
+    return loaded.generation
+
+
+def search(
+    query: str, locale: str, limit: int = 20, min_score: float = -1.0,
+    *, timeout: float = bge.QUERY_TIMEOUT, corpus_sha: str | None = None, allow_index_load: bool = True,
+) -> list[dict]:
+    loaded, query_vector = encode_query(
+        query, corpus_sha if corpus_sha is not None else storage.corpus_version(),
+        timeout=timeout, allow_index_load=allow_index_load,
+    )
+    return rank(loaded, query_vector, locale, limit, min_score)
+
+
+def encode_query(
+    query: str, corpus: str | None, *, timeout: float = bge.QUERY_TIMEOUT, allow_index_load: bool = True,
+) -> tuple[VectorIndex, np.ndarray]:
+    loaded = compatible_index(corpus, allow_index_load=allow_index_load)
+    query_vector = bge.encode([query], timeout=timeout)
+    if allow_index_load:
+        valid = loaded.generation == loaded_generation()
+    else:
+        valid = loaded is current()
+    if not valid:
+        raise bge.SemanticUnavailable("Vector index changed during search")
+    return loaded, query_vector
+
+
+def rank(
+    loaded: VectorIndex, query_vector: np.ndarray, locale: str, limit: int, threshold: float,
+    *, record_id: str | None = None,
+) -> list[dict]:
+    return rank_chunks(
+        loaded.index, loaded.mapping, loaded.chunks, query_vector, locale, limit, threshold, record_id=record_id,
+    )
 
 
 def rank_chunks(
     index, mapping: list[dict], chunks: dict[str, dict], query_vector,
-    locale: str, limit: int, threshold: float,
+    locale: str, limit: int, threshold: float, *, record_id: str | None = None,
 ) -> list[dict]:
-    """Rank a normalized query vector against the index for a single locale."""
+    """Apply locale and article filters before the FAISS top K."""
     if limit <= 0 or index.ntotal == 0:
         return []
-
-    # Hits in the other language must not starve matching-language candidates.
-    # Expand only when necessary; the query embedding is requested once.
-    pool = min(index.ntotal, max(limit * 4, 50))
-    while True:
-        scores, identifiers = index.search(query_vector, pool)
-        result: list[dict] = []
-        for score, identifier in zip(scores[0], identifiers[0]):
-            if identifier < 0 or float(score) < threshold:
-                continue
-            chunk = chunks[mapping[int(identifier)]["chunk_id"]]
-            if chunk["locale"] != locale:
-                continue
-            record_id = chunk["record_id"]
-            section_id = chunk["section_id"]
-            if chunk.get("media_id") and chunk.get("source_record_id"):
-                record_id, section_id = chunk["source_record_id"], chunk["media_id"]
-            result.append(
-                {
-                    "record_id": record_id,
-                    "section_id": section_id,
-                    "kind": chunk["kind"],
-                    "title": chunk["title"],
-                    "excerpt": chunk["text"][:400],
-                    "chunk_id": chunk["id"],
-                    "evidence_text": chunk["text"],
-                    "url": chunk["url"],
-                    "review_status": chunk["review_status"],
-                    "score": float(score),
-                }
-            )
-            if len(result) >= limit:
-                return result
-        if pool == index.ntotal or float(scores[0][-1]) < threshold:
-            return result
-        pool = min(index.ntotal, pool * 2)
+    eligible = []
+    for position, row in enumerate(mapping):
+        chunk = chunks[row["chunk_id"]]
+        source = chunk.get("source_record_id") or chunk["record_id"]
+        if chunk["locale"] == locale and (record_id is None or source == record_id):
+            eligible.append(position)
+    if not eligible:
+        return []
+    selector = faiss.IDSelectorBatch(np.asarray(eligible, dtype=np.int64))
+    params = faiss.SearchParameters()
+    params.sel = selector
+    scores, identifiers = index.search(query_vector, min(limit, len(eligible)), params=params)
+    result: list[dict] = []
+    for score, identifier in zip(scores[0], identifiers[0]):
+        if identifier < 0 or float(score) < threshold:
+            continue
+        chunk = chunks[mapping[int(identifier)]["chunk_id"]]
+        record_id, section_id = chunk["record_id"], chunk["section_id"]
+        if chunk.get("media_id") and chunk.get("source_record_id"):
+            record_id, section_id = chunk["source_record_id"], chunk["media_id"]
+        result.append({
+            "record_id": record_id,
+            "section_id": section_id,
+            "kind": chunk["kind"],
+            "title": chunk["title"],
+            "excerpt": chunk["text"][:400],
+            "chunk_id": chunk["id"],
+            "evidence_text": chunk["text"],
+            "url": chunk["url"],
+            "review_status": chunk["review_status"],
+            "score": float(score),
+        })
+    return result

@@ -3,14 +3,15 @@
 import hashlib
 import json
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
-from app.catalog.index import MODEL, read_chunks
+from app.catalog import bge
+from app.catalog.index import read_chunks
 from app.infra.files import checksum
 from scripts.index.build import build
 from scripts.index.cache import seed
 from scripts.index.verify import verify_index
-from tests.catalog.fixtures import seed_vector_index
+from tests.catalog.fixtures import embedding_payload, seed_vector_index, unit_vector
 from tests.support.catalog import temporary_dir
 
 
@@ -33,6 +34,8 @@ class IndexIntegrityTests(unittest.TestCase):
         path = self.index_dir / "vector-map.json"
         rows = json.loads(path.read_text())
         rows[0]["chunk_id"] = chunk_id
+        if duplicate := next((row for row in rows[1:] if row["chunk_id"] == chunk_id), None):
+            rows[0]["content_hash"] = duplicate["content_hash"]
         path.write_text(json.dumps(rows))
         manifest_path = self.index_dir / "index-manifest.json"
         manifest = json.loads(manifest_path.read_text())
@@ -78,7 +81,6 @@ class IndexBuildTests(unittest.TestCase):
         self.root = temporary_dir(self)
         seed_vector_index(self.root)
         self.index_dir = self.root / "index"
-        self.model = self.root / "models/small.gguf"
         self.chunks = self.index_dir / "chunks.jsonl"
         self.config = self.index_dir / "chunk-manifest.json"
         rows = read_chunks(self.chunks)
@@ -98,34 +100,26 @@ class IndexBuildTests(unittest.TestCase):
         self.assertEqual({path: checksum(path) for path in self.published}, self.published)
 
     def test_chunk_replacement_during_embedding_preserves_previous_index(self):
-        response = Mock()
-        response.json.return_value = {"model": MODEL, "data": [
-            {"index": 0, "embedding": [1.0, 1.0]}, {"index": 1, "embedding": [1.0, 0.0]},
-        ]}
-
         def change_corpus(*args, **kwargs):
             config = json.loads(self.config.read_text())
             config["corpus_sha256"] = "different"
             self.config.write_text(json.dumps(config))
-            return response
+            return embedding_payload(0, 1)
 
-        with patch("requests.post", side_effect=change_corpus):
+        with patch.object(bge, "_post", side_effect=change_corpus):
             with self.assertRaisesRegex(ValueError, "Chunks changed during index build"):
-                build(self.index_dir, self.model, "http://embeddings.test", 2)
+                build(self.index_dir, 2)
         self.assert_publication_unchanged()
 
     def test_bad_embedding_batches_do_not_write_artifacts_or_pollute_cache(self):
-        for model, first, index, message in (
-            (MODEL, [1.0, 1.0], 0, "unexpected vector indices"),
-            (MODEL, [0.0, 0.0], 1, "finite, nonzero norms"),
-            ("different-model", [1.0, 1.0], 1, "different or missing model ID"),
+        good = embedding_payload(0, 1)
+        for malformed, message in (
+            ({**good, "vectors": good["vectors"][:1]}, "invalid embedding shape"),
+            ({**good, "vectors": [unit_vector(0), [0] * len(unit_vector(1))]}, "non-unit embedding"),
+            ({**good, "encoding": {}}, "incompatible encoding configuration"),
         ):
-            response = Mock()
-            response.json.return_value = {"model": model, "data": [
-                {"index": 0, "embedding": first}, {"index": index, "embedding": [1.0, 0.0]},
-            ]}
-            with self.subTest(message=message), patch("requests.post", return_value=response):
+            with self.subTest(message=message), patch.object(bge, "_post", return_value=malformed):
                 with self.assertRaisesRegex(ValueError, message):
-                    build(self.index_dir, self.model, "http://embeddings.test", 2)
+                    build(self.index_dir, 2)
                 self.assert_publication_unchanged()
                 self.assertEqual(list(self.index_dir.glob("embedding-cache-*.npz")), [])

@@ -17,7 +17,7 @@
 ```bash
 out="$PWD/.benchmark-runs/astronomy-v1"
 python -m experiments.gigachat4.grade validate
-EMBEDDING_URL=http://127.0.0.1:8082/v1/embeddings \
+BGE_URL=http://127.0.0.1:8082 \
   python -m experiments.gigachat4.run freeze --out "$out"
 python -m experiments.gigachat4.run run --out "$out"
 python -m experiments.gigachat4.grade audit --out "$out"

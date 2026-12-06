@@ -1,4 +1,5 @@
 import asyncio
+import sqlite3
 
 import redis
 from fastapi import APIRouter, Body, Request
@@ -11,6 +12,7 @@ from app.api.schemas.assistant import AnswerRequest, AnswerResponse
 from app.api.schemas.common import ErrorResponse
 from app.assistant.client import AssistantNotConfigured, AssistantUnavailable
 from app.assistant.service import AssistantOverloaded, run_answer
+from app.catalog.bge import SemanticUnavailable
 from app.infra.metrics import count
 
 router = APIRouter()
@@ -34,12 +36,17 @@ router = APIRouter()
         503: {
             "model": ErrorResponse,
             "headers": RETRY_HEADER,
+            "description": "Помощник, семантический поиск или ограничитель временно недоступен",
             "content": {
                 "application/json": {
-                    "example": {
-                        "code": "assistant_unavailable",
-                        "message": "Ключ LLM не настроен",
-                        "details": None,
+                    "examples": {
+                        "missing_key": {"value": {
+                            "code": "assistant_unavailable", "message": "Ключ LLM не настроен", "details": None,
+                        }},
+                        "search_unavailable": {"value": {
+                            "code": "search_unavailable", "message": "Семантический поиск временно недоступен",
+                            "details": None,
+                        }},
                     }
                 }
             },
@@ -115,6 +122,9 @@ async def assistant_answer(
         count("astronomy_assistant_errors_total")
         details = {"upstream_status": exc.status} if exc.status is not None else None
         return error(503, "assistant_unavailable", str(exc), details)
+    except (SemanticUnavailable, sqlite3.Error):
+        count("astronomy_assistant_errors_total")
+        return error(503, "search_unavailable", "Семантический поиск временно недоступен")
     except AssistantUnavailable as exc:
         count("astronomy_assistant_errors_total")
         return error(502, "assistant_error", str(exc))

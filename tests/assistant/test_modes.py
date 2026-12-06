@@ -1,11 +1,11 @@
 from unittest.mock import patch
 
 from app.assistant import service as assistant
-from tests.support.api import ANSWER_PATH, ApiCase
+from tests.support.api import ANSWER_PATH, AssistantApiCase
 from tests.support.catalog import seed_star
 
 
-class AssistantModeTests(ApiCase):
+class AssistantModeTests(AssistantApiCase):
     def setUp(self) -> None:
         super().setUp()
         seed_star(self.root)

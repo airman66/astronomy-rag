@@ -499,14 +499,45 @@ def lexical_search(query: str, locale: str, limit: int, *, record_id: str | None
         return _lexical_matches(db, expression, locale, limit, record_id)
 
 
-def lexical_search_snapshot(query: str, locale: str, limit: int) -> tuple[list[dict], str | None]:
+def lexical_search_snapshot(
+    query: str, locale: str, limit: int, *, record_id: str | None = None, include_exact: bool = False,
+) -> tuple[list[dict], str | None]:
     """Read the lexical hits and their corpus version in one SQLite snapshot."""
     expression = _expression(query, locale)
     with closing(connection()) as db:
         db.execute("BEGIN")
         version = _corpus_version(db)
-        matches = _lexical_matches(db, expression, locale, limit, None) if expression else []
+        matches = _lexical_matches(db, expression, locale, limit, record_id) if expression else []
+        if include_exact:
+            matches = _exact_terms(db, query, locale) + matches
     return matches, version
+
+
+def _exact_terms(db: sqlite3.Connection, query: str, locale: str) -> list[dict]:
+    name = normalize(query)
+    if not name.strip():
+        return []
+    matches = []
+    for row in db.execute(
+        "SELECT number, title_en, title_ru, title_en_norm, title_ru_norm, aliases_norm, review_status "
+        "FROM terms ORDER BY number"
+    ):
+        title = row[f"title_{locale}"]
+        if name != row[f"title_{locale}_norm"] and name not in row["aliases_norm"].split(" | "):
+            continue
+        number = row["number"]
+        matches.append({
+            "record_id": f"term:{number}",
+            "section_id": "title",
+            "kind": "term",
+            "title": title,
+            "excerpt": "",
+            "url": f"/api/v1/terms/{number}",
+            "review_status": row["review_status"],
+            "score": 1.0,
+            "exact_title": True,
+        })
+    return matches
 
 
 def _lexical_matches(

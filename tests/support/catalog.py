@@ -19,6 +19,7 @@ def use_vector_root(case: TestCase, root: Path) -> None:
             vector,
             DATA=root,
             _loaded=None,
+            _confirmation=None,
             _failure=None,
         )
     )

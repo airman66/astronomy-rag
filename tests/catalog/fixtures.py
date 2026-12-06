@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 
+from app.catalog.embedding import ENCODING
 from app.catalog.index import CHUNK_MANIFEST_NAME, MANIFEST_NAME
 from app.pipeline.chunks import CHUNK_VERSION
 
@@ -27,10 +28,7 @@ def seed_vector_index(root: Path) -> None:
     import numpy as np
 
     index_dir = root / "index"
-    model_dir = root / "models"
     index_dir.mkdir()
-    model_dir.mkdir()
-    (model_dir / "small.gguf").write_bytes(b"test-model")
     chunks = [
         {
             "id": "term:1/definition/ru/0",
@@ -55,12 +53,18 @@ def seed_vector_index(root: Path) -> None:
             "review_status": "draft",
         },
     ]
+    for row in chunks:
+        row["search_text"] = row["text"]
+        row["content_hash"] = hashlib.sha256(row["search_text"].encode()).hexdigest()
     (index_dir / "chunks.jsonl").write_text(
         "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in chunks)
     )
-    (index_dir / "vector-map.json").write_text(json.dumps([{"chunk_id": row["id"]} for row in chunks]))
-    index = faiss.IndexFlatIP(2)
-    index.add(np.array([[1, 0], [0, 1]], dtype="float32"))
+    (index_dir / "vector-map.json").write_text(json.dumps([
+        {"vector_id": i, "chunk_id": row["id"], "content_hash": row["content_hash"]}
+        for i, row in enumerate(chunks)
+    ]))
+    index = faiss.IndexFlatIP(int(ENCODING["dimension"]))
+    index.add(np.array([unit_vector(0), unit_vector(1)], dtype="float32"))
     faiss.write_index(index, str(index_dir / "index.faiss"))
 
     def digest(name: str) -> str:
@@ -69,13 +73,11 @@ def seed_vector_index(root: Path) -> None:
     (index_dir / "index-manifest.json").write_text(
         json.dumps(
             {
-                "model": "Qwen/Qwen3-Embedding-8B-GGUF",
-                "model_file": "small.gguf",
-                "model_sha256": hashlib.sha256(b"test-model").hexdigest(),
-                "pooling": "last",
+                "schema_version": 2,
+                "encoding": ENCODING,
+                "dimension": ENCODING["dimension"],
+                "metric": "inner_product",
                 "corpus_sha256": "test-corpus",
-                "query_instruction": "Find astronomy definitions.",
-                "dimension": 2,
                 "chunk_count": 2,
                 "chunks_sha256": digest("chunks.jsonl"),
                 "index_sha256": digest("index.faiss"),
@@ -84,3 +86,13 @@ def seed_vector_index(root: Path) -> None:
         )
     )
     bind_vector_index(root, "test-corpus")
+
+
+def unit_vector(position: int) -> list[float]:
+    vector = [0.0] * int(ENCODING["dimension"])
+    vector[position] = 1.0
+    return vector
+
+
+def embedding_payload(*positions: int) -> dict:
+    return {"encoding": ENCODING, "vectors": [unit_vector(position) for position in positions]}

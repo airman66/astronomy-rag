@@ -228,7 +228,7 @@ def answer_payload(
 
 async def prepare_answer(
     question: str, mode: RequestMode, locale: str, context: dict[str, object] | None,
-    *, trace: dict | None = None, allow_index_load: bool = True,
+    *, trace: dict | None = None, allow_index_load: bool = True, require_semantic: bool = False,
 ) -> tuple[dict[str, object], dict[str, Evidence], ArticleScope | None]:
     started = time.perf_counter()
     raw_hint = (context or {}).get("record_id")
@@ -242,7 +242,7 @@ async def prepare_answer(
             evidence_for, question, locale,
             prefer_article=mode == "article",
             context_record_id=hint, trace=trace,
-            allow_index_load=allow_index_load, article_scope=scope,
+            allow_index_load=allow_index_load, article_scope=scope, require_semantic=require_semantic,
         )
     payload = answer_payload(question, mode, locale, evidence, hint, article_scope=scope)
     if trace is not None:
@@ -256,10 +256,10 @@ async def prepare_answer(
 
 async def answer(
     question: str, mode: RequestMode, locale: str, context: dict[str, object] | None, client: CompletionClient,
-    *, trace: dict | None = None, allow_index_load: bool = True,
+    *, trace: dict | None = None, allow_index_load: bool = True, require_semantic: bool = False,
 ) -> dict:
     payload, evidence, scope = await prepare_answer(
-        question, mode, locale, context, trace=trace, allow_index_load=allow_index_load,
+        question, mode, locale, context, trace=trace, allow_index_load=allow_index_load, require_semantic=require_semantic,
     )
     started = time.perf_counter()
     try:
@@ -300,7 +300,7 @@ async def run_answer(
         raise AssistantOverloaded("Помощник перегружен")
     try:
         return await asyncio.wait_for(
-            answer(question, mode, locale, context, client, allow_index_load=False), timeout=deadline,
+            answer(question, mode, locale, context, client, allow_index_load=False, require_semantic=True), timeout=deadline,
         )
     finally:
         try:
