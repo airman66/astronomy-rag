@@ -3,10 +3,12 @@
 import argparse
 import asyncio
 import json
+import os
 import platform
 import resource
 import sqlite3
 import sys
+import time
 from collections import Counter
 from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
@@ -17,12 +19,14 @@ from unittest.mock import patch
 from app.assistant.service import prepare_answer
 from app.catalog import storage
 from app.infra import metrics
+from app.infra.config import ROOT
 from app.infra.files import checksum
 from scripts.evaluation.retrieval import matches_source, percentile
 
 
 def load_questions(*suites: str) -> tuple[list[dict], dict[str, str]]:
-    paths = [storage.DATA / "eval" / "assistant" / f"{name}.json" for name in suites]
+    directory = Path(os.getenv("BGE_EVAL_DIR") or ROOT / "data/eval/assistant")
+    paths = [directory / f"{name}.json" for name in suites]
     cases = [
         case for path in paths for case in json.loads(path.read_bytes())["questions"]
     ]
@@ -274,7 +278,13 @@ async def evaluate(variant: str, check_public: bool) -> dict:
             from app.catalog import vector
             from public_search import evaluate_held_out
 
-            vector.probe(corpus)
+            checked = float("-inf")
+
+            def refresh_probe():
+                nonlocal checked
+                if time.monotonic() - checked >= vector.PROBE_INTERVAL:
+                    vector.probe(corpus)
+                    checked = time.monotonic()
 
             def lookup(query, locale):
                 result = search(q=query, locale=locale, page=1, page_size=5)
@@ -284,7 +294,7 @@ async def evaluate(variant: str, check_public: bool) -> dict:
                     )
                 return result.model_dump()
 
-            public = evaluate_held_out(lookup)
+            public = evaluate_held_out(lookup, before_lookup=refresh_probe)
 
     tokens = [
         line.split()

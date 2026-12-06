@@ -140,10 +140,16 @@ GitHub Actions запускает тесты, BasedPyright, аудит данн�
 
 Для парных прогонов моделей используйте [Astronomy RAG Benchmark v1](experiments/gigachat4/README.md). Набор из 100 вопросов проверяет гибридный поиск, маршрутизацию, полноту, привязку цитат и точность фактов на одинаковых входах.
 
-`python3 -m scripts.evaluate --retrieval-only --output /tmp/rag-retrieval.json` проверяет, попали ли нужные разделы в реальный набор доказательств. Для гибридного прогона укажите `EMBEDDING_URL` локального сервера эмбеддингов и флаг `--require-search-mode hybrid`. Для набора точных цитат по 24 статьям OAE используйте:
+`python3 -m scripts.evaluate --retrieval-only --output /tmp/rag-retrieval.json` проверяет, попали ли нужные разделы в реальный набор доказательств. Для гибридной оценки с хоста запустите отдельный BGE на локальном порту:
 
 ```sh
-python -m scripts.evaluate --retrieval-only --require-search-mode hybrid \
+docker compose run --rm --build --no-deps --publish 127.0.0.1:8082:8080 bge
+```
+
+Когда `curl -fsS http://127.0.0.1:8082/health` вернёт `"embedding":"ready"`, запустите оценку в другом терминале. Пример для набора точных цитат по 24 статьям OAE:
+
+```sh
+BGE_URL=http://127.0.0.1:8082 python -m scripts.evaluate --retrieval-only --require-search-mode hybrid \
   --suite data/eval/assistant/oae_passage_questions.json --output /tmp/rag-oae.json
 ```
 

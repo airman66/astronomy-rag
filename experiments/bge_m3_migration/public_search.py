@@ -181,9 +181,11 @@ def public_api(url: str) -> dict:
     return evaluate_held_out(lookup)
 
 
-def evaluate_held_out(lookup) -> dict:
+def evaluate_held_out(lookup, *, before_lookup=None) -> dict:
     rows = []
     for locale, query, expected in HELD_OUT:
+        if before_lookup is not None:
+            before_lookup()
         started = time.perf_counter()
         result = lookup(query, locale)
         elapsed = round((time.perf_counter() - started) * 1000, 3)

@@ -94,6 +94,34 @@ class ReadinessTests(ApiCase):
             self.assertEqual(self.client.get("/api/v1/terms").status_code, 200)
             self.assertEqual(self.client.get("/api/v1/search", params={"q": "звезда"}).status_code, 503)
 
+    def test_busy_probe_keeps_confirmation_only_until_it_expires(self):
+        busy = requests.Response()
+        busy.status_code = 429
+        healthy = requests.Response()
+        healthy.status_code = 200
+        healthy._content = json.dumps(embedding_payload(1)).encode()
+        with (
+            patch.dict("os.environ", {"BGE_URL": "http://127.0.0.1:8082/"}),
+            patch.object(requests.Session, "post", side_effect=[busy, healthy, busy, healthy, healthy, busy]) as post,
+            patch.object(vector, "time", wraps=time) as clock,
+        ):
+            clock.monotonic.return_value = 100.0
+            check_once(self.probe)
+            self.assertEqual(self.client.get("/ready").status_code, 503)
+            check_once(self.probe)
+            self.assertEqual(self.client.get("/ready").status_code, 200)
+            check_once(self.probe)
+            self.assertEqual(self.client.get("/ready").status_code, 200)
+            self.assertEqual(self.client.get("/api/v1/search", params={"q": "звезда"}).status_code, 200)
+            answer = self.client.post(ANSWER_PATH, json={"question": "Что такое звезда?", "locale": "ru"})
+            self.assertEqual(answer.status_code, 200, answer.text)
+            clock.monotonic.return_value += vector.PROBE_INTERVAL + bge.QUERY_TIMEOUT
+            check_once(self.probe)
+            self.assertEqual(self.client.get("/ready").status_code, 503)
+            self.assertEqual(self.client.get("/api/v1/search", params={"q": "звезда"}).status_code, 503)
+            self.assertEqual(post.call_count, 6)
+            self.assertTrue(all(call.args[0] == "http://127.0.0.1:8082/embeddings" for call in post.call_args_list))
+
     def test_index_replacement_immediately_invalidates_last_successful_probe(self):
         with patch.object(bge, "_post", return_value=embedding_payload(1)):
             check_once(self.probe)

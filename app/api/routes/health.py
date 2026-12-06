@@ -1,5 +1,4 @@
 import sqlite3
-import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from threading import Event, Thread
@@ -12,21 +11,15 @@ from app.catalog import bge, storage, vector
 from app.infra import metrics
 
 router = APIRouter()
-PROBE_INTERVAL = 5.0
 
 
 class SemanticReadiness:
     def __init__(self, *, index_allowed: bool = True) -> None:
         self._index_allowed = index_allowed
-        self._result: tuple[float, str | None, tuple | None] = (float("-inf"), None, None)
 
     def ready(self, corpus: str) -> bool:
-        checked, probed_corpus, generation = self._result
         current = vector.current()
-        return (
-            corpus == probed_corpus and current is not None and generation == current.generation
-            and time.monotonic() - checked < PROBE_INTERVAL + bge.QUERY_TIMEOUT
-        )
+        return self._index_allowed and current is not None and corpus == current.corpus
 
     @contextmanager
     def monitor(self) -> Iterator[None]:
@@ -43,14 +36,13 @@ class SemanticReadiness:
 
     def _check(self, stop: Event) -> None:
         while not stop.is_set():
-            corpus, generation = None, None
             try:
-                corpus = storage.corpus_version()
-                generation = vector.probe(corpus)
+                vector.probe(storage.corpus_version())
+            except bge.EmbeddingBusy:
+                pass
             except (OSError, RuntimeError, ValueError, KeyError, TypeError, sqlite3.Error):
                 vector.invalidate_probe()
-            self._result = (time.monotonic(), corpus, generation)
-            stop.wait(PROBE_INTERVAL)
+            stop.wait(vector.PROBE_INTERVAL)
 
 
 @router.get("/health", response_model=HealthResponse)

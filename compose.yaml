@@ -18,6 +18,7 @@ services:
       TRUSTED_PROXIES:
       SESSION_SECRET:
       EMBEDDING_TIMEOUT:
+      BGE_URL:
       BGE_RERANK:
       BGE_RERANK_TIMEOUT:
       REDIS_URL: redis://redis:6379/0

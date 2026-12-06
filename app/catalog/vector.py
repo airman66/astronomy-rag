@@ -17,6 +17,7 @@ from app.infra.config import data_directory
 
 DATA = data_directory()
 RETRY_AFTER_FAILURE = 60.0
+PROBE_INTERVAL = 5.0
 _lock = Lock()
 log = logging.getLogger("glossary.vector")
 
@@ -31,7 +32,7 @@ class VectorIndex:
 
 
 _loaded: VectorIndex | None = None
-_confirmed_generation: tuple | None = None
+_confirmation: tuple[float, tuple] | None = None
 _failure: tuple[tuple, float, str] | None = None
 
 
@@ -77,15 +78,20 @@ def load() -> VectorIndex | None:
 
 
 def current() -> VectorIndex | None:
-    loaded = _loaded
-    if loaded is not None and _confirmed_generation == loaded.generation == _generation(DATA / "index"):
+    loaded, confirmation = _loaded, _confirmation
+    if loaded is None or confirmation is None:
+        return None
+    checked, generation = confirmation
+    if time.monotonic() - checked >= PROBE_INTERVAL + bge.QUERY_TIMEOUT:
+        return None
+    if generation == loaded.generation == _generation(DATA / "index"):
         return loaded
     return None
 
 
 def invalidate_probe() -> None:
-    global _confirmed_generation
-    _confirmed_generation = None
+    global _confirmation
+    _confirmation = None
 
 
 def compatible_index(corpus: str | None, *, allow_index_load: bool = True) -> VectorIndex:
@@ -96,8 +102,7 @@ def compatible_index(corpus: str | None, *, allow_index_load: bool = True) -> Ve
 
 
 def probe(corpus: str | None) -> tuple:
-    global _confirmed_generation
-    confirmed = None
+    global _confirmation
     try:
         loaded = compatible_index(corpus)
         position = len(loaded.mapping) // 2
@@ -107,10 +112,13 @@ def probe(corpus: str | None) -> tuple:
             raise bge.SemanticUnavailable("BGE probe does not match the index")
         if loaded.generation != loaded_generation():
             raise bge.SemanticUnavailable("Vector index changed during compatibility probe")
-        confirmed = loaded.generation
-        return confirmed
-    finally:
-        _confirmed_generation = confirmed
+    except bge.EmbeddingBusy:
+        raise
+    except Exception:
+        invalidate_probe()
+        raise
+    _confirmation = (time.monotonic(), loaded.generation)
+    return loaded.generation
 
 
 def search(

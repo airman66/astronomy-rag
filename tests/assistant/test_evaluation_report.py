@@ -8,9 +8,11 @@ import unittest
 from collections import Counter
 from unittest.mock import patch
 
+from app.catalog import storage
 from app.catalog.corpus import corpus_digest
 from app.infra.config import ROOT
 from app.infra.files import checksum, write_json
+from experiments.bge_m3_migration.retrieval import load_questions
 from scripts.catalog_release import publish
 from scripts.evaluation.retrieval import evaluate_response, evaluate_retrieval, main, passage_rank, price, summarize
 from tests.catalog.fixtures import bind_vector_index, seed_vector_index
@@ -152,6 +154,10 @@ class AssistantEvaluationReportTests(unittest.TestCase):
         self.assertEqual(report["index_sha256"], checksum(release / "index/index-manifest.json"))
         self.assertEqual(report["metrics"]["with_all_evidence"], 1)
         self.assertFalse((release / "eval").exists())
+        with patch.object(storage, "DATA", release), patch.dict(os.environ, {"BGE_EVAL_DIR": str(evaluation)}):
+            questions, checksums = load_questions("full_questions")
+        self.assertEqual([case["id"] for case in questions], ["sun"])
+        self.assertEqual(checksums, {"full_questions.json": checksum(evaluation / "full_questions.json")})
 
     def test_matching_article_without_the_passage_does_not_pass(self):
         source = {"record_id": "article:review", "section_id": "page-2"}

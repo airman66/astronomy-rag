@@ -119,11 +119,13 @@ def health() -> dict:
 @torch.inference_mode()
 def embeddings(request: EmbeddingRequest) -> dict:
     encoder = app.state.encoder
-    if encoder is None or not embedding_queue.acquire(blocking=False):
-        raise HTTPException(503, "BGE encoder is unavailable or busy")
+    if encoder is None:
+        raise HTTPException(503, "BGE encoder is loading")
+    if not embedding_queue.acquire(blocking=False):
+        raise HTTPException(429, "BGE encoder is busy")
     try:
         if not embedding_lock.acquire(timeout=5):
-            raise HTTPException(503, "BGE encoder is busy")
+            raise HTTPException(429, "BGE encoder is busy")
         try:
             tokenizer, model = encoder
             inputs = tokenizer(

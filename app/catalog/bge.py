@@ -7,7 +7,7 @@ import time
 import numpy as np
 import requests
 
-from app.catalog.embedding import BGE_URL, ENCODING, RERANKER, RERANKER_REVISION
+from app.catalog.embedding import ENCODING, RERANKER, RERANKER_REVISION
 from app.infra.metrics import count
 
 QUERY_TIMEOUT = float(os.getenv("EMBEDDING_TIMEOUT") or "15")
@@ -19,10 +19,17 @@ class SemanticUnavailable(ValueError):
     """The BGE service or its compatible corpus is unavailable."""
 
 
+class EmbeddingBusy(SemanticUnavailable):
+    """The encoder is healthy, but its queue cannot accept this request."""
+
+
 def _post(path: str, payload: dict, timeout: float) -> dict:
     with requests.Session() as session:
         session.trust_env = False
-        response = session.post(f"{BGE_URL}/{path}", json=payload, timeout=timeout)
+        base_url = (os.getenv("BGE_URL") or "http://bge:8080").rstrip("/")
+        response = session.post(f"{base_url}/{path}", json=payload, timeout=timeout)
+        if path == "embeddings" and response.status_code == 429:
+            raise EmbeddingBusy("BGE encoder is busy")
         response.raise_for_status()
         return response.json()
 
@@ -42,6 +49,8 @@ def encode(texts: list[str], *, timeout: float = QUERY_TIMEOUT) -> np.ndarray:
         return vectors
     except (requests.RequestException, ValueError, KeyError, TypeError) as exc:
         count("astronomy_embedding_errors_total")
+        if isinstance(exc, SemanticUnavailable):
+            raise
         raise SemanticUnavailable(str(exc)) from exc
     finally:
         count("astronomy_embedding_request_seconds_total", time.perf_counter() - started)

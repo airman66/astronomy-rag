@@ -16,6 +16,5 @@ ENCODING = {
     "transformers": "5.26.0",
 }
 ENCODING_SHA256 = hashlib.sha256(json.dumps(ENCODING, sort_keys=True).encode()).hexdigest()
-BGE_URL = "http://bge:8080"
 RERANKER = "BAAI/bge-reranker-v2-m3"
 RERANKER_REVISION = "953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e"
