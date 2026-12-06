@@ -39,7 +39,7 @@ docker exec -e PYTHONPATH=/app -e CATALOG_READ_ONLY=1 "$app" \
 docker exec -e PYTHONPATH=/app -e CATALOG_READ_ONLY=1 "$app" \
   python /tmp/bge-migration-eval/retrieval.py --variant no-fts --check-public > no-fts.json
 docker exec -e PYTHONPATH=/app "$app" \
-  python /tmp/bge-migration-eval/public_search.py calibrate http://bge:8080/embeddings > cutoff.json
+  python /tmp/bge-migration-eval/public_search.py calibrate > cutoff.json
 python "$eval_dir/public_search.py" api "$api_url" > public-search.json
 ```
 

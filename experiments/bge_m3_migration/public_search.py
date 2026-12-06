@@ -6,7 +6,7 @@ import math
 import statistics
 import time
 from urllib.parse import urlencode
-from urllib.request import Request, urlopen
+from urllib.request import urlopen
 
 
 # Positive paraphrases, ordinary off-topic questions and invalid input spellings.
@@ -106,20 +106,8 @@ HELD_OUT = (
 )
 
 
-def get_json(url: str, data: dict | None = None):
-    request = Request(
-        url,
-        data=json.dumps(data).encode() if data is not None else None,
-        headers={"Content-Type": "application/json"} if data is not None else {},
-    )
-    with urlopen(request, timeout=60) as response:
-        return json.load(response)
-
-
-def calibrate(url: str) -> dict:
-    import numpy as np
-
-    from app.catalog import storage
+def calibrate() -> dict:
+    from app.catalog import bge, storage
     from app.catalog.index import load_artifacts
 
     index, mapping, chunks, manifest, _ = load_artifacts(
@@ -128,14 +116,7 @@ def calibrate(url: str) -> dict:
     encoding = manifest["encoding"]
     rows = []
     for split, cases in (("calibration", CALIBRATION), ("held_out", HELD_OUT)):
-        response = get_json(url, {"texts": [query for _, query, _ in cases]})
-        if response["encoding"] != encoding:
-            raise ValueError("Embedding service model disagrees with index")
-        vectors = np.asarray(response["vectors"], dtype="float32")
-        if vectors.shape != (len(cases), index.d) or not np.isfinite(vectors).all():
-            raise ValueError("Invalid query vector payload")
-        if not np.allclose(np.linalg.norm(vectors, axis=1), 1, atol=1e-4):
-            raise ValueError("BGE vectors are not L2-normalized")
+        vectors = bge.encode([query for _, query, _ in cases], timeout=60)
         scores, identifiers = index.search(vectors, index.ntotal)
         for case, distances, positions in zip(cases, scores, identifiers, strict=True):
             locale, query, expected = case
@@ -194,7 +175,8 @@ def public_api(url: str) -> dict:
             + "/api/v1/search?"
             + urlencode({"q": query, "locale": locale, "page_size": 5})
         )
-        return get_json(endpoint)
+        with urlopen(endpoint, timeout=60) as response:
+            return json.load(response)
 
     return evaluate_held_out(lookup)
 
@@ -230,12 +212,9 @@ def evaluate_held_out(lookup) -> dict:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("calibrate", "api"))
-    parser.add_argument("url")
+    commands = parser.add_subparsers(dest="mode", required=True)
+    commands.add_parser("calibrate")
+    commands.add_parser("api").add_argument("url")
     args = parser.parse_args()
-    print(
-        json.dumps(
-            {"calibrate": calibrate, "api": public_api}[args.mode](args.url),
-            ensure_ascii=False,
-        )
-    )
+    result = calibrate() if args.mode == "calibrate" else public_api(args.url)
+    print(json.dumps(result, ensure_ascii=False))
