@@ -1,22 +1,56 @@
+import asyncio
 import json
 import ssl
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import httpx
 
+from app.assistant.prompts import ANSWER_PROMPT
 from experiments.qwen4.audit import (
+    ASTRONOMY_RUBRIC_SHA256,
+    HISTORICAL_V1,
+    load_rules,
     paired,
     passes,
     repeat_stability,
+    verify_inputs,
     with_retries,
 )
 from experiments.qwen4.run import Candidate
-from experiments.qwen4.suite import cases_for, request_key
+from experiments.qwen4.suite import (
+    SCHEMA_VERSION,
+    cases_for,
+    freeze,
+    request_key,
+    reuse_astronomy,
+)
 
 
 class ModelMatrixTests(unittest.IsolatedAsyncioTestCase):
+    async def test_concurrent_freeze_is_rejected_by_the_lock(self):
+        import experiments.qwen4.suite as suite_module
+
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder) / "run"
+            entered = asyncio.Event()
+            release = asyncio.Event()
+
+            async def hold(out_, holdout, previous, concurrency):
+                entered.set()
+                await release.wait()
+
+            with mock.patch.object(suite_module, "_freeze", hold):
+                first = asyncio.create_task(suite_module.freeze(out, None, None, 1))
+                await entered.wait()
+                with self.assertRaises(RuntimeError):
+                    await suite_module.freeze(out, None, None, 1)
+                release.set()
+                await first
+            self.assertTrue((out / ".freeze.lock").exists())
+
     async def test_native_tls_read_failure_is_a_recorded_attempt(self):
         def respond(_request: httpx.Request) -> httpx.Response:
             raise ssl.SSLError("TLS read failure")
@@ -113,6 +147,129 @@ class ModelMatrixTests(unittest.IsolatedAsyncioTestCase):
                 "unstable": 1,
             },
         )
+
+    def test_load_rules_compares_question_hash_while_summary_keeps_rubric_hash(self):
+        from app.infra.files import checksum
+        from experiments.gigachat4.run import EVAL
+        from experiments.qwen4.suite import SUITES
+
+        rubric_sha = checksum(EVAL / "astronomy_v1_rubric.json")
+        question_sha = checksum(SUITES["astronomy"])
+        self.assertNotEqual(rubric_sha, question_sha)
+        provenance = {
+            "questions": {suite: checksum(path) for suite, path in SUITES.items()}
+        }
+        rules, hashes = load_rules(provenance, None, rubric_sha, None)
+        self.assertEqual(hashes["astronomy"], rubric_sha)
+        self.assertEqual(hashes["astronomy"], ASTRONOMY_RUBRIC_SHA256)
+        self.assertTrue(any(key.startswith("astronomy/") for key in rules))
+
+    def test_current_holdout_coverage_is_mechanical_but_mode_stays_diagnostic(self):
+        insufficient = {
+            "checks": {
+                "citation_integrity": True,
+                "retrieved_ids": True,
+                "diagnostic_mode": False,
+                "allowed_sources": True,
+                "coverage": False,
+            }
+        }
+        self.assertFalse(passes(insufficient))
+        self.assertTrue(
+            passes({**insufficient, "checks": {**insufficient["checks"], "coverage": True}})
+        )
+        self.assertFalse(
+            passes({"checks": {"diagnostic_mode": True, "diagnostic_coverage": False}})
+        )
+
+    def test_legacy_v1_requires_exact_frozen_inputs_and_holdout_rubric(self):
+        good = HISTORICAL_V1
+        verify_inputs(
+            "legacy-v1",
+            {},
+            good["frozen_inputs_sha256"],
+            ASTRONOMY_RUBRIC_SHA256,
+            good["holdout_rubric_sha256"],
+        )
+        with self.assertRaises(ValueError):
+            verify_inputs(
+                "legacy-v1",
+                {},
+                "other-inputs",
+                ASTRONOMY_RUBRIC_SHA256,
+                good["holdout_rubric_sha256"],
+            )
+        with self.assertRaises(ValueError):
+            verify_inputs(
+                "legacy-v1",
+                {},
+                good["frozen_inputs_sha256"],
+                ASTRONOMY_RUBRIC_SHA256,
+                "other-rubric",
+            )
+        with self.assertRaises(ValueError):
+            verify_inputs(
+                "current",
+                {"production": {"mechanical_schema_version": SCHEMA_VERSION}},
+                good["frozen_inputs_sha256"],
+                ASTRONOMY_RUBRIC_SHA256,
+                good["holdout_rubric_sha256"],
+            )
+        fresh = {
+            "production": {"mechanical_schema_version": SCHEMA_VERSION},
+            "rubrics": {"astronomy": ASTRONOMY_RUBRIC_SHA256},
+        }
+        verify_inputs("current", fresh, "fresh", ASTRONOMY_RUBRIC_SHA256, None)
+        with self.assertRaises(ValueError):
+            verify_inputs("current", fresh, "fresh", "drifted-rubric", None)
+        with self.assertRaises(ValueError):
+            verify_inputs(
+                "current",
+                {"production": {"mechanical_schema_version": 1}},
+                "fresh",
+                ASTRONOMY_RUBRIC_SHA256,
+                None,
+            )
+
+    def test_reuse_astronomy_reads_qwen4_v2_inputs_and_rejects_drift(self):
+        production = {
+            "mechanical_schema_version": SCHEMA_VERSION,
+            "index_sha256": "index",
+        }
+        question_sha = "astronomy-questions"
+        case = {
+            "id": "astronomy/1",
+            "question": "Q?",
+            "locale": "ru",
+            "requested_mode": "auto",
+        }
+        base = [case]
+        key = request_key(case)
+        snapshot = {"id": key, "payload": {"question": "Q?"}}
+        old = {
+            "configuration": {
+                "production": production,
+                "questions": {"astronomy": question_sha},
+            },
+            "system": ANSWER_PROMPT,
+            "cases": [{"id": "astronomy/1", "request": key, "replicate": 0}],
+            "requests": {key: snapshot},
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "inputs.json"
+            path.write_text(json.dumps(old))
+            reused = reuse_astronomy(path, production, question_sha, base)
+            self.assertEqual(reused, {key: snapshot})
+            for broken in (
+                {**old, "configuration": {"production": {**production, "index_sha256": "x"}, "questions": {"astronomy": question_sha}}},
+                {**old, "configuration": {"production": {"mechanical_schema_version": SCHEMA_VERSION}, "questions": {"astronomy": question_sha}}},
+                {**old, "configuration": {"production": production, "questions": {"astronomy": "other"}}},
+                {**old, "system": "different"},
+                {**old, "cases": [], "requests": {}},
+            ):
+                path.write_text(json.dumps(broken))
+                with self.assertRaises(ValueError):
+                    reuse_astronomy(path, production, question_sha, base)
 
     def test_connection_retry_keeps_first_attempt_latency_and_rejects_mismatched_hash(
         self,

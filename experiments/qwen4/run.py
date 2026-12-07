@@ -16,8 +16,14 @@ import httpx
 from app.infra.config import load_env
 from app.infra.files import checksum, write_json
 from experiments.gigachat4.providers import KEYS, MODELS, URLS
-from experiments.gigachat4.run import PROBE_PAYLOAD, PROBE_SYSTEM, generate, read_json
-from experiments.rag_ab.live import run_batches
+from experiments.gigachat4.run import (
+    PROBE_PAYLOAD,
+    PROBE_SYSTEM,
+    digest,
+    generate,
+    read_json,
+)
+from experiments.rag_ab.live import read_checkpoint, run_batches
 
 QWEN = "qwen"
 FAMILIES = {
@@ -202,6 +208,17 @@ async def preflight(candidate: Candidate, http: httpx.AsyncClient) -> dict:
     return result
 
 
+def replayable(row: dict, policy: str) -> bool:
+    """Replay rows rejected for the given reason, never ones the provider answered."""
+    errors = REPLAY_ERRORS[policy]
+    if policy == "connection":
+        history = row.get("attempts") or []
+        return row.get("error") in errors and all(
+            attempt in CONNECT_ERRORS for attempt in history
+        )
+    return row.get("error") in errors
+
+
 async def run(args: argparse.Namespace) -> None:
     path = args.out / "inputs.json"
     frozen = read_json(path)
@@ -235,70 +252,97 @@ async def run(args: argparse.Namespace) -> None:
                 failures[name] = f"missing {key_name}"
                 return
             candidate = Candidate(name, args.max_tokens, args.qwen_route, api_key)
-            configuration = {
-                "request": candidate.configuration(),
-                "inputs_sha256": inputs_sha,
-                "timeout_s": args.timeout,
-            }
-            marker = args.out / f"{name}-configuration.json"
-            if marker.exists():
-                previous = read_json(marker)["configuration"]
-                if any(
-                    previous.get(key) != value for key, value in configuration.items()
-                ):
-                    raise ValueError(f"{name}: checkpoint configuration changed")
-            else:
-                async with gates[family]:
-                    proof = await preflight(candidate, http)
-                if (
-                    not proof.get("reported_model")
-                    or proof.get("finish_reason") != "stop"
-                ):
-                    failures[name] = proof.get("error", "incomplete probe")
-                    write_json(args.out / f"{name}-preflight-error.json", proof)
-                    return
-                write_json(marker, {"configuration": configuration, "preflight": proof})
-                print(
-                    name,
-                    "preflight OK",
-                    proof["reported_model"],
-                    proof.get("reported_provider"),
-                    "reasoning observed",
-                    proof["reasoning_observed"],
-                    flush=True,
-                )
-
-            async def worker(job: tuple[str, int]) -> dict:
-                request_id, replicate = job
-                async with gates[family]:
-                    row = await generate(
-                        frozen["system"],
-                        snapshots[request_id],
-                        candidate,
-                        http,
-                        args.timeout,
-                    )
-                return {
-                    **row,
-                    "replicate": replicate,
-                    "family_workers": batch_sizes[family],
-                }
-
+            # Hold the profile lock before touching the marker or the answers: a
+            # competing launch with different limits must not overwrite the
+            # checkpoint we are about to validate against.
             with (args.out / f".{name}.lock").open("a") as lock:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    raise SystemExit(
+                        f"{name}: another launch already holds {args.out}"
+                    ) from None
+                configuration = {
+                    "request": candidate.configuration(),
+                    "inputs_sha256": inputs_sha,
+                    "timeout_s": args.timeout,
+                }
+                marker = args.out / f"{name}-configuration.json"
                 answer_path = args.out / f"{name}-answers.jsonl"
+                if marker.exists():
+                    previous = read_json(marker)["configuration"]
+                    if any(
+                        previous.get(key) != value
+                        for key, value in configuration.items()
+                    ):
+                        raise SystemExit(f"{name}: checkpoint configuration changed")
+                elif answer_path.exists():
+                    raise SystemExit(
+                        f"{name}: answers exist without a configuration manifest; "
+                        "use a fresh output directory"
+                    )
+                else:
+                    async with gates[family]:
+                        proof = await preflight(candidate, http)
+                    if (
+                        not proof.get("reported_model")
+                        or proof.get("finish_reason") != "stop"
+                    ):
+                        failures[name] = proof.get("error", "incomplete probe")
+                        write_json(args.out / f"{name}-preflight-error.json", proof)
+                        return
+                    write_json(
+                        marker, {"configuration": configuration, "preflight": proof}
+                    )
+                    print(
+                        name,
+                        "preflight OK",
+                        proof["reported_model"],
+                        proof.get("reported_provider"),
+                        "reasoning observed",
+                        proof["reasoning_observed"],
+                        flush=True,
+                    )
+
+                async def worker(job: tuple[str, int]) -> dict:
+                    request_id, replicate = job
+                    async with gates[family]:
+                        row = await generate(
+                            frozen["system"],
+                            snapshots[request_id],
+                            candidate,
+                            http,
+                            args.timeout,
+                        )
+                    return {
+                        **row,
+                        "replicate": replicate,
+                        "family_workers": batch_sizes[family],
+                    }
+
                 planned = jobs
                 if args.replay:
-                    prior = [
-                        json.loads(line)
-                        for line in answer_path.read_bytes().splitlines()
-                    ]
-                    if len(prior) != len(jobs):
-                        raise ValueError(f"{name}: complete initial run before retry")
+                    with answer_path.open("r+b") as handle:
+                        prior = read_checkpoint(handle)
+                    base = {
+                        (row["id"], row["replicate"]): row for row in prior
+                    }
+                    if len(base) != len(prior) or base.keys() != set(jobs):
+                        raise ValueError(
+                            f"{name}: complete initial run before retry"
+                        )
+                    for row in prior:
+                        expected = digest(
+                            [frozen["system"], snapshots[row["id"]]["payload"]]
+                        )
+                        if row.get("request_sha256") != expected:
+                            raise ValueError(
+                                f"{name}: initial request changed since freeze"
+                            )
                     planned = [
-                        (row["id"], row["replicate"])
-                        for row in prior
-                        if row.get("error") in REPLAY_ERRORS[args.replay]
+                        key
+                        for key, row in base.items()
+                        if replayable(row, args.replay)
                     ]
                     answer_path = args.out / f"{name}-{args.replay}-retries.jsonl"
                     if not planned:

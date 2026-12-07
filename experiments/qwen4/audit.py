@@ -12,7 +12,7 @@ from app.infra.files import checksum, write_json
 from experiments.gigachat4.grade import REVIEW_GUIDE, citation_checks, first_rank
 from experiments.gigachat4.run import EVAL, digest, read_json
 from experiments.qwen4.run import CONNECT_ERRORS, PROFILE_NAMES, REPLAY_ERRORS
-from experiments.qwen4.suite import SUITES
+from experiments.qwen4.suite import SCHEMA_VERSION, SUITES
 from scripts.evaluation.retrieval import (
     covers,
     evaluate_response,
@@ -20,23 +20,85 @@ from scripts.evaluation.retrieval import (
     valid_sources,
 )
 
+SCORING_POLICIES = ("current", "legacy-v1")
+MECHANICAL_SCHEMA_VERSION = {"current": SCHEMA_VERSION, "legacy-v1": 1}
+ASTRONOMY_RUBRIC_SHA256 = (
+    "88ffad3d7b45f17d630b9a20959239d5d931b54e2be0b67aab41aaea380594b2"
+)
+HISTORICAL_V1 = {
+    "methodology": "v1",
+    "mechanical_schema_version": 1,
+    "date_local": "2026-12-05",
+    "base_commit": "1700c6df4fb4f0ec6f37c87755bb6532b6a71025",
+    "frozen_inputs_sha256": "3cc64d598874948120ce1e42c0cfea24e68bce1f385bfad7402bac1de8bb6183",
+    "prompt_version": "2026-11-25.5",
+    "packing_version": "2026-11-25.3",
+    "index_manifest_sha256": "2df889f02ed2461d05e3538be0dcc34b9e29bbd0ee5976cb68e19993ba1f309e",
+    "holdout_rubric_sha256": "839fc5680c75436659d62968ea58fa1582e90e5abfcb8b0d5210cc371327d873",
+    "astronomy_rubric_sha256": ASTRONOMY_RUBRIC_SHA256,
+    "encoder": "Qwen/Qwen3-Embedding-8B-GGUF",
+    "encoder_dimension": 4096,
+    "index_schema_version": 1,
+    "rerank_enabled": False,
+}
 
-def load_rules(provenance: dict, holdout_rubric: Path | None) -> tuple[dict, dict]:
+
+def verify_inputs(
+    policy: str,
+    configuration: dict,
+    inputs_sha: str,
+    astronomy_sha: str,
+    holdout_sha: str | None,
+) -> None:
+    production = (configuration or {}).get("production") or {}
+    rubrics = (configuration or {}).get("rubrics") or {}
+    if policy == "legacy-v1":
+        if inputs_sha != HISTORICAL_V1["frozen_inputs_sha256"]:
+            raise ValueError("legacy-v1 requires the 2026-12-05 frozen inputs")
+        if holdout_sha != HISTORICAL_V1["holdout_rubric_sha256"]:
+            raise ValueError("legacy-v1 requires the pinned closed holdout rubric")
+        if astronomy_sha != ASTRONOMY_RUBRIC_SHA256:
+            raise ValueError("legacy-v1 requires the pinned astronomy rubric")
+        return
+    if inputs_sha == HISTORICAL_V1["frozen_inputs_sha256"]:
+        raise ValueError(
+            "these inputs are the frozen 2026-12-05 v1 archive; "
+            "pass --scoring-policy legacy-v1 to reproduce it"
+        )
+    if (
+        production.get("mechanical_schema_version")
+        != MECHANICAL_SCHEMA_VERSION["current"]
+    ):
+        raise ValueError("current scoring requires freshly frozen, versioned inputs")
+    if astronomy_sha != rubrics.get("astronomy"):
+        raise ValueError("astronomy rubric differs from the frozen inputs")
+
+
+def load_rules(
+    provenance: dict,
+    holdout_rubric: Path | None,
+    astronomy_sha: str,
+    holdout_sha: str | None,
+) -> tuple[dict, dict]:
     sources = {
         "astronomy": EVAL / "astronomy_v1_rubric.json",
         **{k: v for k, v in SUITES.items() if k != "astronomy"},
     }
     rules = {}
+    hashes = {}
+    questions = provenance.get("questions") or {}
     for suite, path in sources.items():
-        if suite != "astronomy" and checksum(path) != provenance["questions"][suite]:
+        question_sha = checksum(SUITES[suite])
+        frozen_sha = questions.get(suite)
+        if frozen_sha is None or question_sha != frozen_sha:
             raise ValueError(f"{suite}: suite changed after freeze")
+        hashes[suite] = astronomy_sha if suite == "astronomy" else question_sha
         for row in read_json(path)["rubric" if suite == "astronomy" else "questions"]:
             rules[f"{suite}/{row['id']}"] = row
-    hashes = {suite: checksum(path) for suite, path in sources.items()}
-    if "holdout" in provenance["questions"]:
+    if "holdout" in questions:
         if holdout_rubric is None:
             raise ValueError("Provide --holdout-rubric for the closed suite")
-        hashes["holdout"] = checksum(holdout_rubric)
+        hashes["holdout"] = holdout_sha
         for line in holdout_rubric.read_text().splitlines():
             row = json.loads(line)
             rules[f"holdout/{row['id']}"] = row
@@ -91,7 +153,7 @@ def expected_retrieval(suite: str, rule: dict, snapshot: dict) -> bool | None:
 
 
 def check(
-    suite: str, rule: dict, row: dict, snapshot: dict
+    suite: str, rule: dict, row: dict, snapshot: dict, policy: str = "current"
 ) -> tuple[dict, dict | None]:
     if "result" not in row:
         return {}, None
@@ -126,7 +188,6 @@ def check(
             allowed.setdefault(key, set()).update(item["chunk_ids"])
         checks.update(
             diagnostic_mode=result["mode"] in diagnostics["expected_modes"],
-            diagnostic_coverage=result["coverage"] in diagnostics["expected_coverages"],
             allowed_sources=all(
                 (chunks := allowed.get((item["record_id"], item["section_id"])))
                 is not None
@@ -136,6 +197,11 @@ def check(
                 for item in result["sources"]
             ),
         )
+        coverage_ok = result["coverage"] in diagnostics["expected_coverages"]
+        if policy == "legacy-v1":
+            checks["diagnostic_coverage"] = coverage_ok
+        else:
+            checks["coverage"] = coverage_ok
         _, blocks = citation_checks(result, evidence, {"facts": []})
         review_rule = {
             "facts": [item["criterion"] for item in rule["atomic_criteria"]],
@@ -231,11 +297,12 @@ def metrics(rows: list[dict]) -> dict:
 
 
 def passes(row: dict) -> bool:
-    return bool(row["checks"]) and all(
+    live = [
         passed
         for key, passed in row["checks"].items()
         if not key.startswith("diagnostic_")
-    )
+    ]
+    return bool(live) and all(live)
 
 
 def repeat_stability(rows: list[dict], repeated: set[str]) -> dict:
@@ -306,11 +373,25 @@ def with_retries(
     return rows
 
 
-def run(out: Path, holdout_rubric: Path | None, partial: bool) -> None:
+def run(
+    out: Path,
+    holdout_rubric: Path | None,
+    partial: bool,
+    policy: str = "current",
+) -> None:
+    if policy not in SCORING_POLICIES:
+        raise ValueError(f"unknown scoring policy {policy!r}")
     inputs = out / "inputs.json"
     frozen = read_json(inputs)
-    rules, hashes = load_rules(frozen["configuration"], holdout_rubric)
     inputs_sha = checksum(inputs)
+    astronomy_path = EVAL / "astronomy_v1_rubric.json"
+    astronomy_sha = checksum(astronomy_path)
+    holdout_sha = checksum(holdout_rubric) if holdout_rubric else None
+    configuration = frozen.get("configuration") or {}
+    verify_inputs(policy, configuration, inputs_sha, astronomy_sha, holdout_sha)
+    rules, hashes = load_rules(
+        configuration, holdout_rubric, astronomy_sha, holdout_sha
+    )
     rules_by_request = {}
     retrieval = {}
     for case in frozen["cases"]:
@@ -366,7 +447,7 @@ def run(out: Path, holdout_rubric: Path | None, partial: bool) -> None:
             if row["request_sha256"] != digest([frozen["system"], snapshot["payload"]]):
                 raise ValueError(f"{profile}: request checksum mismatch")
             for case_id, suite, rule in rules_by_request[request_id, replicate]:
-                checks, packet = check(suite, rule, row, snapshot)
+                checks, packet = check(suite, rule, row, snapshot, policy)
                 detail = {
                     "id": case_id,
                     "suite": suite,
@@ -450,9 +531,14 @@ def run(out: Path, holdout_rubric: Path | None, partial: bool) -> None:
         }
     summary = {
         "inputs_sha256": inputs_sha,
+        "scoring_policy": policy,
+        "mechanical_schema_version": MECHANICAL_SCHEMA_VERSION[policy],
+        "methodology": "v1" if policy == "legacy-v1" else "current",
+        "holdout_coverage_mechanical": policy == "current",
+        "holdout_mode_diagnostic": True,
+        "historical_v1": HISTORICAL_V1 if policy == "legacy-v1" else None,
         "rubric_checksums": hashes,
         "configuration": configs,
-        "mechanical_schema_version": 1,
         "cases": len(retrieval),
         "unique_first_calls": len(primary),
         "total_jobs_per_profile": len(rules_by_request),
@@ -487,5 +573,14 @@ if __name__ == "__main__":
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--holdout-rubric", type=Path)
     parser.add_argument("--partial", action="store_true")
+    parser.add_argument(
+        "--scoring-policy",
+        choices=SCORING_POLICIES,
+        default="current",
+        help=(
+            "current: holdout coverage is mechanical; "
+            "legacy-v1: reproduce the 2026-12-05 archive exactly"
+        ),
+    )
     args = parser.parse_args()
-    run(args.out, args.holdout_rubric, args.partial)
+    run(args.out, args.holdout_rubric, args.partial, args.scoring_policy)

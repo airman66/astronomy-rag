@@ -1,6 +1,7 @@
 """Freeze a shared production RAG request for each benchmark case."""
 
 import asyncio
+import fcntl
 import json
 from contextlib import nullcontext
 from pathlib import Path
@@ -8,12 +9,15 @@ from pathlib import Path
 from app.api.routes.health import SemanticReadiness
 from app.assistant.prompts import ANSWER_PROMPT
 from app.assistant.service import prepare_answer
-from app.catalog import storage, vector
+from app.catalog import bge, storage, vector
+from app.catalog.embedding import ENCODING
 from app.infra.files import checksum, write_json
 from experiments.gigachat4.run import EVAL, digest, input_provenance, read_json
 from experiments.rag_ab.live import run_batches
 from experiments.rag_ab.retrieval import evidence_row
 
+SCHEMA_VERSION = 2
+ASTRONOMY_RUBRIC = EVAL / "astronomy_v1_rubric.json"
 SUITES = {
     "astronomy": EVAL / "astronomy_v1_questions.json",
     "legacy": EVAL / "questions.json",
@@ -82,15 +86,90 @@ async def snapshot(case: dict, key: str) -> dict:
     }
 
 
+def reuse_astronomy(
+    previous: Path,
+    production: dict,
+    astronomy_questions_sha: str,
+    base: list[dict],
+) -> dict:
+    old = read_json(previous)
+    old_production = (old.get("configuration") or {}).get("production") or {}
+    if old_production.get("mechanical_schema_version") != SCHEMA_VERSION:
+        raise ValueError(
+            "--reuse-astronomy requires qwen4 inputs.json frozen under the current schema"
+        )
+    mismatch = sorted(
+        key for key in production if old_production.get(key) != production[key]
+    )
+    if mismatch:
+        raise ValueError(
+            "--reuse-astronomy incompatible previous inputs: " + ", ".join(mismatch)
+        )
+    old_questions = (old.get("configuration") or {}).get("questions") or {}
+    if old_questions.get("astronomy") != astronomy_questions_sha:
+        raise ValueError("--reuse-astronomy: astronomy question set changed")
+    if old.get("system") != ANSWER_PROMPT:
+        raise ValueError("--reuse-astronomy incompatible system prompt")
+    requests = old.get("requests")
+    cases = old.get("cases")
+    if not isinstance(requests, dict) or not isinstance(cases, list):
+        raise ValueError("--reuse-astronomy requires a qwen4 v2 inputs.json")
+    cases_by_id = {
+        case["id"]: case for case in base if case["id"].startswith("astronomy/")
+    }
+    reused = {}
+    for case in cases:
+        case_id = case["id"]
+        if not case_id.startswith("astronomy/") or case["replicate"] != 0:
+            continue
+        if case_id not in cases_by_id:
+            raise ValueError(f"--reuse-astronomy: unknown case {case_id}")
+        request_id = case["request"]
+        if request_id not in requests:
+            raise ValueError(f"--reuse-astronomy: missing request {request_id}")
+        key = request_key(cases_by_id[case_id])
+        if key != request_id:
+            raise ValueError(f"--reuse-astronomy: request key drifted for {case_id}")
+        reused[key] = {**requests[request_id], "id": key}
+    if not reused:
+        raise ValueError("--reuse-astronomy: previous inputs contain no astronomy cases")
+    return reused
+
+
 async def freeze(
+    out: Path, holdout: Path | None, previous: Path | None, concurrency: int
+) -> None:
+    out.mkdir(parents=True, exist_ok=True)
+    with (out / ".freeze.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise RuntimeError(f"{out}: freeze already running") from exc
+        try:
+            await _freeze(out, holdout, previous, concurrency)
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
+
+async def _freeze(
     out: Path, holdout: Path | None, previous: Path | None, concurrency: int
 ) -> None:
     paths = dict(SUITES)
     if holdout is not None:
         paths["holdout"] = holdout
+    base_production = input_provenance()
+    production = {
+        **base_production,
+        "mechanical_schema_version": SCHEMA_VERSION,
+        "encoder": ENCODING["model"],
+        "encoder_revision": ENCODING["revision"],
+        "encoder_dimension": ENCODING["dimension"],
+        "rerank_enabled": bge.RERANK_ENABLED,
+    }
     provenance = {
-        "production": input_provenance(),
+        "production": production,
         "questions": {name: checksum(path) for name, path in paths.items()},
+        "rubrics": {"astronomy": checksum(ASTRONOMY_RUBRIC)},
         "repeats": checksum(REPEATS),
         "previous": checksum(previous) if previous else None,
     }
@@ -104,17 +183,12 @@ async def freeze(
         source_cases.setdefault(request_key(case), case)
     reused = {}
     if previous:
-        old = read_json(previous)
-        if (
-            old["configuration"] != provenance["production"]
-            or old["system"] != ANSWER_PROMPT
-        ):
-            raise ValueError("Previous benchmark inputs differ from production")
-        cases_by_id = {case["id"]: case for case in base}
-        for row in old["inputs"]:
-            case_id = f"astronomy/{row['id']}"
-            key = request_key(cases_by_id[case_id])
-            reused[key] = {**row, "id": key}
+        reused = reuse_astronomy(
+            previous,
+            production,
+            provenance["questions"]["astronomy"],
+            base,
+        )
 
     pending = [key for key in source_cases if key not in reused]
     if pending:
@@ -140,7 +214,7 @@ async def freeze(
         if case["id"].startswith("ab/") and case["id"].split("/", 1)[1] in repeats
         for replicate in (1, 2)
     )
-    if provenance["production"] != input_provenance():
+    if base_production != input_provenance():
         raise ValueError("Production inputs changed during freeze")
     write_json(
         out / "inputs.json",

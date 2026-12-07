@@ -2,9 +2,12 @@
 
 import argparse
 import asyncio
+import fcntl
 import os
 import random
 from collections import Counter
+from collections.abc import Callable, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -12,11 +15,11 @@ import httpx
 
 from app.assistant.service import ModelReply
 from app.infra.config import load_env
-from app.infra.files import write_json
-from experiments.gigachat4.run import generate, read_json
+from app.infra.files import checksum, write_json
+from experiments.gigachat4.run import digest, generate, read_json
 from experiments.qwen4.audit import checkpoint_rows
 from experiments.qwen4.run import Candidate
-from experiments.rag_ab.live import run_batches
+from experiments.rag_ab.live import read_checkpoint, run_batches
 
 
 @dataclass(frozen=True)
@@ -25,6 +28,92 @@ class Recipe(Candidate):
 
     def configuration(self) -> dict:
         return {**super().configuration(), **self.settings}
+
+
+def read_rows(path: Path) -> list[dict]:
+    if not path.exists():
+        return []
+    with path.open("r+b") as handle:
+        return read_checkpoint(handle)
+
+
+def manifest_path(path: Path) -> Path:
+    return path.with_name(path.name + ".manifest.json")
+
+
+def manifest(
+    out: Path,
+    candidate: Candidate,
+    sample: Sequence,
+    base_run: Path | None = None,
+) -> dict:
+    return {
+        "version": 1,
+        "inputs_sha256": checksum(out / "inputs.json"),
+        "configuration": candidate.configuration(),
+        "sample": sorted(
+            (list(key) if isinstance(key, tuple) else key for key in sample), key=repr
+        ),
+        "base_run_sha256": checksum(base_run) if base_run and base_run.exists() else None,
+    }
+
+
+def verify_checkpoint(
+    out: Path,
+    path: Path,
+    candidate: Candidate,
+    sample: Sequence,
+    request_of: Callable[[str], str],
+    base_run: Path | None = None,
+) -> None:
+    proof = manifest(out, candidate, sample, base_run)
+    proof_path = manifest_path(path)
+    nonempty = path.exists() and path.stat().st_size > 0
+    if nonempty and not proof_path.exists():
+        raise ValueError(
+            f"{path}: unverified diagnostic checkpoint without a manifest; "
+            "copy inputs.json and the baseline into a fresh --out directory"
+        )
+    if proof_path.exists() and read_json(proof_path) != proof:
+        raise ValueError(
+            f"{path}: checkpoint provenance changed (inputs, request options, "
+            "sample or base run); copy inputs.json and the baseline into a "
+            "fresh --out directory"
+        )
+    if not proof_path.exists():
+        write_json(proof_path, proof)
+        return
+    for row in read_rows(path):
+        if row.get("request_sha256") != request_of(row["id"]):
+            raise ValueError(
+                f"{path}: stale row {row['id']!r} has a different request hash; "
+                "copy inputs.json and the baseline into a fresh --out directory"
+            )
+
+
+async def run_verified(
+    out: Path,
+    candidate: Candidate,
+    path: Path,
+    sample: Sequence,
+    key_of: Callable[[dict], object],
+    request_of: Callable[[str], str],
+    worker: Callable,
+    concurrency: int,
+    base_run: Path | None = None,
+) -> dict:
+    verify_checkpoint(out, path, candidate, sample, request_of, base_run)
+    return await run_batches(sample, worker, path, key_of, concurrency)
+
+
+@contextmanager
+def diagnostics_lock(out: Path):
+    with (out / ".diagnostics.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ValueError(f"{lock.name}: another diagnostics run is active")
+        yield
 
 
 async def qwen(out: Path, frozen: dict, http: httpx.AsyncClient) -> None:
@@ -61,11 +150,16 @@ async def qwen(out: Path, frozen: dict, http: httpx.AsyncClient) -> None:
                 frozen["system"], frozen["requests"][key], candidate, http, 100
             )
 
-        results = await run_batches(
-            sample,
-            call,
+        results = await run_verified(
+            out,
+            candidate,
             out / f"qwen-json-recipe-{name}.jsonl",
+            sample,
             lambda row: row["id"],
+            lambda rid: digest(
+                [frozen["system"], frozen["requests"][rid]["payload"]]
+            ),
+            call,
             6,
         )
         stats[name] = {
@@ -93,15 +187,41 @@ async def qwen(out: Path, frozen: dict, http: httpx.AsyncClient) -> None:
 
 
 async def deepseek(out: Path, frozen: dict, http: httpx.AsyncClient) -> None:
-    rows = checkpoint_rows(out / "deepseek-max-answers.jsonl", partial=False)
+    base = out / "deepseek-max-answers.jsonl"
+    candidate = Candidate(
+        "deepseek-max", 32768, "alibaba", os.environ["DEEPSEEK_API_KEY"]
+    )
+    base_config = read_json(out / "deepseek-max-configuration.json")["configuration"]
+    if base_config["inputs_sha256"] != checksum(out / "inputs.json"):
+        raise ValueError(
+            "DeepSeek base run uses different frozen inputs; copy inputs.json and "
+            "the baseline into a fresh --out directory"
+        )
+    base_candidate = Candidate(
+        "deepseek-max",
+        base_config["request"]["max_tokens"],
+        "alibaba",
+        os.environ["DEEPSEEK_API_KEY"],
+    )
+    if base_config["request"] != base_candidate.configuration():
+        raise ValueError(
+            "DeepSeek base run uses a different configuration; copy inputs.json and "
+            "the baseline into a fresh --out directory"
+        )
+    rows = checkpoint_rows(base, partial=False)
     intended = {(case["request"], case["replicate"]) for case in frozen["cases"]}
     if rows.keys() != intended:
         raise ValueError("Complete the DeepSeek max run before replaying truncations")
+    for (rid, _replicate), row in rows.items():
+        if row.get("request_sha256") != digest(
+            [frozen["system"], frozen["requests"][rid]["payload"]]
+        ):
+            raise ValueError(
+                f"{base.name}: stale row {rid!r}; copy inputs.json and the baseline "
+                "into a fresh --out directory"
+            )
     sample = sorted(
         key for key, row in rows.items() if row.get("finish_reason") == "length"
-    )
-    candidate = Candidate(
-        "deepseek-max", 32768, "alibaba", os.environ["DEEPSEEK_API_KEY"]
     )
 
     async def call(key: tuple[str, int]) -> dict:
@@ -110,12 +230,16 @@ async def deepseek(out: Path, frozen: dict, http: httpx.AsyncClient) -> None:
         )
         return {**row, "replicate": key[1]}
 
-    results = await run_batches(
-        sample,
-        call,
+    results = await run_verified(
+        out,
+        candidate,
         out / "deepseek-max-32768-answers.jsonl",
+        sample,
         lambda row: (row["id"], row["replicate"]),
+        lambda rid: digest([frozen["system"], frozen["requests"][rid]["payload"]]),
+        call,
         10,
+        base_run=base,
     )
     write_json(
         out / "deepseek-max-tail.json",
@@ -135,18 +259,24 @@ async def deepseek(out: Path, frozen: dict, http: httpx.AsyncClient) -> None:
 async def run(out: Path, diagnostic: str) -> None:
     frozen = read_json(out / "inputs.json")
     limit = 300 if diagnostic == "deepseek" else 100
-    async with httpx.AsyncClient(
-        timeout=httpx.Timeout(limit, connect=8),
-        limits=httpx.Limits(keepalive_expiry=120),
-        trust_env=False,
-    ) as http:
-        await {"deepseek": deepseek, "qwen": qwen}[diagnostic](out, frozen, http)
+    with diagnostics_lock(out):
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(limit, connect=8),
+            limits=httpx.Limits(keepalive_expiry=120),
+            trust_env=False,
+        ) as http:
+            await {"deepseek": deepseek, "qwen": qwen}[diagnostic](out, frozen, http)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("diagnostic", choices=("deepseek", "qwen"))
-    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument(
+        "--out",
+        type=Path,
+        required=True,
+        help="fresh output directory; copy inputs.json (and the DeepSeek baseline) into it",
+    )
     args = parser.parse_args()
     load_env()
     asyncio.run(run(args.out, args.diagnostic))
