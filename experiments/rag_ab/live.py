@@ -31,6 +31,7 @@ from app.assistant.source_policy import allows_glossary, explicit_articles
 from app.catalog import storage
 from app.infra.config import LLMSettings, assistant_deadline, load_env
 from app.infra.files import write_json
+from app.llm.transport import LLMTransport
 from experiments.rag_ab import baseline
 from experiments.rag_ab.prompts import JUDGE, PLAN, WRITE
 from experiments.rag_ab.retrieval import (
@@ -82,7 +83,7 @@ class Grades(Strict):
 
 
 class ThinkingHTTP:
-    def __init__(self, http: httpx.AsyncClient) -> None:
+    def __init__(self, http: LLMTransport) -> None:
         self.http = http
 
     async def post(
@@ -478,12 +479,18 @@ async def run_phase(phase: str, config: str, concurrency: int, settings: LLMSett
         "schedule_sha256": hashlib.sha256(json.dumps(order).encode()).hexdigest(),
     }
     open_checkpoint(phase, provenance)
-    async with httpx.AsyncClient() as http:
+    transport = LLMTransport(
+        provider="deepseek",
+        api_type="openai_chat",
+        read_timeout=assistant_deadline(),
+        connect_timeout=5.0,
+    )
+    async with transport:
         planner_settings = replace(settings, max_tokens=1536)
-        client = LLMClient(http, settings)
-        planner = LLMClient(http, planner_settings)
-        thinking = LLMClient(ThinkingHTTP(http), planner_settings)
-        judge = LLMClient(http, replace(settings, max_tokens=2800))
+        client = LLMClient(transport, settings)
+        planner = LLMClient(transport, planner_settings)
+        thinking = LLMClient(ThinkingHTTP(transport), planner_settings)
+        judge = LLMClient(transport, replace(settings, max_tokens=2800))
 
         async def generate(key: tuple[str, str]) -> dict:
             case_id, version = key

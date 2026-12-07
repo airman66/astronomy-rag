@@ -1,17 +1,22 @@
+import asyncio
 import hashlib
 import json
 import unittest
 from unittest.mock import AsyncMock, patch
 
+import httpx
 from pydantic import ValidationError
 
-from app.assistant.client import Completion
+from app.assistant.client import AssistantUnavailable, Completion
 from app.assistant.prompts import ANSWER_PROMPT
 from app.assistant.retrieval import PACKING_VERSION
 from app.assistant.service import ModelReply
 from app.infra.config import LLMSettings
 from app.infra.files import write_json
+from app.llm.gigachat import GigaChatOAuth
+from app.llm.transport import LLMTransport
 from experiments.rag_ab import baseline, live, providers, report
+from experiments.rag_ab.gigachat import GigaChatClient
 from experiments.rag_ab.live import run_batches, trial
 from experiments.rag_ab.retrieval import PackedContext
 from tests.support.catalog import temporary_dir
@@ -218,3 +223,69 @@ class ExperimentTests(unittest.IsolatedAsyncioTestCase):
         phases = report.read("per-question.json")["new"]["a"]["phases"]
         self.assertEqual(phases["llm"][0]["parts"], ["передан, в ответе не подтверждён"])
         self.assertEqual(phases["repeat"][0]["parts"], ["найден и отсеян"])
+
+
+class GigaChatTransportTests(unittest.IsolatedAsyncioTestCase):
+    async def test_oauth_is_lazy_cached_and_single_flight(self) -> None:
+        calls = []
+
+        async def respond(request: httpx.Request) -> httpx.Response:
+            calls.append(request)
+            return httpx.Response(
+                200,
+                json={"access_token": "token", "expires_at": 4_000_000_000_000},
+            )
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+            transport = LLMTransport(provider="gigachat", async_client=client)
+            oauth = GigaChatOAuth(transport, "basic-key")
+            self.assertEqual(calls, [])
+            tokens = await asyncio.gather(oauth.access_token(), oauth.access_token())
+
+        self.assertEqual(tokens, ["token", "token"])
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0].headers["Authorization"], "Basic basic-key")
+        self.assertTrue(calls[0].headers["RqUID"])
+        self.assertIn("scope=GIGACHAT_API_PERS", calls[0].content.decode())
+
+    async def test_completion_keeps_schema_and_strict_stop(self) -> None:
+        chat_requests = []
+        finish_reason = "stop"
+
+        async def respond(request: httpx.Request) -> httpx.Response:
+            if request.url.host == "ngw.devices.sberbank.ru":
+                return httpx.Response(
+                    200,
+                    json={"access_token": "token", "expires_at": 4_000_000_000_000},
+                )
+            chat_requests.append(json.loads(request.content))
+            return httpx.Response(
+                200,
+                json={
+                    "model": "GigaChat-3-Ultra",
+                    "usage": {"prompt_tokens": 3},
+                    "choices": [
+                        {
+                            "finish_reason": finish_reason,
+                            "message": {"content": '{"answer": 1}'},
+                        }
+                    ],
+                },
+            )
+
+        schema = {"type": "json_schema", "schema": {"type": "object"}, "strict": True}
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+            transport = LLMTransport(provider="gigachat", async_client=client)
+            chat = GigaChatClient(transport, "basic-key", 768, response_format=schema)
+            completion = await chat.complete("system", {"question": "Q?"})
+            finish_reason = "length"
+            with self.assertRaises(AssistantUnavailable):
+                await chat.complete("system", {"question": "Q?"})
+
+        self.assertEqual(completion.data, {"answer": 1})
+        self.assertEqual(completion.model, "GigaChat-3-Ultra")
+        self.assertEqual(completion.usage, {"prompt_tokens": 3})
+        self.assertEqual(chat_requests[0]["model"], "GigaChat-3-Ultra")
+        self.assertEqual(chat_requests[0]["response_format"], schema)
+        self.assertEqual(chat_requests[0]["max_tokens"], 768)
+        self.assertFalse(chat_requests[0]["stream"])

@@ -14,14 +14,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-import httpx
-
 from app.assistant.client import AssistantNotConfigured, AssistantUnavailable, LLMClient
 from app.assistant.prompts import PROMPT_VERSION
 from app.assistant.retrieval import evidence_for
 from app.assistant.service import answer
 from app.infra.config import LLMSettings, assistant_deadline, data_directory, load_env
 from app.infra.files import write_json
+from app.llm.transport import LLMTransport
 
 DATA = data_directory()
 EVALUATION = Path(os.getenv("DATA_DIR", "data")) / "eval" / "assistant"
@@ -262,8 +261,13 @@ async def main() -> None:
         report.update(provider=settings.provider, model=settings.model, max_tokens=settings.max_tokens or None,
                       thinking=settings.thinking, reasoning_effort=settings.reasoning_effort or None,
                       pricing={"input": args.input_usd, "output": args.output_usd, "cached_input": args.cached_input_usd})
-        async with httpx.AsyncClient() as http:
-            client = LLMClient(http, settings)
+        async with LLMTransport(
+            provider=settings.provider,
+            api_type="openai_chat",
+            read_timeout=assistant_deadline(),
+            connect_timeout=5.0,
+        ) as transport:
+            client = LLMClient(transport, settings)
             for case in cases:
                 try:
                     rows.append(await live_case(case, client, args))

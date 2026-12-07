@@ -37,8 +37,8 @@ class LLMSettings:
     reasoning_effort: str = ""
 
     @classmethod
-    def from_env(cls) -> "LLMSettings":
-        provider = (os.getenv("ASSISTANT_PROVIDER") or "deepseek").lower()
+    def from_env(cls, *, provider: str | None = None) -> "LLMSettings":
+        provider = (provider or os.getenv("ASSISTANT_PROVIDER") or "deepseek").lower()
         max_tokens = int(os.getenv("ASSISTANT_MAX_OUTPUT_TOKENS") or "0")
         if max_tokens and not 256 <= max_tokens <= 4096:
             raise ValueError("ASSISTANT_MAX_OUTPUT_TOKENS must be 256–4096 or 0")

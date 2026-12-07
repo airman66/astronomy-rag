@@ -16,9 +16,10 @@ import httpx
 from app.assistant.service import ModelReply
 from app.infra.config import load_env
 from app.infra.files import checksum, write_json
+from app.llm.transport import LLMTransport
 from experiments.gigachat4.run import digest, generate, read_json
 from experiments.qwen4.audit import checkpoint_rows
-from experiments.qwen4.run import Candidate
+from experiments.qwen4.run import Candidate, transport_for
 from experiments.rag_ab.live import read_checkpoint, run_batches
 
 
@@ -116,7 +117,9 @@ def diagnostics_lock(out: Path):
         yield
 
 
-async def qwen(out: Path, frozen: dict, http: httpx.AsyncClient) -> None:
+async def qwen(
+    out: Path, frozen: dict, http: httpx.AsyncClient | LLMTransport
+) -> None:
     sampling = {"temperature": 0.7, "top_p": 0.8, "top_k": 20, "presence_penalty": 1.5}
     schema = {
         "type": "json_schema",
@@ -186,7 +189,9 @@ async def qwen(out: Path, frozen: dict, http: httpx.AsyncClient) -> None:
     write_json(out / "qwen-json-recipes.json", stats)
 
 
-async def deepseek(out: Path, frozen: dict, http: httpx.AsyncClient) -> None:
+async def deepseek(
+    out: Path, frozen: dict, http: httpx.AsyncClient | LLMTransport
+) -> None:
     base = out / "deepseek-max-answers.jsonl"
     candidate = Candidate(
         "deepseek-max", 32768, "alibaba", os.environ["DEEPSEEK_API_KEY"]
@@ -260,10 +265,11 @@ async def run(out: Path, diagnostic: str) -> None:
     frozen = read_json(out / "inputs.json")
     limit = 300 if diagnostic == "deepseek" else 100
     with diagnostics_lock(out):
-        async with httpx.AsyncClient(
-            timeout=httpx.Timeout(limit, connect=8),
+        async with transport_for(
+            diagnostic,
+            read_timeout=limit,
+            connect_timeout=8,
             limits=httpx.Limits(keepalive_expiry=120),
-            trust_env=False,
         ) as http:
             await {"deepseek": deepseek, "qwen": qwen}[diagnostic](out, frozen, http)
 

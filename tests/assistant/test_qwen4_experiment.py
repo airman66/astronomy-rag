@@ -23,7 +23,6 @@ from experiments.qwen4.run import Candidate
 from experiments.qwen4.suite import (
     SCHEMA_VERSION,
     cases_for,
-    freeze,
     request_key,
     reuse_astronomy,
 )
@@ -300,3 +299,31 @@ class ModelMatrixTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(recovered["request", 0]["llm_ms"], 60)
         self.assertEqual(recovered["request", 0]["attempts"], ["ConnectTimeout"])
         self.assertEqual(by_key["request", 0]["error"], "ConnectTimeout")
+
+
+class RetryTransportTests(unittest.IsolatedAsyncioTestCase):
+    async def test_retry_after_is_honoured_and_http_status_is_recorded(self):
+        calls = []
+
+        def respond(request: httpx.Request) -> httpx.Response:
+            calls.append(request)
+            if len(calls) == 1:
+                return httpx.Response(429, headers={"Retry-After": "0"})
+            return httpx.Response(
+                200,
+                json={
+                    "model": "qwen/qwen4-35b-a3b",
+                    "choices": [
+                        {"finish_reason": "stop", "message": {"content": '{"answer": 4}'}}
+                    ],
+                },
+            )
+
+        candidate = Candidate("qwen-off", 8192, "alibaba", "fake-test-key")
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+            outcome = await candidate.call(http, "JSON", {"question": "Q?"})
+
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(outcome["attempts"], ["HTTP 429"])
+        self.assertEqual(outcome["finish_reason"], "stop")
+        self.assertEqual(outcome["content"], '{"answer": 4}')

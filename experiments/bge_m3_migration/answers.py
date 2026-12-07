@@ -9,13 +9,12 @@ from collections import Counter
 from pathlib import Path
 from unittest.mock import patch
 
-import httpx
-
 from app.assistant.client import AssistantUnavailable, LLMClient
 from app.assistant import service
 from app.assistant.prompts import ANSWER_PROMPT, PROMPT_VERSION
 from app.catalog import storage
 from app.infra.config import LLMSettings
+from app.llm.transport import LLMTransport
 from scripts.evaluation.retrieval import covers, percentile, valid_sources
 
 from retrieval import load_questions, source_groups
@@ -52,7 +51,7 @@ CRITERIA = ("facts_correct", "citations_support_claims", "refusal_correct")
 
 
 class ZeroTemperature:
-    def __init__(self, http: httpx.AsyncClient):
+    def __init__(self, http: LLMTransport):
         self.http = http
 
     async def post(self, url, *, json, **kwargs):
@@ -95,8 +94,13 @@ async def capture(
         async with retrieval_lock:
             return await native_prepare(*args, **kwargs)
 
-    async with httpx.AsyncClient() as http:
-        client = LLMClient(ZeroTemperature(http), settings)
+    async with LLMTransport(
+        provider="deepseek",
+        api_type="openai_chat",
+        read_timeout=35.0,
+        connect_timeout=5.0,
+    ) as transport:
+        client = LLMClient(ZeroTemperature(transport), settings)
         client.configured_settings()
         print(
             json.dumps(
@@ -266,8 +270,13 @@ async def grade(selected: dict[str, dict], paths: list[Path], concurrency: int) 
         )
 
     graded = []
-    async with httpx.AsyncClient() as http:
-        client = LLMClient(ZeroTemperature(http), settings)
+    async with LLMTransport(
+        provider="deepseek",
+        api_type="openai_chat",
+        read_timeout=35.0,
+        connect_timeout=5.0,
+    ) as transport:
+        client = LLMClient(ZeroTemperature(transport), settings)
         client.configured_settings()
         valid = [
             case
