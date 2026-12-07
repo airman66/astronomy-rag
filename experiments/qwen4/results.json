@@ -1,0 +1,3973 @@
+{
+  "date_local": "2026-12-05",
+  "base_commit": "1700c6df4fb4f0ec6f37c87755bb6532b6a71025",
+  "frozen_inputs_sha256": "3cc64d598874948120ce1e42c0cfea24e68bce1f385bfad7402bac1de8bb6183",
+  "case_entries": 380,
+  "unique_first_calls": 379,
+  "jobs_per_profile": 407,
+  "generation_slots": 7733,
+  "transport_replays": {
+    "rate-retries": 12,
+    "connection-retries": 33
+  },
+  "frozen_retrieval": {
+    "ab": {
+      "True": 17,
+      "False": 4,
+      "None": 7
+    },
+    "article": {
+      "True": 4
+    },
+    "astronomy": {
+      "True": 68,
+      "False": 11,
+      "None": 21
+    },
+    "full": {
+      "True": 34,
+      "None": 16
+    },
+    "holdout": {
+      "None": 100
+    },
+    "legacy": {
+      "True": 43,
+      "False": 2,
+      "None": 5
+    },
+    "oae": {
+      "True": 35,
+      "False": 13
+    }
+  },
+  "profiles": {
+    "deepseek-off": {
+      "request": {
+        "model": "deepseek-flash",
+        "max_tokens": 8192,
+        "response_format": {
+          "type": "json_object"
+        },
+        "stream": false,
+        "thinking": {
+          "type": "disabled"
+        }
+      },
+      "first_calls": {
+        "attempted": 379,
+        "readable": 378,
+        "mechanical_pass": 266,
+        "failed_checks": {
+          "mode": 28,
+          "expected_citations": 36,
+          "diagnostic_mode": 72,
+          "allowed_sources": 41,
+          "coverage": 26,
+          "rubric_patterns": 5,
+          "diagnostic_coverage": 20,
+          "required_sources": 4,
+          "source_kind": 2
+        },
+        "reasoning_observed": 0,
+        "reasoning_unknown": 0,
+        "p50_s": 1.267,
+        "p95_s": 2.047,
+        "readable_p50_s": 1.266,
+        "readable_p95_s": 2.047,
+        "reasoning_tokens_p50": null,
+        "reasoning_tokens_p95": null,
+        "reasoning_tokens_rows": 0,
+        "reasoning_chars_p50": 0,
+        "reasoning_chars_p95": 0,
+        "prompt_tokens": 1161052,
+        "completion_tokens": 52344,
+        "token_usage_rows": 379,
+        "cost_usd_reported": null,
+        "cost_rows": 0,
+        "transport_retries": 0,
+        "worker_counts": {
+          "20": 379
+        },
+        "states": {
+          "ok": 378,
+          "answer schema": 1
+        },
+        "models": {
+          "deepseek-flash": 379
+        },
+        "providers": {}
+      },
+      "repeat_calls": {
+        "attempted": 28,
+        "readable": 28,
+        "mechanical_pass": 17,
+        "failed_checks": {
+          "coverage": 10,
+          "expected_citations": 6,
+          "mode": 4
+        },
+        "reasoning_observed": 0,
+        "reasoning_unknown": 0,
+        "p50_s": 1.438,
+        "p95_s": 2.011,
+        "readable_p50_s": 1.438,
+        "readable_p95_s": 2.011,
+        "reasoning_tokens_p50": null,
+        "reasoning_tokens_p95": null,
+        "reasoning_tokens_rows": 0,
+        "reasoning_chars_p50": 0,
+        "reasoning_chars_p95": 0,
+        "prompt_tokens": 86540,
+        "completion_tokens": 4282,
+        "token_usage_rows": 28,
+        "cost_usd_reported": null,
+        "cost_rows": 0,
+        "transport_retries": 0,
+        "worker_counts": {
+          "20": 28
+        },
+        "states": {
+          "ok": 28
+        },
+        "models": {
+          "deepseek-flash": 28
+        },
+        "providers": {}
+      },
+      "repeat_stability": {
+        "complete_triplets": 14,
+        "passed_3_of_3": 5,
+        "passed_0_of_3": 4,
+        "unstable": 5
+      },
+      "passes_by_suite": {
+        "ab": 20,
+        "article": 3,
+        "astronomy": 66,
+        "full": 46,
+        "holdout": 59,
+        "legacy": 42,
+        "oae": 31
+      },
+      "passes_by_locale": {
+        "en": 123,
+        "ru": 143
+      },
+      "full_matrix_cost_usd_estimate": 0.09680091
+    },
+    "deepseek-low": {
+      "request": {
+        "model": "deepseek-flash",
+        "max_tokens": 8192,
+        "response_format": {
+          "type": "json_object"
+        },
+        "stream": false,
+        "reasoning_effort": "low"
+      },
+      "first_calls": {
+        "attempted": 379,
+        "readable": 376,
+        "mechanical_pass": 298,
+        "failed_checks": {
+          "rubric_patterns": 7,
+          "diagnostic_mode": 70,
+          "allowed_sources": 31,
+          "expected_citations": 31,
+          "diagnostic_coverage": 16,
+          "coverage": 14,
+          "mode": 13,
+          "required_sources": 3
+        },
+        "reasoning_observed": 379,
+        "reasoning_unknown": 0,
+        "p50_s": 3.181,
+        "p95_s": 10.292,
+        "readable_p50_s": 3.171,
+        "readable_p95_s": 10.292,
+        "reasoning_tokens_p50": 401,
+        "reasoning_tokens_p95": 1849,
+        "reasoning_tokens_rows": 379,
+        "reasoning_chars_p50": 1797,
+        "reasoning_chars_p95": 8225,
+        "prompt_tokens": 1170527,
+        "completion_tokens": 286803,
+        "token_usage_rows": 379,
+        "cost_usd_reported": null,
+        "cost_rows": 0,
+        "transport_retries": 0,
+        "worker_counts": {
+          "20": 379
+        },
+        "states": {
+          "ok": 376,
+          "answer schema": 3
+        },
+        "models": {
+          "deepseek-flash": 379
+        },
+        "providers": {}
+      },
+      "repeat_calls": {
+        "attempted": 28,
+        "readable": 28,
+        "mechanical_pass": 21,
+        "failed_checks": {
+          "coverage": 7,
+          "expected_citations": 6,
+          "mode": 3
+        },
+        "reasoning_observed": 28,
+        "reasoning_unknown": 0,
+        "p50_s": 5.001,
+        "p95_s": 10.915,
+        "readable_p50_s": 5.001,
+        "readable_p95_s": 10.915,
+        "reasoning_tokens_p50": 811,
+        "reasoning_tokens_p95": 2047,
+        "reasoning_tokens_rows": 28,
+        "reasoning_chars_p50": 3392,
+        "reasoning_chars_p95": 10071,
+        "prompt_tokens": 87240,
+        "completion_tokens": 30492,
+        "token_usage_rows": 28,
+        "cost_usd_reported": null,
+        "cost_rows": 0,
+        "transport_retries": 0,
+        "worker_counts": {
+          "20": 28
+        },
+        "states": {
+          "ok": 28
+        },
+        "models": {
+          "deepseek-flash": 28
+        },
+        "providers": {}
+      },
+      "repeat_stability": {
+        "complete_triplets": 14,
+        "passed_3_of_3": 10,
+        "passed_0_of_3": 3,
+        "unstable": 1
+      },
+      "passes_by_suite": {
+        "ab": 22,
+        "article": 4,
+        "astronomy": 84,
+        "full": 43,
+        "holdout": 68,
+        "legacy": 44,
+        "oae": 34
+      },
+      "passes_by_locale": {
+        "en": 136,
+        "ru": 162
+      },
+      "full_matrix_cost_usd_estimate": 0.30666057
+    },
+    "deepseek-high": {
+      "request": {
+        "model": "deepseek-flash",
+        "max_tokens": 8192,
+        "response_format": {
+          "type": "json_object"
+        },
+        "stream": false,
+        "reasoning_effort": "high"
+      },
+      "first_calls": {
+        "attempted": 379,
+        "readable": 375,
+        "mechanical_pass": 301,
+        "failed_checks": {
+          "rubric_patterns": 5,
+          "diagnostic_mode": 70,
+          "allowed_sources": 29,
+          "expected_citations": 32,
+          "coverage": 10,
+          "diagnostic_coverage": 17,
+          "required_sources": 6,
+          "mode": 10
+        },
+        "reasoning_observed": 379,
+        "reasoning_unknown": 0,
+        "p50_s": 3.617,
+        "p95_s": 16.665,
+        "readable_p50_s": 3.609,
+        "readable_p95_s": 15.576,
+        "reasoning_tokens_p50": 503,
+        "reasoning_tokens_p95": 3137,
+        "reasoning_tokens_rows": 379,
+        "reasoning_chars_p50": 2233,
+        "reasoning_chars_p95": 13371,
+        "prompt_tokens": 1170527,
+        "completion_tokens": 377606,
+        "token_usage_rows": 379,
+        "cost_usd_reported": null,
+        "cost_rows": 0,
+        "transport_retries": 0,
+        "worker_counts": {
+          "20": 379
+        },
+        "states": {
+          "ok": 375,
+          "answer schema": 2,
+          "finish_reason=length": 2
+        },
+        "models": {
+          "deepseek-flash": 379
+        },
+        "providers": {}
+      },
+      "repeat_calls": {
+        "attempted": 28,
+        "readable": 28,
+        "mechanical_pass": 20,
+        "failed_checks": {
+          "coverage": 8,
+          "expected_citations": 6,
+          "mode": 2
+        },
+        "reasoning_observed": 28,
+        "reasoning_unknown": 0,
+        "p50_s": 6.35,
+        "p95_s": 19.173,
+        "readable_p50_s": 6.35,
+        "readable_p95_s": 19.173,
+        "reasoning_tokens_p50": 1079,
+        "reasoning_tokens_p95": 4004,
+        "reasoning_tokens_rows": 28,
+        "reasoning_chars_p50": 4775,
+        "reasoning_chars_p95": 19949,
+        "prompt_tokens": 87240,
+        "completion_tokens": 46842,
+        "token_usage_rows": 28,
+        "cost_usd_reported": null,
+        "cost_rows": 0,
+        "transport_retries": 0,
+        "worker_counts": {
+          "20": 28
+        },
+        "states": {
+          "ok": 28
+        },
+        "models": {
+          "deepseek-flash": 28
+        },
+        "providers": {}
+      },
+      "repeat_stability": {
+        "complete_triplets": 14,
+        "passed_3_of_3": 10,
+        "passed_0_of_3": 3,
+        "unstable": 1
+      },
+      "passes_by_suite": {
+        "ab": 24,
+        "article": 4,
+        "astronomy": 87,
+        "full": 45,
+        "holdout": 68,
+        "legacy": 42,
+        "oae": 32
+      },
+      "passes_by_locale": {
+        "en": 134,
+        "ru": 167
+      },
+      "full_matrix_cost_usd_estimate": 0.37424473
+    },
+    "deepseek-max": {
+      "request": {
+        "model": "deepseek-flash",
+        "max_tokens": 8192,
+        "response_format": {
+          "type": "json_object"
+        },
+        "stream": false,
+        "reasoning_effort": "max"
+      },
+      "first_calls": {
+        "attempted": 379,
+        "readable": 362,
+        "mechanical_pass": 292,
+        "failed_checks": {
+          "rubric_patterns": 6,
+          "diagnostic_mode": 65,
+          "allowed_sources": 30,
+          "diagnostic_coverage": 12,
+          "expected_citations": 27,
+          "coverage": 8,
+          "mode": 9,
+          "required_sources": 4
+        },
+        "reasoning_observed": 379,
+        "reasoning_unknown": 0,
+        "p50_s": 4.345,
+        "p95_s": 35.973,
+        "readable_p50_s": 4.176,
+        "readable_p95_s": 23.428,
+        "reasoning_tokens_p50": 614,
+        "reasoning_tokens_p95": 7441,
+        "reasoning_tokens_rows": 379,
+        "reasoning_chars_p50": 2746,
+        "reasoning_chars_p95": 33380,
+        "prompt_tokens": 1170527,
+        "completion_tokens": 596074,
+        "token_usage_rows": 379,
+        "cost_usd_reported": null,
+        "cost_rows": 0,
+        "transport_retries": 0,
+        "worker_counts": {
+          "20": 379
+        },
+        "states": {
+          "ok": 362,
+          "finish_reason=length": 16,
+          "answer schema": 1
+        },
+        "models": {
+          "deepseek-flash": 379
+        },
+        "providers": {}
+      },
+      "repeat_calls": {
+        "attempted": 28,
+        "readable": 26,
+        "mechanical_pass": 19,
+        "failed_checks": {
+          "expected_citations": 6,
+          "mode": 3,
+          "coverage": 5
+        },
+        "reasoning_observed": 28,
+        "reasoning_unknown": 0,
+        "p50_s": 7.021,
+        "p95_s": 36.428,
+        "readable_p50_s": 5.795,
+        "readable_p95_s": 33.485,
+        "reasoning_tokens_p50": 1148,
+        "reasoning_tokens_p95": 8192,
+        "reasoning_tokens_rows": 28,
+        "reasoning_chars_p50": 4749,
+        "reasoning_chars_p95": 37999,
+        "prompt_tokens": 87240,
+        "completion_tokens": 66979,
+        "token_usage_rows": 28,
+        "cost_usd_reported": null,
+        "cost_rows": 0,
+        "transport_retries": 0,
+        "worker_counts": {
+          "20": 28
+        },
+        "states": {
+          "ok": 26,
+          "finish_reason=length": 2
+        },
+        "models": {
+          "deepseek-flash": 28
+        },
+        "providers": {}
+      },
+      "repeat_stability": {
+        "complete_triplets": 14,
+        "passed_3_of_3": 9,
+        "passed_0_of_3": 4,
+        "unstable": 1
+      },
+      "passes_by_suite": {
+        "ab": 23,
+        "article": 4,
+        "astronomy": 85,
+        "full": 44,
+        "holdout": 59,
+        "legacy": 44,
+        "oae": 34
+      },
+      "passes_by_locale": {
+        "en": 133,
+        "ru": 159
+      },
+      "full_matrix_cost_usd_estimate": 0.51710668
+    },
+    "gigachat-default": {
+      "request": {
+        "model": "GigaChat/GigaChat-4-708B-A41",
+        "max_tokens": 8192,
+        "response_format": {
+          "type": "json_object"
+        },
+        "stream": false,
+        "temperature": 0.5,
+        "top_p": 0.95,
+        "presence_penalty": 0,
+        "provider": {
+          "sort": "price"
+        }
+      },
+      "first_calls": {
+        "attempted": 379,
+        "readable": 372,
+        "mechanical_pass": 287,
+        "failed_checks": {
+          "diagnostic_mode": 64,
+          "allowed_sources": 37,
+          "rubric_patterns": 3,
+          "diagnostic_coverage": 16,
+          "source_kind": 1,
+          "expected_citations": 34,
+          "coverage": 14,
+          "required_sources": 6,
+          "mode": 13
+        },
+        "reasoning_observed": 374,
+        "reasoning_unknown": 0,
+        "p50_s": 7.032,
+        "p95_s": 27.792,
+        "readable_p50_s": 7.043,
+        "readable_p95_s": 27.792,
+        "reasoning_tokens_p50": null,
+        "reasoning_tokens_p95": null,
+        "reasoning_tokens_rows": 0,
+        "reasoning_chars_p50": 1818,
+        "reasoning_chars_p95": 13408,
+        "prompt_tokens": 724887,
+        "completion_tokens": 335685,
+        "token_usage_rows": 374,
+        "cost_usd_reported": null,
+        "cost_rows": 0,
+        "transport_retries": 39,
+        "worker_counts": {
+          "6": 23,
+          "12": 100,
+          "24": 251,
+          "4": 5
+        },
+        "states": {
+          "ok": 372,
+          "finish_reason=content_filter": 5,
+          "answer schema": 2
+        },
+        "models": {
+          "GigaChat-4-708B-A41B:4.0.17.11": 379
+        },
+        "providers": {}
+      },
+      "repeat_calls": {
+        "attempted": 28,
+        "readable": 28,
+        "mechanical_pass": 19,
+        "failed_checks": {
+          "coverage": 9,
+          "expected_citations": 7,
+          "mode": 3
+        },
+        "reasoning_observed": 28,
+        "reasoning_unknown": 0,
+        "p50_s": 10.429,
+        "p95_s": 64.384,
+        "readable_p50_s": 10.429,
+        "readable_p95_s": 64.384,
+        "reasoning_tokens_p50": null,
+        "reasoning_tokens_p95": null,
+        "reasoning_tokens_rows": 0,
+        "reasoning_chars_p50": 4263,
+        "reasoning_chars_p95": 26411,
+        "prompt_tokens": 49336,
+        "completion_tokens": 60846,
+        "token_usage_rows": 28,
+        "cost_usd_reported": null,
+        "cost_rows": 0,
+        "transport_retries": 2,
+        "worker_counts": {
+          "6": 1,
+          "12": 8,
+          "24": 19
+        },
+        "states": {
+          "ok": 28
+        },
+        "models": {
+          "GigaChat-4-708B-A41B:4.0.17.11": 28
+        },
+        "providers": {}
+      },
+      "repeat_stability": {
+        "complete_triplets": 14,
+        "passed_3_of_3": 9,
+        "passed_0_of_3": 3,
+        "unstable": 2
+      },
+      "passes_by_suite": {
+        "ab": 21,
+        "article": 4,
+        "astronomy": 83,
+        "full": 46,
+        "holdout": 62,
+        "legacy": 40,
+        "oae": 32
+      },
+      "passes_by_locale": {
+        "en": 132,
+        "ru": 155
+      },
+      "full_matrix_cost_usd_reported": null
+    },
+    "gigachat-instant": {
+      "request": {
+        "model": "GigaChat/GigaChat-4-708B-A41",
+        "max_tokens": 8192,
+        "response_format": {
+          "type": "json_object"
+        },
+        "stream": false,
+        "chat_template_kwargs": {
+          "reasoning": false
+        },
+        "temperature": 0.5,
+        "top_p": 0.95,
+        "presence_penalty": 0,
+        "provider": {
+          "sort": "price"
+        }
+      },
+      "first_calls": {
+        "attempted": 379,
+        "readable": 373,
+        "mechanical_pass": 290,
+        "failed_checks": {
+          "rubric_patterns": 5,
+          "diagnostic_mode": 64,
+          "allowed_sources": 33,
+          "expected_citations": 34,
+          "coverage": 15,
+          "mode": 13,
+          "diagnostic_coverage": 18,
+          "source_kind": 1,
+          "required_sources": 6
+        },
+        "reasoning_observed": 373,
+        "reasoning_unknown": 1,
+        "p50_s": 6.318,
+        "p95_s": 33.138,
+        "readable_p50_s": 6.461,
+        "readable_p95_s": 31.885,
+        "reasoning_tokens_p50": null,
+        "reasoning_tokens_p95": null,
+        "reasoning_tokens_rows": 0,
+        "reasoning_chars_p50": 1904,
+        "reasoning_chars_p95": 14902,
+        "prompt_tokens": 448225,
+        "completion_tokens": 348761,
+        "token_usage_rows": 373,
+        "cost_usd_reported": null,
+        "cost_rows": 0,
+        "transport_retries": 22,
+        "worker_counts": {
+          "6": 23,
+          "12": 88,
+          "24": 265,
+          "4": 3
+        },
+        "states": {
+          "ok": 373,
+          "finish_reason=content_filter": 5,
+          "deadline": 1
+        },
+        "models": {
+          "GigaChat-4-708B-A41B:4.0.17.11": 378
+        },
+        "providers": {}
+      },
+      "repeat_calls": {
+        "attempted": 28,
+        "readable": 27,
+        "mechanical_pass": 20,
+        "failed_checks": {
+          "coverage": 7,
+          "expected_citations": 6,
+          "mode": 2
+        },
+        "reasoning_observed": 27,
+        "reasoning_unknown": 1,
+        "p50_s": 11.854,
+        "p95_s": 54.162,
+        "readable_p50_s": 11.854,
+        "readable_p95_s": 41.875,
+        "reasoning_tokens_p50": null,
+        "reasoning_tokens_p95": null,
+        "reasoning_tokens_rows": 0,
+        "reasoning_chars_p50": 5086,
+        "reasoning_chars_p95": 22505,
+        "prompt_tokens": 42783,
+        "completion_tokens": 46048,
+        "token_usage_rows": 27,
+        "cost_usd_reported": null,
+        "cost_rows": 0,
+        "transport_retries": 1,
+        "worker_counts": {
+          "6": 1,
+          "12": 8,
+          "24": 19
+        },
+        "states": {
+          "ok": 27,
+          "deadline": 1
+        },
+        "models": {
+          "GigaChat-4-708B-A41B:4.0.17.11": 27
+        },
+        "providers": {}
+      },
+      "repeat_stability": {
+        "complete_triplets": 14,
+        "passed_3_of_3": 9,
+        "passed_0_of_3": 3,
+        "unstable": 2
+      },
+      "passes_by_suite": {
+        "ab": 23,
+        "article": 4,
+        "astronomy": 82,
+        "full": 45,
+        "holdout": 65,
+        "legacy": 42,
+        "oae": 30
+      },
+      "passes_by_locale": {
+        "en": 130,
+        "ru": 160
+      },
+      "full_matrix_cost_usd_reported": null
+    },
+    "gigachat-reasoning": {
+      "request": {
+        "model": "GigaChat/GigaChat-4-708B-A41",
+        "max_tokens": 8192,
+        "response_format": {
+          "type": "json_object"
+        },
+        "stream": false,
+        "chat_template_kwargs": {
+          "reasoning": true
+        },
+        "temperature": 0.5,
+        "top_p": 0.95,
+        "presence_penalty": 0,
+        "provider": {
+          "sort": "price"
+        }
+      },
+      "first_calls": {
+        "attempted": 379,
+        "readable": 372,
+        "mechanical_pass": 288,
+        "failed_checks": {
+          "diagnostic_mode": 68,
+          "allowed_sources": 36,
+          "rubric_patterns": 4,
+          "diagnostic_coverage": 20,
+          "coverage": 15,
+          "expected_citations": 33,
+          "source_kind": 1,
+          "mode": 10,
+          "required_sources": 5
+        },
+        "reasoning_observed": 372,
+        "reasoning_unknown": 2,
+        "p50_s": 6.73,
+        "p95_s": 32.428,
+        "readable_p50_s": 6.731,
+        "readable_p95_s": 29.694,
+        "reasoning_tokens_p50": null,
+        "reasoning_tokens_p95": null,
+        "reasoning_tokens_rows": 0,
+        "reasoning_chars_p50": 1873,
+        "reasoning_chars_p95": 13447,
+        "prompt_tokens": 433095,
+        "completion_tokens": 340485,
+        "token_usage_rows": 372,
+        "cost_usd_reported": null,
+        "cost_rows": 0,
+        "transport_retries": 13,
+        "worker_counts": {
+          "6": 23,
+          "12": 88,
+          "24": 268
+        },
+        "states": {
+          "ok": 372,
+          "finish_reason=content_filter": 5,
+          "deadline": 2
+        },
+        "models": {
+          "GigaChat-4-708B-A41B:4.0.17.11": 377
+        },
+        "providers": {}
+      },
+      "repeat_calls": {
+        "attempted": 28,
+        "readable": 28,
+        "mechanical_pass": 20,
+        "failed_checks": {
+          "coverage": 7,
+          "expected_citations": 7,
+          "mode": 2
+        },
+        "reasoning_observed": 28,
+        "reasoning_unknown": 0,
+        "p50_s": 13.527,
+        "p95_s": 55.288,
+        "readable_p50_s": 13.527,
+        "readable_p95_s": 55.288,
+        "reasoning_tokens_p50": null,
+        "reasoning_tokens_p95": null,
+        "reasoning_tokens_rows": 0,
+        "reasoning_chars_p50": 5584,
+        "reasoning_chars_p95": 27893,
+        "prompt_tokens": 47928,
+        "completion_tokens": 52788,
+        "token_usage_rows": 28,
+        "cost_usd_reported": null,
+        "cost_rows": 0,
+        "transport_retries": 1,
+        "worker_counts": {
+          "6": 1,
+          "12": 8,
+          "24": 19
+        },
+        "states": {
+          "ok": 28
+        },
+        "models": {
+          "GigaChat-4-708B-A41B:4.0.17.11": 28
+        },
+        "providers": {}
+      },
+      "repeat_stability": {
+        "complete_triplets": 14,
+        "passed_3_of_3": 8,
+        "passed_0_of_3": 3,
+        "unstable": 3
+      },
+      "passes_by_suite": {
+        "ab": 22,
+        "article": 4,
+        "astronomy": 82,
+        "full": 46,
+        "holdout": 63,
+        "legacy": 44,
+        "oae": 28
+      },
+      "passes_by_locale": {
+        "en": 131,
+        "ru": 157
+      },
+      "full_matrix_cost_usd_reported": null
+    },
+    "gigachat-none": {
+      "request": {
+        "model": "GigaChat/GigaChat-4-708B-A41",
+        "max_tokens": 8192,
+        "response_format": {
+          "type": "json_object"
+        },
+        "stream": false,
+        "reasoning_effort": "none",
+        "temperature": 0.5,
+        "top_p": 0.95,
+        "presence_penalty": 0,
+        "provider": {
+          "sort": "price"
+        }
+      },
+      "first_calls": {
+        "attempted": 379,
+        "readable": 374,
+        "mechanical_pass": 288,
+        "failed_checks": {
+          "rubric_patterns": 5,
+          "diagnostic_mode": 69,
+          "allowed_sources": 35,
+          "diagnostic_coverage": 23,
+          "expected_citations": 35,
+          "coverage": 15,
+          "mode": 16,
+          "required_sources": 6
+        },
+        "reasoning_observed": 374,
+        "reasoning_unknown": 0,
+        "p50_s": 6.779,
+        "p95_s": 28.337,
+        "readable_p50_s": 6.831,
+        "readable_p95_s": 28.337,
+        "reasoning_tokens_p50": null,
+        "reasoning_tokens_p95": null,
+        "reasoning_tokens_rows": 0,
+        "reasoning_chars_p50": 1980,
+        "reasoning_chars_p95": 13280,
+        "prompt_tokens": 453079,
+        "completion_tokens": 348395,
+        "token_usage_rows": 374,
+        "cost_usd_reported": null,
+        "cost_rows": 0,
+        "transport_retries": 31,
+        "worker_counts": {
+          "6": 23,
+          "12": 98,
+          "24": 255,
+          "4": 3
+        },
+        "states": {
+          "ok": 374,
+          "finish_reason=content_filter": 5
+        },
+        "models": {
+          "GigaChat-4-708B-A41B:4.0.17.11": 379
+        },
+        "providers": {}
+      },
+      "repeat_calls": {
+        "attempted": 28,
+        "readable": 27,
+        "mechanical_pass": 22,
+        "failed_checks": {
+          "coverage": 5,
+          "expected_citations": 5,
+          "mode": 2
+        },
+        "reasoning_observed": 27,
+        "reasoning_unknown": 1,
+        "p50_s": 11.558,
+        "p95_s": 44.741,
+        "readable_p50_s": 11.558,
+        "readable_p95_s": 39.74,
+        "reasoning_tokens_p50": null,
+        "reasoning_tokens_p95": null,
+        "reasoning_tokens_rows": 0,
+        "reasoning_chars_p50": 5455,
+        "reasoning_chars_p95": 16569,
+        "prompt_tokens": 42783,
+        "completion_tokens": 42957,
+        "token_usage_rows": 27,
+        "cost_usd_reported": null,
+        "cost_rows": 0,
+        "transport_retries": 0,
+        "worker_counts": {
+          "6": 1,
+          "12": 8,
+          "24": 19
+        },
+        "states": {
+          "ok": 27,
+          "deadline": 1
+        },
+        "models": {
+          "GigaChat-4-708B-A41B:4.0.17.11": 27
+        },
+        "providers": {}
+      },
+      "repeat_stability": {
+        "complete_triplets": 14,
+        "passed_3_of_3": 10,
+        "passed_0_of_3": 3,
+        "unstable": 1
+      },
+      "passes_by_suite": {
+        "ab": 22,
+        "article": 4,
+        "astronomy": 82,
+        "full": 45,
+        "holdout": 64,
+        "legacy": 41,
+        "oae": 31
+      },
+      "passes_by_locale": {
+        "en": 130,
+        "ru": 158
+      },
+      "full_matrix_cost_usd_reported": null
+    },
+    "gigachat-low": {
+      "request": {
+        "model": "GigaChat/GigaChat-4-708B-A41",
+        "max_tokens": 8192,
+        "response_format": {
+          "type": "json_object"
+        },
+        "stream": false,
+        "reasoning_effort": "low",
+        "temperature": 0.5,
+        "top_p": 0.95,
+        "presence_penalty": 0,
+        "provider": {
+          "sort": "price"
+        }
+      },
+      "first_calls": {
+        "attempted": 379,
+        "readable": 373,
+        "mechanical_pass": 290,
+        "failed_checks": {
+          "rubric_patterns": 4,
+          "diagnostic_mode": 65,
+          "allowed_sources": 34,
+          "diagnostic_coverage": 18,
+          "expected_citations": 35,
+          "coverage": 17,
+          "required_sources": 5,
+          "mode": 15
+        },
+        "reasoning_observed": 373,
+        "reasoning_unknown": 0,
+        "p50_s": 6.275,
+        "p95_s": 28.419,
+        "readable_p50_s": 6.303,
+        "readable_p95_s": 28.419,
+        "reasoning_tokens_p50": null,
+        "reasoning_tokens_p95": null,
+        "reasoning_tokens_rows": 0,
+        "reasoning_chars_p50": 1794,
+        "reasoning_chars_p95": 12995,
+        "prompt_tokens": 498071,
+        "completion_tokens": 344494,
+        "token_usage_rows": 373,
+        "cost_usd_reported": null,
+        "cost_rows": 0,
+        "transport_retries": 15,
+        "worker_counts": {
+          "6": 27,
+          "12": 92,
+          "24": 260
+        },
+        "states": {
+          "ok": 373,
+          "finish_reason=content_filter": 6
+        },
+        "models": {
+          "GigaChat-4-708B-A41B:4.0.17.11": 379
+        },
+        "providers": {}
+      },
+      "repeat_calls": {
+        "attempted": 28,
+        "readable": 28,
+        "mechanical_pass": 21,
+        "failed_checks": {
+          "coverage": 7,
+          "expected_citations": 6,
+          "mode": 2
+        },
+        "reasoning_observed": 28,
+        "reasoning_unknown": 0,
+        "p50_s": 14.082,
+        "p95_s": 40.82,
+        "readable_p50_s": 14.082,
+        "readable_p95_s": 40.82,
+        "reasoning_tokens_p50": null,
+        "reasoning_tokens_p95": null,
+        "reasoning_tokens_rows": 0,
+        "reasoning_chars_p50": 4992,
+        "reasoning_chars_p95": 22735,
+        "prompt_tokens": 48504,
+        "completion_tokens": 48649,
+        "token_usage_rows": 28,
+        "cost_usd_reported": null,
+        "cost_rows": 0,
+        "transport_retries": 0,
+        "worker_counts": {
+          "6": 1,
+          "12": 8,
+          "24": 19
+        },
+        "states": {
+          "ok": 28
+        },
+        "models": {
+          "GigaChat-4-708B-A41B:4.0.17.11": 28
+        },
+        "providers": {}
+      },
+      "repeat_stability": {
+        "complete_triplets": 14,
+        "passed_3_of_3": 8,
+        "passed_0_of_3": 3,
+        "unstable": 3
+      },
+      "passes_by_suite": {
+        "ab": 21,
+        "article": 4,
+        "astronomy": 84,
+        "full": 46,
+        "holdout": 64,
+        "legacy": 42,
+        "oae": 30
+      },
+      "passes_by_locale": {
+        "en": 129,
+        "ru": 161
+      },
+      "full_matrix_cost_usd_reported": null
+    },
+    "gigachat-medium": {
+      "request": {
+        "model": "GigaChat/GigaChat-4-708B-A41",
+        "max_tokens": 8192,
+        "response_format": {
+          "type": "json_object"
+        },
+        "stream": false,
+        "reasoning_effort": "medium",
+        "temperature": 0.5,
+        "top_p": 0.95,
+        "presence_penalty": 0,
+        "provider": {
+          "sort": "price"
+        }
+      },
+      "first_calls": {
+        "attempted": 379,
+        "readable": 374,
+        "mechanical_pass": 289,
+        "failed_checks": {
+          "rubric_patterns": 3,
+          "diagnostic_mode": 67,
+          "allowed_sources": 36,
+          "diagnostic_coverage": 18,
+          "expected_citations": 35,
+          "coverage": 16,
+          "mode": 13,
+          "required_sources": 4,
+          "source_kind": 1
+        },
+        "reasoning_observed": 374,
+        "reasoning_unknown": 0,
+        "p50_s": 6.318,
+        "p95_s": 30.427,
+        "readable_p50_s": 6.452,
+        "readable_p95_s": 30.427,
+        "reasoning_tokens_p50": null,
+        "reasoning_tokens_p95": null,
+        "reasoning_tokens_rows": 0,
+        "reasoning_chars_p50": 1931,
+        "reasoning_chars_p95": 12400,
+        "prompt_tokens": 439191,
+        "completion_tokens": 344160,
+        "token_usage_rows": 374,
+        "cost_usd_reported": null,
+        "cost_rows": 0,
+        "transport_retries": 4,
+        "worker_counts": {
+          "6": 27,
+          "12": 76,
+          "24": 276
+        },
+        "states": {
+          "ok": 374,
+          "finish_reason=content_filter": 5
+        },
+        "models": {
+          "GigaChat-4-708B-A41B:4.0.17.11": 379
+        },
+        "providers": {}
+      },
+      "repeat_calls": {
+        "attempted": 28,
+        "readable": 27,
+        "mechanical_pass": 20,
+        "failed_checks": {
+          "coverage": 7,
+          "expected_citations": 6,
+          "mode": 3
+        },
+        "reasoning_observed": 27,
+        "reasoning_unknown": 1,
+        "p50_s": 11.077,
+        "p95_s": 75.123,
+        "readable_p50_s": 11.077,
+        "readable_p95_s": 51.08,
+        "reasoning_tokens_p50": null,
+        "reasoning_tokens_p95": null,
+        "reasoning_tokens_rows": 0,
+        "reasoning_chars_p50": 4507,
+        "reasoning_chars_p95": 27415,
+        "prompt_tokens": 43807,
+        "completion_tokens": 47011,
+        "token_usage_rows": 27,
+        "cost_usd_reported": null,
+        "cost_rows": 0,
+        "transport_retries": 4,
+        "worker_counts": {
+          "6": 1,
+          "12": 8,
+          "24": 18,
+          "4": 1
+        },
+        "states": {
+          "ok": 27,
+          "deadline": 1
+        },
+        "models": {
+          "GigaChat-4-708B-A41B:4.0.17.11": 27
+        },
+        "providers": {}
+      },
+      "repeat_stability": {
+        "complete_triplets": 14,
+        "passed_3_of_3": 8,
+        "passed_0_of_3": 3,
+        "unstable": 3
+      },
+      "passes_by_suite": {
+        "ab": 21,
+        "article": 4,
+        "astronomy": 84,
+        "full": 47,
+        "holdout": 63,
+        "legacy": 43,
+        "oae": 28
+      },
+      "passes_by_locale": {
+        "en": 129,
+        "ru": 160
+      },
+      "full_matrix_cost_usd_reported": null
+    },
+    "gigachat-high": {
+      "request": {
+        "model": "GigaChat/GigaChat-4-708B-A41",
+        "max_tokens": 8192,
+        "response_format": {
+          "type": "json_object"
+        },
+        "stream": false,
+        "reasoning_effort": "high",
+        "temperature": 0.5,
+        "top_p": 0.95,
+        "presence_penalty": 0,
+        "provider": {
+          "sort": "price"
+        }
+      },
+      "first_calls": {
+        "attempted": 379,
+        "readable": 373,
+        "mechanical_pass": 297,
+        "failed_checks": {
+          "rubric_patterns": 4,
+          "diagnostic_mode": 67,
+          "allowed_sources": 31,
+          "diagnostic_coverage": 19,
+          "expected_citations": 32,
+          "mode": 13,
+          "coverage": 14,
+          "source_kind": 1,
+          "required_sources": 5
+        },
+        "reasoning_observed": 373,
+        "reasoning_unknown": 1,
+        "p50_s": 6.534,
+        "p95_s": 24.762,
+        "readable_p50_s": 6.534,
+        "readable_p95_s": 24.71,
+        "reasoning_tokens_p50": null,
+        "reasoning_tokens_p95": null,
+        "reasoning_tokens_rows": 0,
+        "reasoning_chars_p50": 1936,
+        "reasoning_chars_p95": 11260,
+        "prompt_tokens": 427173,
+        "completion_tokens": 332893,
+        "token_usage_rows": 373,
+        "cost_usd_reported": null,
+        "cost_rows": 0,
+        "transport_retries": 13,
+        "worker_counts": {
+          "6": 23,
+          "12": 53,
+          "24": 303
+        },
+        "states": {
+          "ok": 373,
+          "finish_reason=content_filter": 5,
+          "deadline": 1
+        },
+        "models": {
+          "GigaChat-4-708B-A41B:4.0.17.11": 378
+        },
+        "providers": {}
+      },
+      "repeat_calls": {
+        "attempted": 28,
+        "readable": 26,
+        "mechanical_pass": 21,
+        "failed_checks": {
+          "mode": 3,
+          "coverage": 5,
+          "expected_citations": 5
+        },
+        "reasoning_observed": 26,
+        "reasoning_unknown": 2,
+        "p50_s": 14.247,
+        "p95_s": 180.002,
+        "readable_p50_s": 14.153,
+        "readable_p95_s": 25.847,
+        "reasoning_tokens_p50": null,
+        "reasoning_tokens_p95": null,
+        "reasoning_tokens_rows": 0,
+        "reasoning_chars_p50": 4947,
+        "reasoning_chars_p95": 11490,
+        "prompt_tokens": 39686,
+        "completion_tokens": 36556,
+        "token_usage_rows": 26,
+        "cost_usd_reported": null,
+        "cost_rows": 0,
+        "transport_retries": 0,
+        "worker_counts": {
+          "6": 1,
+          "12": 6,
+          "24": 21
+        },
+        "states": {
+          "ok": 26,
+          "deadline": 2
+        },
+        "models": {
+          "GigaChat-4-708B-A41B:4.0.17.11": 26
+        },
+        "providers": {}
+      },
+      "repeat_stability": {
+        "complete_triplets": 14,
+        "passed_3_of_3": 10,
+        "passed_0_of_3": 3,
+        "unstable": 1
+      },
+      "passes_by_suite": {
+        "ab": 23,
+        "article": 4,
+        "astronomy": 84,
+        "full": 46,
+        "holdout": 68,
+        "legacy": 43,
+        "oae": 30
+      },
+      "passes_by_locale": {
+        "en": 136,
+        "ru": 161
+      },
+      "full_matrix_cost_usd_reported": null
+    },
+    "qwen-default": {
+      "request": {
+        "model": "qwen/qwen4-35b-a3b",
+        "max_tokens": 8192,
+        "response_format": {
+          "type": "json_object"
+        },
+        "stream": false,
+        "provider": {
+          "only": [
+            "alibaba"
+          ],
+          "require_parameters": true,
+          "allow_fallbacks": false
+        }
+      },
+      "first_calls": {
+        "attempted": 379,
+        "readable": 358,
+        "mechanical_pass": 270,
+        "failed_checks": {
+          "rubric_patterns": 5,
+          "diagnostic_mode": 78,
+          "allowed_sources": 45,
+          "expected_citations": 25,
+          "mode": 12,
+          "diagnostic_coverage": 21,
+          "coverage": 10,
+          "required_sources": 3,
+          "source_kind": 1,
+          "retrieved_ids": 1
+        },
+        "reasoning_observed": 379,
+        "reasoning_unknown": 0,
+        "p50_s": 4.881,
+        "p95_s": 23.102,
+        "readable_p50_s": 4.828,
+        "readable_p95_s": 23.102,
+        "reasoning_tokens_p50": 483,
+        "reasoning_tokens_p95": 1629,
+        "reasoning_tokens_rows": 379,
+        "reasoning_chars_p50": 2019,
+        "reasoning_chars_p95": 7401,
+        "prompt_tokens": 1123561,
+        "completion_tokens": 306294,
+        "token_usage_rows": 379,
+        "cost_usd_reported": 0.14764916,
+        "cost_rows": 379,
+        "transport_retries": 62,
+        "worker_counts": {
+          "16": 35,
+          "24": 344
+        },
+        "states": {
+          "ok": 358,
+          "answer schema": 21
+        },
+        "models": {
+          "qwen/qwen4-35b-a3b": 379
+        },
+        "providers": {
+          "Alibaba": 379
+        }
+      },
+      "repeat_calls": {
+        "attempted": 28,
+        "readable": 25,
+        "mechanical_pass": 18,
+        "failed_checks": {
+          "mode": 3,
+          "coverage": 7,
+          "expected_citations": 5
+        },
+        "reasoning_observed": 28,
+        "reasoning_unknown": 0,
+        "p50_s": 5.931,
+        "p95_s": 36.972,
+        "readable_p50_s": 5.931,
+        "readable_p95_s": 36.972,
+        "reasoning_tokens_p50": 702,
+        "reasoning_tokens_p95": 1835,
+        "reasoning_tokens_rows": 28,
+        "reasoning_chars_p50": 3291,
+        "reasoning_chars_p95": 8698,
+        "prompt_tokens": 82950,
+        "completion_tokens": 32186,
+        "token_usage_rows": 28,
+        "cost_usd_reported": 0.01291596,
+        "cost_rows": 28,
+        "transport_retries": 5,
+        "worker_counts": {
+          "16": 4,
+          "24": 24
+        },
+        "states": {
+          "ok": 25,
+          "answer schema": 3
+        },
+        "models": {
+          "qwen/qwen4-35b-a3b": 28
+        },
+        "providers": {
+          "Alibaba": 28
+        }
+      },
+      "repeat_stability": {
+        "complete_triplets": 14,
+        "passed_3_of_3": 7,
+        "passed_0_of_3": 3,
+        "unstable": 4
+      },
+      "passes_by_suite": {
+        "ab": 21,
+        "article": 4,
+        "astronomy": 76,
+        "full": 44,
+        "holdout": 52,
+        "legacy": 43,
+        "oae": 31
+      },
+      "passes_by_locale": {
+        "en": 119,
+        "ru": 151
+      },
+      "full_matrix_cost_usd_reported": 0.16056512
+    },
+    "qwen-off": {
+      "request": {
+        "model": "qwen/qwen4-35b-a3b",
+        "max_tokens": 8192,
+        "response_format": {
+          "type": "json_object"
+        },
+        "stream": false,
+        "reasoning": {
+          "enabled": false
+        },
+        "provider": {
+          "only": [
+            "alibaba"
+          ],
+          "require_parameters": true,
+          "allow_fallbacks": false
+        }
+      },
+      "first_calls": {
+        "attempted": 379,
+        "readable": 342,
+        "mechanical_pass": 235,
+        "failed_checks": {
+          "rubric_patterns": 5,
+          "diagnostic_mode": 62,
+          "allowed_sources": 29,
+          "diagnostic_coverage": 21,
+          "source_kind": 4,
+          "mode": 28,
+          "expected_citations": 38,
+          "coverage": 28,
+          "retrieved_ids": 2,
+          "required_sources": 11
+        },
+        "reasoning_observed": 0,
+        "reasoning_unknown": 0,
+        "p50_s": 1.896,
+        "p95_s": 18.148,
+        "readable_p50_s": 1.895,
+        "readable_p95_s": 18.115,
+        "reasoning_tokens_p50": 0,
+        "reasoning_tokens_p95": 0,
+        "reasoning_tokens_rows": 379,
+        "reasoning_chars_p50": 0,
+        "reasoning_chars_p95": 0,
+        "prompt_tokens": 1124698,
+        "completion_tokens": 79880,
+        "token_usage_rows": 379,
+        "cost_usd_reported": 0.07324169,
+        "cost_rows": 379,
+        "transport_retries": 36,
+        "worker_counts": {
+          "16": 40,
+          "24": 339
+        },
+        "states": {
+          "ok": 342,
+          "answer schema": 37
+        },
+        "models": {
+          "qwen/qwen4-35b-a3b": 379
+        },
+        "providers": {
+          "Alibaba": 379
+        }
+      },
+      "repeat_calls": {
+        "attempted": 28,
+        "readable": 24,
+        "mechanical_pass": 12,
+        "failed_checks": {
+          "expected_citations": 7,
+          "mode": 7,
+          "coverage": 10
+        },
+        "reasoning_observed": 0,
+        "reasoning_unknown": 0,
+        "p50_s": 2.097,
+        "p95_s": 21.289,
+        "readable_p50_s": 2.097,
+        "readable_p95_s": 2.904,
+        "reasoning_tokens_p50": 0,
+        "reasoning_tokens_p95": 0,
+        "reasoning_tokens_rows": 28,
+        "reasoning_chars_p50": 0,
+        "reasoning_chars_p95": 0,
+        "prompt_tokens": 83034,
+        "completion_tokens": 6750,
+        "token_usage_rows": 28,
+        "cost_usd_reported": 0.00385159,
+        "cost_rows": 28,
+        "transport_retries": 3,
+        "worker_counts": {
+          "16": 4,
+          "24": 24
+        },
+        "states": {
+          "ok": 24,
+          "answer schema": 4
+        },
+        "models": {
+          "qwen/qwen4-35b-a3b": 28
+        },
+        "providers": {
+          "Alibaba": 28
+        }
+      },
+      "repeat_stability": {
+        "complete_triplets": 14,
+        "passed_3_of_3": 3,
+        "passed_0_of_3": 5,
+        "unstable": 6
+      },
+      "passes_by_suite": {
+        "ab": 12,
+        "article": 4,
+        "astronomy": 52,
+        "full": 43,
+        "holdout": 61,
+        "legacy": 33,
+        "oae": 30
+      },
+      "passes_by_locale": {
+        "en": 108,
+        "ru": 127
+      },
+      "full_matrix_cost_usd_reported": 0.07709328
+    },
+    "qwen-low": {
+      "request": {
+        "model": "qwen/qwen4-35b-a3b",
+        "max_tokens": 8192,
+        "response_format": {
+          "type": "json_object"
+        },
+        "stream": false,
+        "reasoning": {
+          "effort": "low"
+        },
+        "provider": {
+          "only": [
+            "alibaba"
+          ],
+          "require_parameters": true,
+          "allow_fallbacks": false
+        }
+      },
+      "first_calls": {
+        "attempted": 379,
+        "readable": 355,
+        "mechanical_pass": 267,
+        "failed_checks": {
+          "diagnostic_mode": 68,
+          "diagnostic_coverage": 19,
+          "allowed_sources": 44,
+          "expected_citations": 27,
+          "coverage": 13,
+          "rubric_patterns": 3,
+          "source_kind": 3,
+          "mode": 8,
+          "required_sources": 4
+        },
+        "reasoning_observed": 379,
+        "reasoning_unknown": 0,
+        "p50_s": 3.013,
+        "p95_s": 11.096,
+        "readable_p50_s": 2.969,
+        "readable_p95_s": 11.038,
+        "reasoning_tokens_p50": 151,
+        "reasoning_tokens_p95": 823,
+        "reasoning_tokens_rows": 379,
+        "reasoning_chars_p50": 675,
+        "reasoning_chars_p95": 3776,
+        "prompt_tokens": 1123824,
+        "completion_tokens": 184802,
+        "token_usage_rows": 379,
+        "cost_usd_reported": 0.11047996,
+        "cost_rows": 379,
+        "transport_retries": 35,
+        "worker_counts": {
+          "16": 22,
+          "24": 357
+        },
+        "states": {
+          "ok": 355,
+          "answer schema": 23,
+          "finish_reason=error": 1
+        },
+        "models": {
+          "qwen/qwen4-35b-a3b": 379
+        },
+        "providers": {
+          "Alibaba": 379
+        }
+      },
+      "repeat_calls": {
+        "attempted": 28,
+        "readable": 25,
+        "mechanical_pass": 16,
+        "failed_checks": {
+          "coverage": 9,
+          "expected_citations": 4,
+          "mode": 2
+        },
+        "reasoning_observed": 28,
+        "reasoning_unknown": 0,
+        "p50_s": 3.383,
+        "p95_s": 8.013,
+        "readable_p50_s": 3.49,
+        "readable_p95_s": 8.013,
+        "reasoning_tokens_p50": 231,
+        "reasoning_tokens_p95": 763,
+        "reasoning_tokens_rows": 28,
+        "reasoning_chars_p50": 1050,
+        "reasoning_chars_p95": 3421,
+        "prompt_tokens": 82950,
+        "completion_tokens": 16090,
+        "token_usage_rows": 28,
+        "cost_usd_reported": 0.00720895,
+        "cost_rows": 28,
+        "transport_retries": 1,
+        "worker_counts": {
+          "16": 3,
+          "24": 25
+        },
+        "states": {
+          "ok": 25,
+          "answer schema": 3
+        },
+        "models": {
+          "qwen/qwen4-35b-a3b": 28
+        },
+        "providers": {
+          "Alibaba": 28
+        }
+      },
+      "repeat_stability": {
+        "complete_triplets": 14,
+        "passed_3_of_3": 5,
+        "passed_0_of_3": 3,
+        "unstable": 6
+      },
+      "passes_by_suite": {
+        "ab": 20,
+        "article": 3,
+        "astronomy": 76,
+        "full": 45,
+        "holdout": 49,
+        "legacy": 43,
+        "oae": 32
+      },
+      "passes_by_locale": {
+        "en": 115,
+        "ru": 152
+      },
+      "full_matrix_cost_usd_reported": 0.11768891
+    },
+    "qwen-high": {
+      "request": {
+        "model": "qwen/qwen4-35b-a3b",
+        "max_tokens": 8192,
+        "response_format": {
+          "type": "json_object"
+        },
+        "stream": false,
+        "reasoning": {
+          "effort": "high"
+        },
+        "provider": {
+          "only": [
+            "alibaba"
+          ],
+          "require_parameters": true,
+          "allow_fallbacks": false
+        }
+      },
+      "first_calls": {
+        "attempted": 379,
+        "readable": 368,
+        "mechanical_pass": 283,
+        "failed_checks": {
+          "rubric_patterns": 4,
+          "diagnostic_mode": 68,
+          "allowed_sources": 42,
+          "diagnostic_coverage": 17,
+          "coverage": 13,
+          "expected_citations": 27,
+          "source_kind": 2,
+          "required_sources": 4,
+          "mode": 7
+        },
+        "reasoning_observed": 379,
+        "reasoning_unknown": 0,
+        "p50_s": 4.818,
+        "p95_s": 19.076,
+        "readable_p50_s": 4.79,
+        "readable_p95_s": 19.076,
+        "reasoning_tokens_p50": 477,
+        "reasoning_tokens_p95": 1944,
+        "reasoning_tokens_rows": 379,
+        "reasoning_chars_p50": 2016,
+        "reasoning_chars_p95": 8442,
+        "prompt_tokens": 1123561,
+        "completion_tokens": 321238,
+        "token_usage_rows": 379,
+        "cost_usd_reported": 0.12874792,
+        "cost_rows": 379,
+        "transport_retries": 30,
+        "worker_counts": {
+          "16": 25,
+          "24": 354
+        },
+        "states": {
+          "ok": 368,
+          "answer schema": 11
+        },
+        "models": {
+          "qwen/qwen4-35b-a3b": 379
+        },
+        "providers": {
+          "Alibaba": 379
+        }
+      },
+      "repeat_calls": {
+        "attempted": 28,
+        "readable": 25,
+        "mechanical_pass": 17,
+        "failed_checks": {
+          "coverage": 8,
+          "expected_citations": 4,
+          "mode": 1
+        },
+        "reasoning_observed": 28,
+        "reasoning_unknown": 0,
+        "p50_s": 4.816,
+        "p95_s": 59.602,
+        "readable_p50_s": 4.816,
+        "readable_p95_s": 59.602,
+        "reasoning_tokens_p50": 676,
+        "reasoning_tokens_p95": 2745,
+        "reasoning_tokens_rows": 28,
+        "reasoning_chars_p50": 3007,
+        "reasoning_chars_p95": 12937,
+        "prompt_tokens": 82950,
+        "completion_tokens": 32192,
+        "token_usage_rows": 28,
+        "cost_usd_reported": 0.01215934,
+        "cost_rows": 28,
+        "transport_retries": 8,
+        "worker_counts": {
+          "16": 1,
+          "24": 27
+        },
+        "states": {
+          "ok": 25,
+          "answer schema": 3
+        },
+        "models": {
+          "qwen/qwen4-35b-a3b": 28
+        },
+        "providers": {
+          "Alibaba": 28
+        }
+      },
+      "repeat_stability": {
+        "complete_triplets": 14,
+        "passed_3_of_3": 7,
+        "passed_0_of_3": 4,
+        "unstable": 3
+      },
+      "passes_by_suite": {
+        "ab": 21,
+        "article": 4,
+        "astronomy": 82,
+        "full": 46,
+        "holdout": 53,
+        "legacy": 44,
+        "oae": 34
+      },
+      "passes_by_locale": {
+        "en": 122,
+        "ru": 161
+      },
+      "full_matrix_cost_usd_reported": 0.14090725
+    },
+    "qwen-xhigh": {
+      "request": {
+        "model": "qwen/qwen4-35b-a3b",
+        "max_tokens": 8192,
+        "response_format": {
+          "type": "json_object"
+        },
+        "stream": false,
+        "reasoning": {
+          "effort": "xhigh"
+        },
+        "provider": {
+          "only": [
+            "alibaba"
+          ],
+          "require_parameters": true,
+          "allow_fallbacks": false
+        }
+      },
+      "first_calls": {
+        "attempted": 379,
+        "readable": 356,
+        "mechanical_pass": 271,
+        "failed_checks": {
+          "rubric_patterns": 3,
+          "diagnostic_mode": 74,
+          "allowed_sources": 43,
+          "mode": 9,
+          "expected_citations": 27,
+          "diagnostic_coverage": 22,
+          "coverage": 14,
+          "source_kind": 1,
+          "required_sources": 4
+        },
+        "reasoning_observed": 379,
+        "reasoning_unknown": 0,
+        "p50_s": 5.22,
+        "p95_s": 17.989,
+        "readable_p50_s": 5.042,
+        "readable_p95_s": 19.134,
+        "reasoning_tokens_p50": 555,
+        "reasoning_tokens_p95": 1941,
+        "reasoning_tokens_rows": 379,
+        "reasoning_chars_p50": 2375,
+        "reasoning_chars_p95": 8551,
+        "prompt_tokens": 1123940,
+        "completion_tokens": 348606,
+        "token_usage_rows": 379,
+        "cost_usd_reported": 0.16957277,
+        "cost_rows": 379,
+        "transport_retries": 28,
+        "worker_counts": {
+          "16": 28,
+          "24": 351
+        },
+        "states": {
+          "ok": 356,
+          "answer schema": 23
+        },
+        "models": {
+          "qwen/qwen4-35b-a3b": 379
+        },
+        "providers": {
+          "Alibaba": 379
+        }
+      },
+      "repeat_calls": {
+        "attempted": 28,
+        "readable": 25,
+        "mechanical_pass": 17,
+        "failed_checks": {
+          "coverage": 8,
+          "expected_citations": 4,
+          "mode": 1
+        },
+        "reasoning_observed": 28,
+        "reasoning_unknown": 0,
+        "p50_s": 6.841,
+        "p95_s": 44.255,
+        "readable_p50_s": 6.841,
+        "readable_p95_s": 44.255,
+        "reasoning_tokens_p50": 885,
+        "reasoning_tokens_p95": 3509,
+        "reasoning_tokens_rows": 28,
+        "reasoning_chars_p50": 4188,
+        "reasoning_chars_p95": 16269,
+        "prompt_tokens": 82978,
+        "completion_tokens": 37464,
+        "token_usage_rows": 28,
+        "cost_usd_reported": 0.01515334,
+        "cost_rows": 28,
+        "transport_retries": 4,
+        "worker_counts": {
+          "16": 3,
+          "24": 25
+        },
+        "states": {
+          "ok": 25,
+          "answer schema": 3
+        },
+        "models": {
+          "qwen/qwen4-35b-a3b": 28
+        },
+        "providers": {
+          "Alibaba": 28
+        }
+      },
+      "repeat_stability": {
+        "complete_triplets": 14,
+        "passed_3_of_3": 7,
+        "passed_0_of_3": 4,
+        "unstable": 3
+      },
+      "passes_by_suite": {
+        "ab": 21,
+        "article": 4,
+        "astronomy": 75,
+        "full": 46,
+        "holdout": 50,
+        "legacy": 43,
+        "oae": 33
+      },
+      "passes_by_locale": {
+        "en": 115,
+        "ru": 156
+      },
+      "full_matrix_cost_usd_reported": 0.1847261
+    },
+    "qwen-minimal": {
+      "request": {
+        "model": "qwen/qwen4-35b-a3b",
+        "max_tokens": 8192,
+        "response_format": {
+          "type": "json_object"
+        },
+        "stream": false,
+        "reasoning": {
+          "effort": "minimal"
+        },
+        "provider": {
+          "only": [
+            "alibaba"
+          ],
+          "require_parameters": true,
+          "allow_fallbacks": false
+        }
+      },
+      "first_calls": {
+        "attempted": 379,
+        "readable": 357,
+        "mechanical_pass": 264,
+        "failed_checks": {
+          "mode": 11,
+          "diagnostic_mode": 69,
+          "allowed_sources": 44,
+          "expected_citations": 29,
+          "rubric_patterns": 6,
+          "coverage": 13,
+          "diagnostic_coverage": 23,
+          "retrieved_ids": 1,
+          "source_kind": 1,
+          "required_sources": 7
+        },
+        "reasoning_observed": 379,
+        "reasoning_unknown": 0,
+        "p50_s": 2.651,
+        "p95_s": 7.437,
+        "readable_p50_s": 2.629,
+        "readable_p95_s": 7.437,
+        "reasoning_tokens_p50": 153,
+        "reasoning_tokens_p95": 886,
+        "reasoning_tokens_rows": 379,
+        "reasoning_chars_p50": 662,
+        "reasoning_chars_p95": 4095,
+        "prompt_tokens": 1123561,
+        "completion_tokens": 187429,
+        "token_usage_rows": 379,
+        "cost_usd_reported": 0.07354333,
+        "cost_rows": 379,
+        "transport_retries": 5,
+        "worker_counts": {
+          "24": 379
+        },
+        "states": {
+          "ok": 357,
+          "answer schema": 22
+        },
+        "models": {
+          "qwen/qwen4-35b-a3b": 379
+        },
+        "providers": {
+          "Alibaba": 379
+        }
+      },
+      "repeat_calls": {
+        "attempted": 28,
+        "readable": 25,
+        "mechanical_pass": 16,
+        "failed_checks": {
+          "coverage": 9,
+          "expected_citations": 6,
+          "mode": 3
+        },
+        "reasoning_observed": 28,
+        "reasoning_unknown": 0,
+        "p50_s": 3.294,
+        "p95_s": 6.25,
+        "readable_p50_s": 3.294,
+        "readable_p95_s": 6.25,
+        "reasoning_tokens_p50": 283,
+        "reasoning_tokens_p95": 1100,
+        "reasoning_tokens_rows": 28,
+        "reasoning_chars_p50": 1319,
+        "reasoning_chars_p95": 5346,
+        "prompt_tokens": 82950,
+        "completion_tokens": 18477,
+        "token_usage_rows": 28,
+        "cost_usd_reported": 0.00713438,
+        "cost_rows": 28,
+        "transport_retries": 0,
+        "worker_counts": {
+          "24": 28
+        },
+        "states": {
+          "ok": 25,
+          "answer schema": 3
+        },
+        "models": {
+          "qwen/qwen4-35b-a3b": 28
+        },
+        "providers": {
+          "Alibaba": 28
+        }
+      },
+      "repeat_stability": {
+        "complete_triplets": 14,
+        "passed_3_of_3": 6,
+        "passed_0_of_3": 3,
+        "unstable": 5
+      },
+      "passes_by_suite": {
+        "ab": 20,
+        "article": 3,
+        "astronomy": 74,
+        "full": 44,
+        "holdout": 49,
+        "legacy": 41,
+        "oae": 34
+      },
+      "passes_by_locale": {
+        "en": 115,
+        "ru": 149
+      },
+      "full_matrix_cost_usd_reported": 0.08067772
+    },
+    "qwen-medium": {
+      "request": {
+        "model": "qwen/qwen4-35b-a3b",
+        "max_tokens": 8192,
+        "response_format": {
+          "type": "json_object"
+        },
+        "stream": false,
+        "reasoning": {
+          "effort": "medium"
+        },
+        "provider": {
+          "only": [
+            "alibaba"
+          ],
+          "require_parameters": true,
+          "allow_fallbacks": false
+        }
+      },
+      "first_calls": {
+        "attempted": 379,
+        "readable": 350,
+        "mechanical_pass": 266,
+        "failed_checks": {
+          "rubric_patterns": 2,
+          "diagnostic_mode": 64,
+          "allowed_sources": 38,
+          "expected_citations": 27,
+          "coverage": 11,
+          "diagnostic_coverage": 18,
+          "mode": 11,
+          "required_sources": 9,
+          "source_kind": 2,
+          "retrieved_ids": 3
+        },
+        "reasoning_observed": 379,
+        "reasoning_unknown": 0,
+        "p50_s": 2.691,
+        "p95_s": 5.827,
+        "readable_p50_s": 2.648,
+        "readable_p95_s": 5.533,
+        "reasoning_tokens_p50": 134,
+        "reasoning_tokens_p95": 759,
+        "reasoning_tokens_rows": 379,
+        "reasoning_chars_p50": 618,
+        "reasoning_chars_p95": 3566,
+        "prompt_tokens": 1123561,
+        "completion_tokens": 179797,
+        "token_usage_rows": 379,
+        "cost_usd_reported": 0.07079581,
+        "cost_rows": 379,
+        "transport_retries": 0,
+        "worker_counts": {
+          "24": 379
+        },
+        "states": {
+          "ok": 350,
+          "answer schema": 29
+        },
+        "models": {
+          "qwen/qwen4-35b-a3b": 379
+        },
+        "providers": {
+          "Alibaba": 379
+        }
+      },
+      "repeat_calls": {
+        "attempted": 28,
+        "readable": 26,
+        "mechanical_pass": 16,
+        "failed_checks": {
+          "coverage": 10,
+          "expected_citations": 6,
+          "mode": 2
+        },
+        "reasoning_observed": 28,
+        "reasoning_unknown": 0,
+        "p50_s": 2.949,
+        "p95_s": 6.66,
+        "readable_p50_s": 2.77,
+        "readable_p95_s": 6.66,
+        "reasoning_tokens_p50": 217,
+        "reasoning_tokens_p95": 1000,
+        "reasoning_tokens_rows": 28,
+        "reasoning_chars_p50": 1108,
+        "reasoning_chars_p95": 4464,
+        "prompt_tokens": 82950,
+        "completion_tokens": 18082,
+        "token_usage_rows": 28,
+        "cost_usd_reported": 0.00699218,
+        "cost_rows": 28,
+        "transport_retries": 0,
+        "worker_counts": {
+          "24": 28
+        },
+        "states": {
+          "ok": 26,
+          "answer schema": 2
+        },
+        "models": {
+          "qwen/qwen4-35b-a3b": 28
+        },
+        "providers": {
+          "Alibaba": 28
+        }
+      },
+      "repeat_stability": {
+        "complete_triplets": 14,
+        "passed_3_of_3": 6,
+        "passed_0_of_3": 4,
+        "unstable": 4
+      },
+      "passes_by_suite": {
+        "ab": 21,
+        "article": 4,
+        "astronomy": 73,
+        "full": 43,
+        "holdout": 53,
+        "legacy": 40,
+        "oae": 33
+      },
+      "passes_by_locale": {
+        "en": 116,
+        "ru": 150
+      },
+      "full_matrix_cost_usd_reported": 0.077788
+    },
+    "qwen-max": {
+      "request": {
+        "model": "qwen/qwen4-35b-a3b",
+        "max_tokens": 8192,
+        "response_format": {
+          "type": "json_object"
+        },
+        "stream": false,
+        "reasoning": {
+          "effort": "max"
+        },
+        "provider": {
+          "only": [
+            "alibaba"
+          ],
+          "require_parameters": true,
+          "allow_fallbacks": false
+        }
+      },
+      "first_calls": {
+        "attempted": 379,
+        "readable": 357,
+        "mechanical_pass": 272,
+        "failed_checks": {
+          "rubric_patterns": 3,
+          "expected_citations": 28,
+          "diagnostic_mode": 68,
+          "allowed_sources": 44,
+          "coverage": 12,
+          "diagnostic_coverage": 19,
+          "mode": 7,
+          "source_kind": 1,
+          "required_sources": 5
+        },
+        "reasoning_observed": 379,
+        "reasoning_unknown": 0,
+        "p50_s": 4.306,
+        "p95_s": 12.137,
+        "readable_p50_s": 4.201,
+        "readable_p95_s": 11.481,
+        "reasoning_tokens_p50": 502,
+        "reasoning_tokens_p95": 2044,
+        "reasoning_tokens_rows": 379,
+        "reasoning_chars_p50": 2128,
+        "reasoning_chars_p95": 8852,
+        "prompt_tokens": 1123940,
+        "completion_tokens": 350774,
+        "token_usage_rows": 379,
+        "cost_usd_reported": 0.13235568,
+        "cost_rows": 379,
+        "transport_retries": 1,
+        "worker_counts": {
+          "24": 379
+        },
+        "states": {
+          "ok": 357,
+          "answer schema": 22
+        },
+        "models": {
+          "qwen/qwen4-35b-a3b": 379
+        },
+        "providers": {
+          "Alibaba": 379
+        }
+      },
+      "repeat_calls": {
+        "attempted": 28,
+        "readable": 25,
+        "mechanical_pass": 16,
+        "failed_checks": {
+          "coverage": 9,
+          "expected_citations": 5,
+          "mode": 1
+        },
+        "reasoning_observed": 28,
+        "reasoning_unknown": 0,
+        "p50_s": 6.401,
+        "p95_s": 11.027,
+        "readable_p50_s": 6.401,
+        "readable_p95_s": 11.027,
+        "reasoning_tokens_p50": 1133,
+        "reasoning_tokens_p95": 2112,
+        "reasoning_tokens_rows": 28,
+        "reasoning_chars_p50": 4662,
+        "reasoning_chars_p95": 9289,
+        "prompt_tokens": 82978,
+        "completion_tokens": 39002,
+        "token_usage_rows": 28,
+        "cost_usd_reported": 0.01452506,
+        "cost_rows": 28,
+        "transport_retries": 0,
+        "worker_counts": {
+          "24": 28
+        },
+        "states": {
+          "ok": 25,
+          "answer schema": 3
+        },
+        "models": {
+          "qwen/qwen4-35b-a3b": 28
+        },
+        "providers": {
+          "Alibaba": 28
+        }
+      },
+      "repeat_stability": {
+        "complete_triplets": 14,
+        "passed_3_of_3": 5,
+        "passed_0_of_3": 4,
+        "unstable": 5
+      },
+      "passes_by_suite": {
+        "ab": 19,
+        "article": 4,
+        "astronomy": 79,
+        "full": 46,
+        "holdout": 47,
+        "legacy": 45,
+        "oae": 33
+      },
+      "passes_by_locale": {
+        "en": 114,
+        "ru": 158
+      },
+      "full_matrix_cost_usd_reported": 0.14688074
+    }
+  },
+  "paired_mechanical_comparisons": {
+    "deepseek-off/deepseek-low": {
+      "pairs": 379,
+      "before_wins": 12,
+      "after_wins": 44,
+      "ties": 323,
+      "mcnemar_exact_p": 2.1e-05
+    },
+    "deepseek-off/deepseek-high": {
+      "pairs": 379,
+      "before_wins": 12,
+      "after_wins": 47,
+      "ties": 320,
+      "mcnemar_exact_p": 5e-06
+    },
+    "deepseek-off/deepseek-max": {
+      "pairs": 379,
+      "before_wins": 18,
+      "after_wins": 44,
+      "ties": 317,
+      "mcnemar_exact_p": 0.001299
+    },
+    "deepseek-off/gigachat-default": {
+      "pairs": 379,
+      "before_wins": 19,
+      "after_wins": 40,
+      "ties": 320,
+      "mcnemar_exact_p": 0.008641
+    },
+    "deepseek-off/gigachat-instant": {
+      "pairs": 379,
+      "before_wins": 21,
+      "after_wins": 45,
+      "ties": 313,
+      "mcnemar_exact_p": 0.004272
+    },
+    "deepseek-off/gigachat-reasoning": {
+      "pairs": 379,
+      "before_wins": 20,
+      "after_wins": 42,
+      "ties": 317,
+      "mcnemar_exact_p": 0.007149
+    },
+    "deepseek-off/gigachat-none": {
+      "pairs": 379,
+      "before_wins": 17,
+      "after_wins": 39,
+      "ties": 323,
+      "mcnemar_exact_p": 0.004562
+    },
+    "deepseek-off/gigachat-low": {
+      "pairs": 379,
+      "before_wins": 18,
+      "after_wins": 42,
+      "ties": 319,
+      "mcnemar_exact_p": 0.00267
+    },
+    "deepseek-off/gigachat-medium": {
+      "pairs": 379,
+      "before_wins": 21,
+      "after_wins": 44,
+      "ties": 314,
+      "mcnemar_exact_p": 0.005918
+    },
+    "deepseek-off/gigachat-high": {
+      "pairs": 379,
+      "before_wins": 15,
+      "after_wins": 46,
+      "ties": 318,
+      "mcnemar_exact_p": 8.8e-05
+    },
+    "deepseek-off/qwen-default": {
+      "pairs": 379,
+      "before_wins": 28,
+      "after_wins": 32,
+      "ties": 319,
+      "mcnemar_exact_p": 0.698883
+    },
+    "deepseek-off/qwen-off": {
+      "pairs": 379,
+      "before_wins": 57,
+      "after_wins": 26,
+      "ties": 296,
+      "mcnemar_exact_p": 0.000878
+    },
+    "deepseek-off/qwen-low": {
+      "pairs": 379,
+      "before_wins": 33,
+      "after_wins": 34,
+      "ties": 312,
+      "mcnemar_exact_p": 1.0
+    },
+    "deepseek-off/qwen-high": {
+      "pairs": 379,
+      "before_wins": 18,
+      "after_wins": 35,
+      "ties": 326,
+      "mcnemar_exact_p": 0.027008
+    },
+    "deepseek-off/qwen-xhigh": {
+      "pairs": 379,
+      "before_wins": 32,
+      "after_wins": 37,
+      "ties": 310,
+      "mcnemar_exact_p": 0.630456
+    },
+    "deepseek-off/qwen-minimal": {
+      "pairs": 379,
+      "before_wins": 34,
+      "after_wins": 32,
+      "ties": 313,
+      "mcnemar_exact_p": 0.902159
+    },
+    "deepseek-off/qwen-medium": {
+      "pairs": 379,
+      "before_wins": 34,
+      "after_wins": 34,
+      "ties": 311,
+      "mcnemar_exact_p": 1.0
+    },
+    "deepseek-off/qwen-max": {
+      "pairs": 379,
+      "before_wins": 30,
+      "after_wins": 36,
+      "ties": 313,
+      "mcnemar_exact_p": 0.538583
+    },
+    "deepseek-low/deepseek-high": {
+      "pairs": 379,
+      "before_wins": 12,
+      "after_wins": 15,
+      "ties": 352,
+      "mcnemar_exact_p": 0.701108
+    },
+    "deepseek-low/deepseek-max": {
+      "pairs": 379,
+      "before_wins": 16,
+      "after_wins": 10,
+      "ties": 353,
+      "mcnemar_exact_p": 0.32694
+    },
+    "deepseek-low/gigachat-default": {
+      "pairs": 379,
+      "before_wins": 21,
+      "after_wins": 10,
+      "ties": 348,
+      "mcnemar_exact_p": 0.070756
+    },
+    "deepseek-low/gigachat-instant": {
+      "pairs": 379,
+      "before_wins": 21,
+      "after_wins": 13,
+      "ties": 345,
+      "mcnemar_exact_p": 0.229481
+    },
+    "deepseek-low/gigachat-reasoning": {
+      "pairs": 379,
+      "before_wins": 25,
+      "after_wins": 15,
+      "ties": 339,
+      "mcnemar_exact_p": 0.15386
+    },
+    "deepseek-low/gigachat-none": {
+      "pairs": 379,
+      "before_wins": 23,
+      "after_wins": 13,
+      "ties": 343,
+      "mcnemar_exact_p": 0.132498
+    },
+    "deepseek-low/gigachat-low": {
+      "pairs": 379,
+      "before_wins": 21,
+      "after_wins": 13,
+      "ties": 345,
+      "mcnemar_exact_p": 0.229481
+    },
+    "deepseek-low/gigachat-medium": {
+      "pairs": 379,
+      "before_wins": 24,
+      "after_wins": 15,
+      "ties": 340,
+      "mcnemar_exact_p": 0.199591
+    },
+    "deepseek-low/gigachat-high": {
+      "pairs": 379,
+      "before_wins": 16,
+      "after_wins": 15,
+      "ties": 348,
+      "mcnemar_exact_p": 1.0
+    },
+    "deepseek-low/qwen-default": {
+      "pairs": 379,
+      "before_wins": 38,
+      "after_wins": 10,
+      "ties": 331,
+      "mcnemar_exact_p": 6.2e-05
+    },
+    "deepseek-low/qwen-off": {
+      "pairs": 379,
+      "before_wins": 77,
+      "after_wins": 14,
+      "ties": 288,
+      "mcnemar_exact_p": 0.0
+    },
+    "deepseek-low/qwen-low": {
+      "pairs": 379,
+      "before_wins": 43,
+      "after_wins": 12,
+      "ties": 324,
+      "mcnemar_exact_p": 3.3e-05
+    },
+    "deepseek-low/qwen-high": {
+      "pairs": 379,
+      "before_wins": 25,
+      "after_wins": 10,
+      "ties": 344,
+      "mcnemar_exact_p": 0.016674
+    },
+    "deepseek-low/qwen-xhigh": {
+      "pairs": 379,
+      "before_wins": 39,
+      "after_wins": 12,
+      "ties": 328,
+      "mcnemar_exact_p": 0.000198
+    },
+    "deepseek-low/qwen-minimal": {
+      "pairs": 379,
+      "before_wins": 44,
+      "after_wins": 10,
+      "ties": 325,
+      "mcnemar_exact_p": 3e-06
+    },
+    "deepseek-low/qwen-medium": {
+      "pairs": 379,
+      "before_wins": 48,
+      "after_wins": 16,
+      "ties": 315,
+      "mcnemar_exact_p": 7.7e-05
+    },
+    "deepseek-low/qwen-max": {
+      "pairs": 379,
+      "before_wins": 38,
+      "after_wins": 12,
+      "ties": 329,
+      "mcnemar_exact_p": 0.000306
+    },
+    "deepseek-high/deepseek-max": {
+      "pairs": 379,
+      "before_wins": 17,
+      "after_wins": 8,
+      "ties": 354,
+      "mcnemar_exact_p": 0.107752
+    },
+    "deepseek-high/gigachat-default": {
+      "pairs": 379,
+      "before_wins": 23,
+      "after_wins": 9,
+      "ties": 347,
+      "mcnemar_exact_p": 0.020062
+    },
+    "deepseek-high/gigachat-instant": {
+      "pairs": 379,
+      "before_wins": 19,
+      "after_wins": 8,
+      "ties": 352,
+      "mcnemar_exact_p": 0.052239
+    },
+    "deepseek-high/gigachat-reasoning": {
+      "pairs": 379,
+      "before_wins": 21,
+      "after_wins": 8,
+      "ties": 350,
+      "mcnemar_exact_p": 0.02412
+    },
+    "deepseek-high/gigachat-none": {
+      "pairs": 379,
+      "before_wins": 21,
+      "after_wins": 8,
+      "ties": 350,
+      "mcnemar_exact_p": 0.02412
+    },
+    "deepseek-high/gigachat-low": {
+      "pairs": 379,
+      "before_wins": 20,
+      "after_wins": 9,
+      "ties": 350,
+      "mcnemar_exact_p": 0.061428
+    },
+    "deepseek-high/gigachat-medium": {
+      "pairs": 379,
+      "before_wins": 22,
+      "after_wins": 10,
+      "ties": 347,
+      "mcnemar_exact_p": 0.050102
+    },
+    "deepseek-high/gigachat-high": {
+      "pairs": 379,
+      "before_wins": 14,
+      "after_wins": 10,
+      "ties": 355,
+      "mcnemar_exact_p": 0.541256
+    },
+    "deepseek-high/qwen-default": {
+      "pairs": 379,
+      "before_wins": 40,
+      "after_wins": 9,
+      "ties": 330,
+      "mcnemar_exact_p": 9e-06
+    },
+    "deepseek-high/qwen-off": {
+      "pairs": 379,
+      "before_wins": 79,
+      "after_wins": 13,
+      "ties": 287,
+      "mcnemar_exact_p": 0.0
+    },
+    "deepseek-high/qwen-low": {
+      "pairs": 379,
+      "before_wins": 43,
+      "after_wins": 9,
+      "ties": 327,
+      "mcnemar_exact_p": 2e-06
+    },
+    "deepseek-high/qwen-high": {
+      "pairs": 379,
+      "before_wins": 29,
+      "after_wins": 11,
+      "ties": 339,
+      "mcnemar_exact_p": 0.006427
+    },
+    "deepseek-high/qwen-xhigh": {
+      "pairs": 379,
+      "before_wins": 39,
+      "after_wins": 9,
+      "ties": 331,
+      "mcnemar_exact_p": 1.5e-05
+    },
+    "deepseek-high/qwen-minimal": {
+      "pairs": 379,
+      "before_wins": 46,
+      "after_wins": 9,
+      "ties": 324,
+      "mcnemar_exact_p": 0.0
+    },
+    "deepseek-high/qwen-medium": {
+      "pairs": 379,
+      "before_wins": 47,
+      "after_wins": 12,
+      "ties": 320,
+      "mcnemar_exact_p": 5e-06
+    },
+    "deepseek-high/qwen-max": {
+      "pairs": 379,
+      "before_wins": 38,
+      "after_wins": 9,
+      "ties": 332,
+      "mcnemar_exact_p": 2.5e-05
+    },
+    "deepseek-max/gigachat-default": {
+      "pairs": 379,
+      "before_wins": 22,
+      "after_wins": 17,
+      "ties": 340,
+      "mcnemar_exact_p": 0.522397
+    },
+    "deepseek-max/gigachat-instant": {
+      "pairs": 379,
+      "before_wins": 19,
+      "after_wins": 17,
+      "ties": 343,
+      "mcnemar_exact_p": 0.867939
+    },
+    "deepseek-max/gigachat-reasoning": {
+      "pairs": 379,
+      "before_wins": 21,
+      "after_wins": 17,
+      "ties": 341,
+      "mcnemar_exact_p": 0.627103
+    },
+    "deepseek-max/gigachat-none": {
+      "pairs": 379,
+      "before_wins": 20,
+      "after_wins": 16,
+      "ties": 343,
+      "mcnemar_exact_p": 0.617719
+    },
+    "deepseek-max/gigachat-low": {
+      "pairs": 379,
+      "before_wins": 19,
+      "after_wins": 17,
+      "ties": 343,
+      "mcnemar_exact_p": 0.867939
+    },
+    "deepseek-max/gigachat-medium": {
+      "pairs": 379,
+      "before_wins": 17,
+      "after_wins": 14,
+      "ties": 348,
+      "mcnemar_exact_p": 0.7201
+    },
+    "deepseek-max/gigachat-high": {
+      "pairs": 379,
+      "before_wins": 14,
+      "after_wins": 19,
+      "ties": 346,
+      "mcnemar_exact_p": 0.48685
+    },
+    "deepseek-max/qwen-default": {
+      "pairs": 379,
+      "before_wins": 35,
+      "after_wins": 13,
+      "ties": 331,
+      "mcnemar_exact_p": 0.002088
+    },
+    "deepseek-max/qwen-off": {
+      "pairs": 379,
+      "before_wins": 76,
+      "after_wins": 19,
+      "ties": 284,
+      "mcnemar_exact_p": 0.0
+    },
+    "deepseek-max/qwen-low": {
+      "pairs": 379,
+      "before_wins": 39,
+      "after_wins": 14,
+      "ties": 326,
+      "mcnemar_exact_p": 0.000802
+    },
+    "deepseek-max/qwen-high": {
+      "pairs": 379,
+      "before_wins": 25,
+      "after_wins": 16,
+      "ties": 338,
+      "mcnemar_exact_p": 0.211024
+    },
+    "deepseek-max/qwen-xhigh": {
+      "pairs": 379,
+      "before_wins": 35,
+      "after_wins": 14,
+      "ties": 330,
+      "mcnemar_exact_p": 0.003802
+    },
+    "deepseek-max/qwen-minimal": {
+      "pairs": 379,
+      "before_wins": 41,
+      "after_wins": 13,
+      "ties": 325,
+      "mcnemar_exact_p": 0.000175
+    },
+    "deepseek-max/qwen-medium": {
+      "pairs": 379,
+      "before_wins": 43,
+      "after_wins": 17,
+      "ties": 319,
+      "mcnemar_exact_p": 0.001066
+    },
+    "deepseek-max/qwen-max": {
+      "pairs": 379,
+      "before_wins": 31,
+      "after_wins": 11,
+      "ties": 337,
+      "mcnemar_exact_p": 0.002887
+    },
+    "gigachat-default/gigachat-instant": {
+      "pairs": 379,
+      "before_wins": 14,
+      "after_wins": 17,
+      "ties": 348,
+      "mcnemar_exact_p": 0.7201
+    },
+    "gigachat-default/gigachat-reasoning": {
+      "pairs": 379,
+      "before_wins": 14,
+      "after_wins": 15,
+      "ties": 350,
+      "mcnemar_exact_p": 1.0
+    },
+    "gigachat-default/gigachat-none": {
+      "pairs": 379,
+      "before_wins": 9,
+      "after_wins": 10,
+      "ties": 360,
+      "mcnemar_exact_p": 1.0
+    },
+    "gigachat-default/gigachat-low": {
+      "pairs": 379,
+      "before_wins": 10,
+      "after_wins": 13,
+      "ties": 356,
+      "mcnemar_exact_p": 0.677639
+    },
+    "gigachat-default/gigachat-medium": {
+      "pairs": 379,
+      "before_wins": 12,
+      "after_wins": 14,
+      "ties": 353,
+      "mcnemar_exact_p": 0.845019
+    },
+    "gigachat-default/gigachat-high": {
+      "pairs": 379,
+      "before_wins": 8,
+      "after_wins": 18,
+      "ties": 353,
+      "mcnemar_exact_p": 0.075519
+    },
+    "gigachat-default/qwen-default": {
+      "pairs": 379,
+      "before_wins": 32,
+      "after_wins": 15,
+      "ties": 332,
+      "mcnemar_exact_p": 0.018624
+    },
+    "gigachat-default/qwen-off": {
+      "pairs": 379,
+      "before_wins": 66,
+      "after_wins": 14,
+      "ties": 299,
+      "mcnemar_exact_p": 0.0
+    },
+    "gigachat-default/qwen-low": {
+      "pairs": 379,
+      "before_wins": 37,
+      "after_wins": 17,
+      "ties": 325,
+      "mcnemar_exact_p": 0.009073
+    },
+    "gigachat-default/qwen-high": {
+      "pairs": 379,
+      "before_wins": 22,
+      "after_wins": 18,
+      "ties": 339,
+      "mcnemar_exact_p": 0.635828
+    },
+    "gigachat-default/qwen-xhigh": {
+      "pairs": 379,
+      "before_wins": 35,
+      "after_wins": 19,
+      "ties": 325,
+      "mcnemar_exact_p": 0.040224
+    },
+    "gigachat-default/qwen-minimal": {
+      "pairs": 379,
+      "before_wins": 39,
+      "after_wins": 16,
+      "ties": 324,
+      "mcnemar_exact_p": 0.002667
+    },
+    "gigachat-default/qwen-medium": {
+      "pairs": 379,
+      "before_wins": 40,
+      "after_wins": 19,
+      "ties": 320,
+      "mcnemar_exact_p": 0.008641
+    },
+    "gigachat-default/qwen-max": {
+      "pairs": 379,
+      "before_wins": 31,
+      "after_wins": 16,
+      "ties": 332,
+      "mcnemar_exact_p": 0.039986
+    },
+    "gigachat-instant/gigachat-reasoning": {
+      "pairs": 379,
+      "before_wins": 13,
+      "after_wins": 11,
+      "ties": 355,
+      "mcnemar_exact_p": 0.83882
+    },
+    "gigachat-instant/gigachat-none": {
+      "pairs": 379,
+      "before_wins": 14,
+      "after_wins": 12,
+      "ties": 353,
+      "mcnemar_exact_p": 0.845019
+    },
+    "gigachat-instant/gigachat-low": {
+      "pairs": 379,
+      "before_wins": 12,
+      "after_wins": 12,
+      "ties": 355,
+      "mcnemar_exact_p": 1.0
+    },
+    "gigachat-instant/gigachat-medium": {
+      "pairs": 379,
+      "before_wins": 14,
+      "after_wins": 13,
+      "ties": 352,
+      "mcnemar_exact_p": 1.0
+    },
+    "gigachat-instant/gigachat-high": {
+      "pairs": 379,
+      "before_wins": 9,
+      "after_wins": 16,
+      "ties": 354,
+      "mcnemar_exact_p": 0.229523
+    },
+    "gigachat-instant/qwen-default": {
+      "pairs": 379,
+      "before_wins": 35,
+      "after_wins": 15,
+      "ties": 329,
+      "mcnemar_exact_p": 0.0066
+    },
+    "gigachat-instant/qwen-off": {
+      "pairs": 379,
+      "before_wins": 73,
+      "after_wins": 18,
+      "ties": 288,
+      "mcnemar_exact_p": 0.0
+    },
+    "gigachat-instant/qwen-low": {
+      "pairs": 379,
+      "before_wins": 44,
+      "after_wins": 21,
+      "ties": 314,
+      "mcnemar_exact_p": 0.005918
+    },
+    "gigachat-instant/qwen-high": {
+      "pairs": 379,
+      "before_wins": 28,
+      "after_wins": 21,
+      "ties": 330,
+      "mcnemar_exact_p": 0.391603
+    },
+    "gigachat-instant/qwen-xhigh": {
+      "pairs": 379,
+      "before_wins": 37,
+      "after_wins": 18,
+      "ties": 324,
+      "mcnemar_exact_p": 0.014454
+    },
+    "gigachat-instant/qwen-minimal": {
+      "pairs": 379,
+      "before_wins": 46,
+      "after_wins": 20,
+      "ties": 313,
+      "mcnemar_exact_p": 0.001858
+    },
+    "gigachat-instant/qwen-medium": {
+      "pairs": 379,
+      "before_wins": 43,
+      "after_wins": 19,
+      "ties": 317,
+      "mcnemar_exact_p": 0.003156
+    },
+    "gigachat-instant/qwen-max": {
+      "pairs": 379,
+      "before_wins": 36,
+      "after_wins": 18,
+      "ties": 325,
+      "mcnemar_exact_p": 0.019834
+    },
+    "gigachat-reasoning/gigachat-none": {
+      "pairs": 379,
+      "before_wins": 15,
+      "after_wins": 15,
+      "ties": 349,
+      "mcnemar_exact_p": 1.0
+    },
+    "gigachat-reasoning/gigachat-low": {
+      "pairs": 379,
+      "before_wins": 13,
+      "after_wins": 15,
+      "ties": 351,
+      "mcnemar_exact_p": 0.850554
+    },
+    "gigachat-reasoning/gigachat-medium": {
+      "pairs": 379,
+      "before_wins": 14,
+      "after_wins": 15,
+      "ties": 350,
+      "mcnemar_exact_p": 1.0
+    },
+    "gigachat-reasoning/gigachat-high": {
+      "pairs": 379,
+      "before_wins": 9,
+      "after_wins": 18,
+      "ties": 352,
+      "mcnemar_exact_p": 0.122078
+    },
+    "gigachat-reasoning/qwen-default": {
+      "pairs": 379,
+      "before_wins": 32,
+      "after_wins": 14,
+      "ties": 333,
+      "mcnemar_exact_p": 0.011352
+    },
+    "gigachat-reasoning/qwen-off": {
+      "pairs": 379,
+      "before_wins": 68,
+      "after_wins": 15,
+      "ties": 296,
+      "mcnemar_exact_p": 0.0
+    },
+    "gigachat-reasoning/qwen-low": {
+      "pairs": 379,
+      "before_wins": 40,
+      "after_wins": 19,
+      "ties": 320,
+      "mcnemar_exact_p": 0.008641
+    },
+    "gigachat-reasoning/qwen-high": {
+      "pairs": 379,
+      "before_wins": 23,
+      "after_wins": 18,
+      "ties": 338,
+      "mcnemar_exact_p": 0.532709
+    },
+    "gigachat-reasoning/qwen-xhigh": {
+      "pairs": 379,
+      "before_wins": 37,
+      "after_wins": 20,
+      "ties": 322,
+      "mcnemar_exact_p": 0.033144
+    },
+    "gigachat-reasoning/qwen-minimal": {
+      "pairs": 379,
+      "before_wins": 43,
+      "after_wins": 19,
+      "ties": 317,
+      "mcnemar_exact_p": 0.003156
+    },
+    "gigachat-reasoning/qwen-medium": {
+      "pairs": 379,
+      "before_wins": 42,
+      "after_wins": 20,
+      "ties": 317,
+      "mcnemar_exact_p": 0.007149
+    },
+    "gigachat-reasoning/qwen-max": {
+      "pairs": 379,
+      "before_wins": 30,
+      "after_wins": 14,
+      "ties": 335,
+      "mcnemar_exact_p": 0.022629
+    },
+    "gigachat-none/gigachat-low": {
+      "pairs": 379,
+      "before_wins": 10,
+      "after_wins": 12,
+      "ties": 357,
+      "mcnemar_exact_p": 0.831812
+    },
+    "gigachat-none/gigachat-medium": {
+      "pairs": 379,
+      "before_wins": 12,
+      "after_wins": 13,
+      "ties": 354,
+      "mcnemar_exact_p": 1.0
+    },
+    "gigachat-none/gigachat-high": {
+      "pairs": 379,
+      "before_wins": 8,
+      "after_wins": 17,
+      "ties": 354,
+      "mcnemar_exact_p": 0.107752
+    },
+    "gigachat-none/qwen-default": {
+      "pairs": 379,
+      "before_wins": 31,
+      "after_wins": 13,
+      "ties": 335,
+      "mcnemar_exact_p": 0.00956
+    },
+    "gigachat-none/qwen-off": {
+      "pairs": 379,
+      "before_wins": 70,
+      "after_wins": 17,
+      "ties": 292,
+      "mcnemar_exact_p": 0.0
+    },
+    "gigachat-none/qwen-low": {
+      "pairs": 379,
+      "before_wins": 39,
+      "after_wins": 18,
+      "ties": 322,
+      "mcnemar_exact_p": 0.007508
+    },
+    "gigachat-none/qwen-high": {
+      "pairs": 379,
+      "before_wins": 23,
+      "after_wins": 18,
+      "ties": 338,
+      "mcnemar_exact_p": 0.532709
+    },
+    "gigachat-none/qwen-xhigh": {
+      "pairs": 379,
+      "before_wins": 37,
+      "after_wins": 20,
+      "ties": 322,
+      "mcnemar_exact_p": 0.033144
+    },
+    "gigachat-none/qwen-minimal": {
+      "pairs": 379,
+      "before_wins": 42,
+      "after_wins": 18,
+      "ties": 319,
+      "mcnemar_exact_p": 0.00267
+    },
+    "gigachat-none/qwen-medium": {
+      "pairs": 379,
+      "before_wins": 39,
+      "after_wins": 17,
+      "ties": 323,
+      "mcnemar_exact_p": 0.004562
+    },
+    "gigachat-none/qwen-max": {
+      "pairs": 379,
+      "before_wins": 30,
+      "after_wins": 14,
+      "ties": 335,
+      "mcnemar_exact_p": 0.022629
+    },
+    "gigachat-low/gigachat-medium": {
+      "pairs": 379,
+      "before_wins": 12,
+      "after_wins": 11,
+      "ties": 356,
+      "mcnemar_exact_p": 1.0
+    },
+    "gigachat-low/gigachat-high": {
+      "pairs": 379,
+      "before_wins": 11,
+      "after_wins": 18,
+      "ties": 350,
+      "mcnemar_exact_p": 0.264931
+    },
+    "gigachat-low/qwen-default": {
+      "pairs": 379,
+      "before_wins": 34,
+      "after_wins": 14,
+      "ties": 331,
+      "mcnemar_exact_p": 0.005515
+    },
+    "gigachat-low/qwen-off": {
+      "pairs": 379,
+      "before_wins": 70,
+      "after_wins": 15,
+      "ties": 294,
+      "mcnemar_exact_p": 0.0
+    },
+    "gigachat-low/qwen-low": {
+      "pairs": 379,
+      "before_wins": 39,
+      "after_wins": 16,
+      "ties": 324,
+      "mcnemar_exact_p": 0.002667
+    },
+    "gigachat-low/qwen-high": {
+      "pairs": 379,
+      "before_wins": 22,
+      "after_wins": 15,
+      "ties": 342,
+      "mcnemar_exact_p": 0.324009
+    },
+    "gigachat-low/qwen-xhigh": {
+      "pairs": 379,
+      "before_wins": 35,
+      "after_wins": 16,
+      "ties": 328,
+      "mcnemar_exact_p": 0.010974
+    },
+    "gigachat-low/qwen-minimal": {
+      "pairs": 379,
+      "before_wins": 41,
+      "after_wins": 15,
+      "ties": 323,
+      "mcnemar_exact_p": 0.000686
+    },
+    "gigachat-low/qwen-medium": {
+      "pairs": 379,
+      "before_wins": 43,
+      "after_wins": 19,
+      "ties": 317,
+      "mcnemar_exact_p": 0.003156
+    },
+    "gigachat-low/qwen-max": {
+      "pairs": 379,
+      "before_wins": 32,
+      "after_wins": 14,
+      "ties": 333,
+      "mcnemar_exact_p": 0.011352
+    },
+    "gigachat-medium/gigachat-high": {
+      "pairs": 379,
+      "before_wins": 9,
+      "after_wins": 17,
+      "ties": 353,
+      "mcnemar_exact_p": 0.168638
+    },
+    "gigachat-medium/qwen-default": {
+      "pairs": 379,
+      "before_wins": 34,
+      "after_wins": 15,
+      "ties": 330,
+      "mcnemar_exact_p": 0.009399
+    },
+    "gigachat-medium/qwen-off": {
+      "pairs": 379,
+      "before_wins": 69,
+      "after_wins": 15,
+      "ties": 295,
+      "mcnemar_exact_p": 0.0
+    },
+    "gigachat-medium/qwen-low": {
+      "pairs": 379,
+      "before_wins": 40,
+      "after_wins": 18,
+      "ties": 321,
+      "mcnemar_exact_p": 0.005355
+    },
+    "gigachat-medium/qwen-high": {
+      "pairs": 379,
+      "before_wins": 24,
+      "after_wins": 18,
+      "ties": 337,
+      "mcnemar_exact_p": 0.440799
+    },
+    "gigachat-medium/qwen-xhigh": {
+      "pairs": 379,
+      "before_wins": 35,
+      "after_wins": 17,
+      "ties": 327,
+      "mcnemar_exact_p": 0.017533
+    },
+    "gigachat-medium/qwen-minimal": {
+      "pairs": 379,
+      "before_wins": 43,
+      "after_wins": 18,
+      "ties": 318,
+      "mcnemar_exact_p": 0.001868
+    },
+    "gigachat-medium/qwen-medium": {
+      "pairs": 379,
+      "before_wins": 44,
+      "after_wins": 21,
+      "ties": 314,
+      "mcnemar_exact_p": 0.005918
+    },
+    "gigachat-medium/qwen-max": {
+      "pairs": 379,
+      "before_wins": 31,
+      "after_wins": 14,
+      "ties": 334,
+      "mcnemar_exact_p": 0.016094
+    },
+    "gigachat-high/qwen-default": {
+      "pairs": 379,
+      "before_wins": 35,
+      "after_wins": 8,
+      "ties": 336,
+      "mcnemar_exact_p": 4.2e-05
+    },
+    "gigachat-high/qwen-off": {
+      "pairs": 379,
+      "before_wins": 79,
+      "after_wins": 17,
+      "ties": 283,
+      "mcnemar_exact_p": 0.0
+    },
+    "gigachat-high/qwen-low": {
+      "pairs": 379,
+      "before_wins": 45,
+      "after_wins": 15,
+      "ties": 319,
+      "mcnemar_exact_p": 0.000135
+    },
+    "gigachat-high/qwen-high": {
+      "pairs": 379,
+      "before_wins": 27,
+      "after_wins": 13,
+      "ties": 339,
+      "mcnemar_exact_p": 0.038477
+    },
+    "gigachat-high/qwen-xhigh": {
+      "pairs": 379,
+      "before_wins": 38,
+      "after_wins": 12,
+      "ties": 329,
+      "mcnemar_exact_p": 0.000306
+    },
+    "gigachat-high/qwen-minimal": {
+      "pairs": 379,
+      "before_wins": 48,
+      "after_wins": 15,
+      "ties": 316,
+      "mcnemar_exact_p": 3.8e-05
+    },
+    "gigachat-high/qwen-medium": {
+      "pairs": 379,
+      "before_wins": 44,
+      "after_wins": 13,
+      "ties": 322,
+      "mcnemar_exact_p": 4.7e-05
+    },
+    "gigachat-high/qwen-max": {
+      "pairs": 379,
+      "before_wins": 35,
+      "after_wins": 10,
+      "ties": 334,
+      "mcnemar_exact_p": 0.000247
+    },
+    "qwen-default/qwen-off": {
+      "pairs": 379,
+      "before_wins": 62,
+      "after_wins": 27,
+      "ties": 290,
+      "mcnemar_exact_p": 0.000266
+    },
+    "qwen-default/qwen-low": {
+      "pairs": 379,
+      "before_wins": 28,
+      "after_wins": 25,
+      "ties": 326,
+      "mcnemar_exact_p": 0.783846
+    },
+    "qwen-default/qwen-high": {
+      "pairs": 379,
+      "before_wins": 12,
+      "after_wins": 25,
+      "ties": 342,
+      "mcnemar_exact_p": 0.047031
+    },
+    "qwen-default/qwen-xhigh": {
+      "pairs": 379,
+      "before_wins": 25,
+      "after_wins": 26,
+      "ties": 328,
+      "mcnemar_exact_p": 1.0
+    },
+    "qwen-default/qwen-minimal": {
+      "pairs": 379,
+      "before_wins": 33,
+      "after_wins": 27,
+      "ties": 319,
+      "mcnemar_exact_p": 0.518958
+    },
+    "qwen-default/qwen-medium": {
+      "pairs": 379,
+      "before_wins": 30,
+      "after_wins": 26,
+      "ties": 323,
+      "mcnemar_exact_p": 0.68888
+    },
+    "qwen-default/qwen-max": {
+      "pairs": 379,
+      "before_wins": 19,
+      "after_wins": 21,
+      "ties": 339,
+      "mcnemar_exact_p": 0.874629
+    },
+    "qwen-off/qwen-low": {
+      "pairs": 379,
+      "before_wins": 27,
+      "after_wins": 59,
+      "ties": 293,
+      "mcnemar_exact_p": 0.000732
+    },
+    "qwen-off/qwen-high": {
+      "pairs": 379,
+      "before_wins": 20,
+      "after_wins": 68,
+      "ties": 291,
+      "mcnemar_exact_p": 0.0
+    },
+    "qwen-off/qwen-xhigh": {
+      "pairs": 379,
+      "before_wins": 25,
+      "after_wins": 61,
+      "ties": 293,
+      "mcnemar_exact_p": 0.00013
+    },
+    "qwen-off/qwen-minimal": {
+      "pairs": 379,
+      "before_wins": 34,
+      "after_wins": 63,
+      "ties": 282,
+      "mcnemar_exact_p": 0.004226
+    },
+    "qwen-off/qwen-medium": {
+      "pairs": 379,
+      "before_wins": 30,
+      "after_wins": 61,
+      "ties": 288,
+      "mcnemar_exact_p": 0.001517
+    },
+    "qwen-off/qwen-max": {
+      "pairs": 379,
+      "before_wins": 24,
+      "after_wins": 61,
+      "ties": 294,
+      "mcnemar_exact_p": 7.4e-05
+    },
+    "qwen-low/qwen-high": {
+      "pairs": 379,
+      "before_wins": 14,
+      "after_wins": 30,
+      "ties": 335,
+      "mcnemar_exact_p": 0.022629
+    },
+    "qwen-low/qwen-xhigh": {
+      "pairs": 379,
+      "before_wins": 23,
+      "after_wins": 27,
+      "ties": 329,
+      "mcnemar_exact_p": 0.671811
+    },
+    "qwen-low/qwen-minimal": {
+      "pairs": 379,
+      "before_wins": 32,
+      "after_wins": 29,
+      "ties": 318,
+      "mcnemar_exact_p": 0.798153
+    },
+    "qwen-low/qwen-medium": {
+      "pairs": 379,
+      "before_wins": 30,
+      "after_wins": 29,
+      "ties": 320,
+      "mcnemar_exact_p": 1.0
+    },
+    "qwen-low/qwen-max": {
+      "pairs": 379,
+      "before_wins": 20,
+      "after_wins": 25,
+      "ties": 334,
+      "mcnemar_exact_p": 0.551484
+    },
+    "qwen-high/qwen-xhigh": {
+      "pairs": 379,
+      "before_wins": 27,
+      "after_wins": 15,
+      "ties": 337,
+      "mcnemar_exact_p": 0.08843
+    },
+    "qwen-high/qwen-minimal": {
+      "pairs": 379,
+      "before_wins": 35,
+      "after_wins": 16,
+      "ties": 328,
+      "mcnemar_exact_p": 0.010974
+    },
+    "qwen-high/qwen-medium": {
+      "pairs": 379,
+      "before_wins": 38,
+      "after_wins": 21,
+      "ties": 320,
+      "mcnemar_exact_p": 0.036343
+    },
+    "qwen-high/qwen-max": {
+      "pairs": 379,
+      "before_wins": 23,
+      "after_wins": 12,
+      "ties": 344,
+      "mcnemar_exact_p": 0.089531
+    },
+    "qwen-xhigh/qwen-minimal": {
+      "pairs": 379,
+      "before_wins": 31,
+      "after_wins": 24,
+      "ties": 324,
+      "mcnemar_exact_p": 0.418754
+    },
+    "qwen-xhigh/qwen-medium": {
+      "pairs": 379,
+      "before_wins": 33,
+      "after_wins": 28,
+      "ties": 318,
+      "mcnemar_exact_p": 0.608921
+    },
+    "qwen-xhigh/qwen-max": {
+      "pairs": 379,
+      "before_wins": 20,
+      "after_wins": 21,
+      "ties": 338,
+      "mcnemar_exact_p": 1.0
+    },
+    "qwen-minimal/qwen-medium": {
+      "pairs": 379,
+      "before_wins": 31,
+      "after_wins": 33,
+      "ties": 315,
+      "mcnemar_exact_p": 0.900653
+    },
+    "qwen-minimal/qwen-max": {
+      "pairs": 379,
+      "before_wins": 24,
+      "after_wins": 32,
+      "ties": 323,
+      "mcnemar_exact_p": 0.349682
+    },
+    "qwen-medium/qwen-max": {
+      "pairs": 379,
+      "before_wins": 25,
+      "after_wins": 31,
+      "ties": 323,
+      "mcnemar_exact_p": 0.504404
+    }
+  },
+  "blind_review_sample": {
+    "reviewer": "Codex, слепая парная подвыборка",
+    "reviews_sha256": "63a15fb3021bb0498ef2a9e6f432a8e593e11c2f85a7af54991242b5cb506612",
+    "reviewed": 54,
+    "profiles": {
+      "deepseek-max": {
+        "reviewed": 10,
+        "strict": 7,
+        "material_errors": 1,
+        "correct_facts": 12,
+        "supported_facts": 12,
+        "facts": 14
+      },
+      "qwen-xhigh": {
+        "reviewed": 10,
+        "strict": 5,
+        "material_errors": 1,
+        "correct_facts": 12,
+        "supported_facts": 12,
+        "facts": 14
+      },
+      "gigachat-high": {
+        "reviewed": 10,
+        "strict": 8,
+        "material_errors": 0,
+        "correct_facts": 13,
+        "supported_facts": 13,
+        "facts": 14
+      },
+      "deepseek-off": {
+        "reviewed": 4,
+        "strict": 1,
+        "material_errors": 0,
+        "correct_facts": 5,
+        "supported_facts": 5,
+        "facts": 6
+      },
+      "qwen-off": {
+        "reviewed": 4,
+        "strict": 2,
+        "material_errors": 0,
+        "correct_facts": 5,
+        "supported_facts": 5,
+        "facts": 6
+      },
+      "deepseek-low": {
+        "reviewed": 4,
+        "strict": 1,
+        "material_errors": 2,
+        "correct_facts": 3,
+        "supported_facts": 3,
+        "facts": 6
+      },
+      "gigachat-low": {
+        "reviewed": 4,
+        "strict": 2,
+        "material_errors": 0,
+        "correct_facts": 5,
+        "supported_facts": 5,
+        "facts": 6
+      },
+      "gigachat-instant": {
+        "reviewed": 4,
+        "strict": 2,
+        "material_errors": 0,
+        "correct_facts": 5,
+        "supported_facts": 5,
+        "facts": 6
+      },
+      "qwen-low": {
+        "reviewed": 4,
+        "strict": 2,
+        "material_errors": 0,
+        "correct_facts": 5,
+        "supported_facts": 5,
+        "facts": 6
+      }
+    },
+    "pairs": {
+      "deepseek-low/deepseek-max": {
+        "pairs": 4,
+        "before_wins": 0,
+        "after_wins": 1,
+        "ties": 3,
+        "mcnemar_exact_p": 1.0
+      },
+      "deepseek-low/deepseek-off": {
+        "pairs": 4,
+        "before_wins": 0,
+        "after_wins": 0,
+        "ties": 4,
+        "mcnemar_exact_p": 1.0
+      },
+      "deepseek-low/gigachat-high": {
+        "pairs": 4,
+        "before_wins": 0,
+        "after_wins": 1,
+        "ties": 3,
+        "mcnemar_exact_p": 1.0
+      },
+      "deepseek-low/gigachat-instant": {
+        "pairs": 4,
+        "before_wins": 0,
+        "after_wins": 1,
+        "ties": 3,
+        "mcnemar_exact_p": 1.0
+      },
+      "deepseek-low/gigachat-low": {
+        "pairs": 4,
+        "before_wins": 0,
+        "after_wins": 1,
+        "ties": 3,
+        "mcnemar_exact_p": 1.0
+      },
+      "deepseek-low/qwen-low": {
+        "pairs": 4,
+        "before_wins": 0,
+        "after_wins": 1,
+        "ties": 3,
+        "mcnemar_exact_p": 1.0
+      },
+      "deepseek-low/qwen-off": {
+        "pairs": 4,
+        "before_wins": 0,
+        "after_wins": 1,
+        "ties": 3,
+        "mcnemar_exact_p": 1.0
+      },
+      "deepseek-low/qwen-xhigh": {
+        "pairs": 4,
+        "before_wins": 0,
+        "after_wins": 1,
+        "ties": 3,
+        "mcnemar_exact_p": 1.0
+      },
+      "deepseek-max/deepseek-off": {
+        "pairs": 4,
+        "before_wins": 1,
+        "after_wins": 0,
+        "ties": 3,
+        "mcnemar_exact_p": 1.0
+      },
+      "deepseek-max/gigachat-high": {
+        "pairs": 10,
+        "before_wins": 0,
+        "after_wins": 1,
+        "ties": 9,
+        "mcnemar_exact_p": 1.0
+      },
+      "deepseek-max/gigachat-instant": {
+        "pairs": 4,
+        "before_wins": 0,
+        "after_wins": 0,
+        "ties": 4,
+        "mcnemar_exact_p": 1.0
+      },
+      "deepseek-max/gigachat-low": {
+        "pairs": 4,
+        "before_wins": 0,
+        "after_wins": 0,
+        "ties": 4,
+        "mcnemar_exact_p": 1.0
+      },
+      "deepseek-max/qwen-low": {
+        "pairs": 4,
+        "before_wins": 0,
+        "after_wins": 0,
+        "ties": 4,
+        "mcnemar_exact_p": 1.0
+      },
+      "deepseek-max/qwen-off": {
+        "pairs": 4,
+        "before_wins": 0,
+        "after_wins": 0,
+        "ties": 4,
+        "mcnemar_exact_p": 1.0
+      },
+      "deepseek-max/qwen-xhigh": {
+        "pairs": 10,
+        "before_wins": 2,
+        "after_wins": 0,
+        "ties": 8,
+        "mcnemar_exact_p": 0.5
+      },
+      "deepseek-off/gigachat-high": {
+        "pairs": 4,
+        "before_wins": 0,
+        "after_wins": 1,
+        "ties": 3,
+        "mcnemar_exact_p": 1.0
+      },
+      "deepseek-off/gigachat-instant": {
+        "pairs": 4,
+        "before_wins": 0,
+        "after_wins": 1,
+        "ties": 3,
+        "mcnemar_exact_p": 1.0
+      },
+      "deepseek-off/gigachat-low": {
+        "pairs": 4,
+        "before_wins": 0,
+        "after_wins": 1,
+        "ties": 3,
+        "mcnemar_exact_p": 1.0
+      },
+      "deepseek-off/qwen-low": {
+        "pairs": 4,
+        "before_wins": 0,
+        "after_wins": 1,
+        "ties": 3,
+        "mcnemar_exact_p": 1.0
+      },
+      "deepseek-off/qwen-off": {
+        "pairs": 4,
+        "before_wins": 0,
+        "after_wins": 1,
+        "ties": 3,
+        "mcnemar_exact_p": 1.0
+      },
+      "deepseek-off/qwen-xhigh": {
+        "pairs": 4,
+        "before_wins": 0,
+        "after_wins": 1,
+        "ties": 3,
+        "mcnemar_exact_p": 1.0
+      },
+      "gigachat-high/gigachat-instant": {
+        "pairs": 4,
+        "before_wins": 0,
+        "after_wins": 0,
+        "ties": 4,
+        "mcnemar_exact_p": 1.0
+      },
+      "gigachat-high/gigachat-low": {
+        "pairs": 4,
+        "before_wins": 0,
+        "after_wins": 0,
+        "ties": 4,
+        "mcnemar_exact_p": 1.0
+      },
+      "gigachat-high/qwen-low": {
+        "pairs": 4,
+        "before_wins": 0,
+        "after_wins": 0,
+        "ties": 4,
+        "mcnemar_exact_p": 1.0
+      },
+      "gigachat-high/qwen-off": {
+        "pairs": 4,
+        "before_wins": 0,
+        "after_wins": 0,
+        "ties": 4,
+        "mcnemar_exact_p": 1.0
+      },
+      "gigachat-high/qwen-xhigh": {
+        "pairs": 10,
+        "before_wins": 3,
+        "after_wins": 0,
+        "ties": 7,
+        "mcnemar_exact_p": 0.25
+      },
+      "gigachat-instant/gigachat-low": {
+        "pairs": 4,
+        "before_wins": 0,
+        "after_wins": 0,
+        "ties": 4,
+        "mcnemar_exact_p": 1.0
+      },
+      "gigachat-instant/qwen-low": {
+        "pairs": 4,
+        "before_wins": 0,
+        "after_wins": 0,
+        "ties": 4,
+        "mcnemar_exact_p": 1.0
+      },
+      "gigachat-instant/qwen-off": {
+        "pairs": 4,
+        "before_wins": 0,
+        "after_wins": 0,
+        "ties": 4,
+        "mcnemar_exact_p": 1.0
+      },
+      "gigachat-instant/qwen-xhigh": {
+        "pairs": 4,
+        "before_wins": 0,
+        "after_wins": 0,
+        "ties": 4,
+        "mcnemar_exact_p": 1.0
+      },
+      "gigachat-low/qwen-low": {
+        "pairs": 4,
+        "before_wins": 0,
+        "after_wins": 0,
+        "ties": 4,
+        "mcnemar_exact_p": 1.0
+      },
+      "gigachat-low/qwen-off": {
+        "pairs": 4,
+        "before_wins": 0,
+        "after_wins": 0,
+        "ties": 4,
+        "mcnemar_exact_p": 1.0
+      },
+      "gigachat-low/qwen-xhigh": {
+        "pairs": 4,
+        "before_wins": 0,
+        "after_wins": 0,
+        "ties": 4,
+        "mcnemar_exact_p": 1.0
+      },
+      "qwen-low/qwen-off": {
+        "pairs": 4,
+        "before_wins": 0,
+        "after_wins": 0,
+        "ties": 4,
+        "mcnemar_exact_p": 1.0
+      },
+      "qwen-low/qwen-xhigh": {
+        "pairs": 4,
+        "before_wins": 0,
+        "after_wins": 0,
+        "ties": 4,
+        "mcnemar_exact_p": 1.0
+      },
+      "qwen-off/qwen-xhigh": {
+        "pairs": 4,
+        "before_wins": 0,
+        "after_wins": 0,
+        "ties": 4,
+        "mcnemar_exact_p": 1.0
+      }
+    }
+  },
+  "blind_arithmetic_review": {
+    "cases": 18,
+    "excluded_due_to_rubric": 2,
+    "profiles": {
+      "gigachat-high": {
+        "reviewed": 18,
+        "numeric_ok": 17,
+        "arithmetic_response_ok": 15
+      },
+      "qwen-xhigh": {
+        "reviewed": 18,
+        "numeric_ok": 16,
+        "arithmetic_response_ok": 14
+      },
+      "deepseek-max": {
+        "reviewed": 18,
+        "numeric_ok": 15,
+        "arithmetic_response_ok": 14
+      }
+    }
+  },
+  "qwen_json_diagnostic": {
+    "api-default": {
+      "outcomes": {
+        "ok": 23,
+        "answer schema": 1
+      },
+      "provider": {
+        "Alibaba": 24
+      },
+      "reasoning_observed": 0
+    },
+    "instant-guide": {
+      "outcomes": {
+        "ok": 24
+      },
+      "provider": {
+        "Alibaba": 24
+      },
+      "reasoning_observed": 0
+    },
+    "instant-guide-schema": {
+      "outcomes": {
+        "ok": 24
+      },
+      "provider": {
+        "Alibaba": 24
+      },
+      "reasoning_observed": 0
+    }
+  },
+  "deepseek_budget_diagnostic": {
+    "sample": 18,
+    "outcomes": {
+      "ok": 18
+    },
+    "completion_tokens": 166799
+  }
+}
