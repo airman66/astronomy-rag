@@ -128,7 +128,7 @@ def evaluate_response(case: dict, result: dict, evidence: Sequence[Mapping[str, 
             "passed": all(checks.values()) and all(facts.values()) and not forbidden}
 
 
-def percentile(values: list[float], fraction: float) -> float | None:
+def percentile(values: Sequence[float], fraction: float) -> float | None:
     if not values:
         return None
     return round(sorted(values)[max(0, math.ceil(fraction * len(values)) - 1)], 3)

@@ -9,7 +9,7 @@ import time
 from collections.abc import Sequence
 from contextlib import ExitStack
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 import httpx
 from pydantic import ValidationError
@@ -126,10 +126,17 @@ async def preflight(candidate: Candidate, http: httpx.AsyncClient) -> dict:
     return {key: value for key, value in outcome.items() if key != "content"}
 
 
+class CompletionCandidate(Protocol):
+    @property
+    def name(self) -> str: ...
+
+    async def call(self, http: httpx.AsyncClient, system: str, payload: dict) -> dict: ...
+
+
 async def generate(
     system: str,
     snapshot: dict,
-    candidate: Candidate,
+    candidate: CompletionCandidate,
     http: httpx.AsyncClient,
     timeout: int,
 ) -> dict:
