@@ -3,7 +3,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import redis
 
-from app.assistant.client import AssistantNotConfigured, Completion, LLMClient
+from app.assistant.client import AssistantNotConfigured, Completion, LLMClient, ProviderClient
 from tests.support.api import ANSWER_PATH, AssistantApiCase
 from tests.support.catalog import seed_search_terms
 
@@ -59,4 +59,30 @@ class AssistantErrorTests(AssistantApiCase):
             self.assertLogs("app.assistant.service", level="WARNING"),
         ):
             response = self.client.post(ANSWER_PATH, json={"question": "Что такое звезда?"})
+        self.assertEqual(response.status_code, 200, response.text)
+
+    def test_missing_provider_config_is_unavailable_before_slot(self):
+        self.app.state.llm_client = ProviderClient()
+        for values in (
+            {"DEEPSEEK_API_KEY": ""},
+            {"DEEPSEEK_API_KEY": "key", "DEEPSEEK_PROXY_URL": "not a url"},
+        ):
+            with self.subTest(values=values), patch.dict(os.environ, values), \
+                    patch.object(self.limiter, "acquire_call") as acquire:
+                response = self.client.post(ANSWER_PATH, json={"question": "Что такое звезда?"})
+                self.assertEqual(response.status_code, 503, response.text)
+                self.assertEqual(response.json()["code"], "assistant_unavailable")
+                acquire.assert_not_called()
+
+    def test_mock_validate_autoattribute_is_not_used(self):
+        model = Mock(complete=AsyncMock(return_value=Completion({
+            "mode": "general", "coverage": "complete", "article_fallback": "default",
+            "article_reference": None, "definition_id": None,
+            "blocks": [{"text": "Гравитация удерживает планету на орбите.", "evidence_ids": []}],
+        }, "test-model")))
+        model.validate.side_effect = AssertionError("Mock lifecycle hook must not run")
+        self.app.state.llm_client = model
+        response = self.client.post(
+            ANSWER_PATH, json={"question": "Почему у планет есть орбиты?", "mode": "general"},
+        )
         self.assertEqual(response.status_code, 200, response.text)

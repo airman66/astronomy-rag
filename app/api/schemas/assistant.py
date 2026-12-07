@@ -1,6 +1,14 @@
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
+from typing_extensions import NotRequired, TypedDict
+
+
+class AnswerDiagnostics(TypedDict):
+    prompt_version: str
+    model: str
+    provider: NotRequired[str]
+    api_type: NotRequired[str]
 
 
 class AnswerRequest(BaseModel):
@@ -44,7 +52,7 @@ class AnswerResponse(BaseModel):
     sources: list[AnswerSource]
     images: list[AnswerImage] = Field(default_factory=list)
     review_status: str | None
-    diagnostics: dict[str, str]
+    diagnostics: AnswerDiagnostics
     coverage: Literal["complete", "partial", "insufficient"] = Field(
         default="complete", description="Полнота ответа в запрошенном режиме",
     )

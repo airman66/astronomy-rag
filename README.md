@@ -14,7 +14,7 @@ Compose поднимает BGE-M3 на Linux CPU в FP32. Первый запу�
 
 Чтобы подключить BGE v2-m3, запустите `BGE_RERANK=1 BGE_RERANK_TIMEOUT=60 docker compose up -d --force-recreate bge glossary-rag`. По умолчанию реранкер выключен; без переопределения `BGE_RERANK_TIMEOUT` равен 8 с. При сбое или таймауте остаётся базовый порядок результатов поиска. Реранкер меняет порядок кандидатов для ассистента; измеренные 33 с — p95 подготовки контекста при включённом реранкере, подробнее в [отчёте о миграции](experiments/bge_m3_migration/REPORT.md).
 
-Чтобы настроить ассистента, скопируйте `.env.example` в `.env` и заполните `DEEPSEEK_API_KEY`. Там же описаны дополнительные настройки Compose. `ASSISTANT_DEADLINE` задаётся в секундах и должен быть меньше 150 секунд, срока аренды слота Redis. В локальных командах `DATA_DIR` может указывать на отдельный каталог данных.
+Чтобы настроить ассистента, скопируйте `.env.example` в `.env`, выберите `ASSISTANT_PROVIDER` и заполните ключ выбранного профиля; по умолчанию используется `deepseek` с `DEEPSEEK_API_KEY`. `ASSISTANT_DEADLINE` задаётся в секундах и должен быть меньше 150 секунд, срока аренды слота Redis. В локальных командах `DATA_DIR` может указывать на отдельный каталог данных.
 
 При обычном старте Docker готовит SQLite в volume `catalog-db` до запуска Uvicorn. Процесс API читает готовую базу. При локальной разработке база по умолчанию создаётся в `data/glossary.db`. Путь можно переопределить через `CATALOG_DB_PATH`.
 
@@ -32,7 +32,29 @@ DATA_RELEASE=/app/data/releases/current docker compose up -d --build --force-rec
 
 `/health` проверяет процесс. `/ready` отвечает 503, пока каталог, индекс и совместимое кодирование BGE не прошли фоновую проверку. Падение BGE меняет readiness после очередной проверки. Публичный поиск при недоступности BGE отвечает `503 search_unavailable`. Для точных названий и алиасов сохраняются совпадения FTS, другие лексические кандидаты проходят отбор по записи из семантической выдачи. `/metrics` включает счётчики запросов и ошибок эмбеддингов и реранкера.
 
-Для RunPod вместо DeepSeek задайте `ASSISTANT_PROVIDER=runpod`, `RUNPOD_API_KEY` и `RUNPOD_ENDPOINT_ID`. Без ключа LLM чтение и поиск работают, ассистент возвращает `503 assistant_unavailable`.
+### Провайдеры LLM
+
+`ASSISTANT_PROVIDER` выбирает один профиль на запуск, по умолчанию — `deepseek`. Профили используют общий интерфейс, поэтому ключи, прокси и диагностика работают одинаково. Без ключа выбранного профиля чтение и поиск работают, а ассистент возвращает `503 assistant_unavailable`; конфигурация проверяется до получения слота LLM. Полный контракт — в [SPEC.md](SPEC.md#6-ассистент-llm).
+
+| `ASSISTANT_PROVIDER` | Протокол и переменные |
+| --- | --- |
+| `deepseek` | Responses; `DEEPSEEK_API_KEY`, `DEEPSEEK_MODEL` (по умолчанию `deepseek-flash`), `DEEPSEEK_API_TYPE=openai_chat` для прежнего Chat Completions. Thinking выключен, бюджет 768 токенов. |
+| `runpod` | Chat Completions; `RUNPOD_API_KEY`, `RUNPOD_ENDPOINT_ID`, `RUNPOD_MODEL`, `RUNPOD_THINKING`, `RUNPOD_REASONING_EFFORT`. |
+| `ollama` | Ollama Cloud напрямую по HTTPS; `OLLAMA_API_KEY`, `OLLAMA_MODEL` (по умолчанию `glm-5.3-flash`), `OLLAMA_REASONING_EFFORT` (`low`), `OLLAMA_API_TYPE` (`openai_chat` или `ollama_chat` вместо Responses). Бюджет — 4096 токенов или `ASSISTANT_MAX_OUTPUT_TOKENS`. |
+| `cloud_ru` | Chat Completions; `CLOUD_RU_API_KEY` и обязательный `CLOUD_RU_MODEL`. ID модели сверяется с `/v1/models` в живой проверке оператором. |
+| `gigachat` | Прямой API Сбера с OAuth; `GIGACHAT_API_KEY`, обязательный `GIGACHAT_MODEL`, опциональный `GIGACHAT_CA_FILE` (в Docker — путь внутри контейнера). |
+| `openrouter` | Chat Completions; `OPENROUTER_API_KEY`, обязательный `OPENROUTER_MODEL`, опциональный `OPENROUTER_ROUTE`. Заданный маршрут фиксируется без fallback и с обязательной поддержкой параметров. |
+| `custom` | Ручной профиль; `CUSTOM_MODEL`, `CUSTOM_API_TYPE` и ровно один из `CUSTOM_ENDPOINT` или `CUSTOM_BASE_URL`. |
+
+`CUSTOM_ENDPOINT` используется как точный URL, `CUSTOM_BASE_URL` получает путь протокола с учётом уже указанного `/v1` или `/api`. `CUSTOM_API_TYPE` принимает `openai_responses`, `openai_chat`, `anthropic_messages` или `ollama_chat`; `CUSTOM_AUTH_TYPE` — `bearer`, `x-api-key` или `none`. По умолчанию Anthropic использует `x-api-key`, остальные протоколы — Bearer при наличии ключа. `CUSTOM_HEADERS_JSON` и `CUSTOM_PARAMS_JSON` — JSON-объекты, а не строки; их поля не переопределяют модель, сообщения, бюджет, стриминг и авторизацию. JSON по умолчанию запрашивается промптом, нативный JSON или JSON Schema включается параметром выбранного API. `CUSTOM_MAX_OUTPUT_TOKENS` приоритетнее `ASSISTANT_MAX_OUTPUT_TOKENS`, `CUSTOM_TEMPERATURE` и `CUSTOM_READ_TIMEOUT` задают температуру и предел чтения.
+
+Ответ Ollama Cloud принимается как чистый JSON или один Markdown-блок с JSON. При пустом тексте или синтаксической ошибке исходный запрос один раз повторяется с фиксированной инструкцией вернуть JSON, в пределах общего дедлайна и того же слота LLM; HTTP-ошибка, таймаут, обрезка и неверная схема повтора не запускают. При фактическом вызове модели в `diagnostics` появляются `provider` и `api_type`.
+
+### Прокси LLM
+
+`LLM_PROXY_URL` задаёт прокси для всех внешних LLM-вызовов; `DEEPSEEK_PROXY_URL`, `RUNPOD_PROXY_URL`, `OLLAMA_PROXY_URL`, `CLOUD_RU_PROXY_URL`, `GIGACHAT_PROXY_URL`, `OPENROUTER_PROXY_URL` и `CUSTOM_PROXY_URL` переопределяют его по профилю, а `direct` отключает прокси. Если стандартные `HTTP_PROXY`, `HTTPS_PROXY` и `NO_PROXY` уже заданы в среде процесса, транспорт их учитывает; явный LLM-прокси имеет приоритет. Поддерживаются HTTP, HTTPS и SOCKS5 с авторизацией в URL. Loopback-адреса идут напрямую, сбой явного прокси возвращает ошибку LLM без прямого подключения, а учётные данные не попадают в логи и ответы.
+
+В Docker из macOS прокси на хосте доступен как `host.docker.internal`; в другой сети используйте hostname, разрешимый из контейнера. `GIGACHAT_CA_FILE` указывает на путь внутри контейнера; сертификат с хоста монтируется read-only, например `- ./certs:/certs:ro` и `GIGACHAT_CA_FILE=/certs/ca.pem`.
 
 ## Структура проекта
 
@@ -155,7 +177,7 @@ BGE_URL=http://127.0.0.1:8082 python -m scripts.evaluate --retrieval-only --requ
 
 Оценка проверяет цитату в переданном помощнику тексте. В отчёте есть режим и результат по каждому вопросу, число совпадений и MRR. [Прогон v3 и сравнение моделей](data/eval/assistant/oae_v3_experiments.md). Основной eval — 50 полных запросов (25 RU, 25 EN), включая статьи, неполный ответ, отсутствие статьи и границы темы. Исторический отчёт лежит в `data/eval/assistant/report.json`.
 
-Боевой прогон использует провайдера из окружения, а `--case` и `--limit` ограничивают число оплачиваемых вызовов. Записывайте отчёты кандидатов в разные файлы. При заданных тарифах eval считает оценку затрат всех завершённых кейсов на 1 000 прошедших рубрику. При отсутствии usage итоговая оценка затрат остаётся пустой. Проверки фактов по текстовым признакам требуют ручной сверки научной полноты на ответах из отчёта.
+Боевой прогон использует провайдера из окружения, а `--case` и `--limit` ограничивают число оплачиваемых вызовов. Записывайте отчёты кандидатов в разные файлы. CLI и бенчмарки используют тот же LLM-транспорт и правила прокси, но сохраняют свои профили и параметры; у Qwen4 маршрут Alibaba задаётся опцией `--qwen-route` (по умолчанию `alibaba`). При заданных тарифах eval считает оценку затрат всех завершённых кейсов на 1 000 прошедших рубрику. При отсутствии usage итоговая оценка затрат остаётся пустой. Проверки фактов по текстовым признакам требуют ручной сверки научной полноты на ответах из отчёта.
 
 ```sh
 python3 -m scripts.evaluate --help

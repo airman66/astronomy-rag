@@ -9,11 +9,43 @@ services:
       ASSISTANT_MAX_OUTPUT_TOKENS:
       DEEPSEEK_API_KEY:
       DEEPSEEK_MODEL:
+      DEEPSEEK_API_TYPE:
       RUNPOD_API_KEY:
       RUNPOD_ENDPOINT_ID:
       RUNPOD_MODEL:
       RUNPOD_THINKING:
       RUNPOD_REASONING_EFFORT:
+      OLLAMA_API_KEY:
+      OLLAMA_MODEL:
+      OLLAMA_REASONING_EFFORT:
+      OLLAMA_API_TYPE:
+      CLOUD_RU_API_KEY:
+      CLOUD_RU_MODEL:
+      GIGACHAT_API_KEY:
+      GIGACHAT_MODEL:
+      GIGACHAT_CA_FILE:
+      OPENROUTER_API_KEY:
+      OPENROUTER_MODEL:
+      OPENROUTER_ROUTE:
+      CUSTOM_MODEL:
+      CUSTOM_API_TYPE:
+      CUSTOM_ENDPOINT:
+      CUSTOM_BASE_URL:
+      CUSTOM_API_KEY:
+      CUSTOM_AUTH_TYPE:
+      CUSTOM_TEMPERATURE:
+      CUSTOM_MAX_OUTPUT_TOKENS:
+      CUSTOM_READ_TIMEOUT:
+      CUSTOM_HEADERS_JSON:
+      CUSTOM_PARAMS_JSON:
+      LLM_PROXY_URL:
+      DEEPSEEK_PROXY_URL:
+      RUNPOD_PROXY_URL:
+      OLLAMA_PROXY_URL:
+      CLOUD_RU_PROXY_URL:
+      GIGACHAT_PROXY_URL:
+      OPENROUTER_PROXY_URL:
+      CUSTOM_PROXY_URL:
       CORS_ORIGINS:
       TRUSTED_PROXIES:
       SESSION_SECRET:
@@ -32,6 +64,8 @@ services:
     volumes:
       - ./data:/app/data:ro
       - catalog-db:/app/state
+      # Для GIGACHAT_CA_FILE с сертификатом хоста:
+      # - ./certs:/certs:ro
     restart: unless-stopped
   bge:
     build:
