@@ -8,8 +8,6 @@ import json
 import os
 from collections import Counter
 
-import httpx
-
 from app.assistant.client import LLMClient
 from app.assistant.prompts import ANSWER_PROMPT, PROMPT_VERSION
 from app.assistant.retrieval import CONTEXT_LIMIT, EVIDENCE_LIMIT, PACKING_VERSION
@@ -17,6 +15,7 @@ from app.assistant.service import ModelReply
 from app.catalog import storage
 from app.infra.config import LLMSettings, assistant_deadline, load_env
 from app.infra.files import checksum, write_json
+from app.llm.transport import LLMTransport
 from experiments.rag_ab import baseline
 from experiments.rag_ab.gigachat import MODEL, RESPONSE_FORMAT, GigaChatClient, tls_context
 from experiments.rag_ab.live import open_checkpoint, run_batches, trial, usage_totals
@@ -75,13 +74,27 @@ async def compare(variant: str) -> None:
     providers = ("deepseek", "gigachat")
     order = [(case_id, provider) for case_id in case_by_id for provider in providers]
 
-    timeout = httpx.Timeout(assistant_deadline(), connect=5.0)
+    timeout = assistant_deadline()
     async with (
-        httpx.AsyncClient() as deepseek_http,
-        httpx.AsyncClient(verify=tls_context(os.getenv("GIGACHAT_CA_FILE", "")), timeout=timeout) as giga_http,
+        LLMTransport(
+            provider="deepseek",
+            api_type="openai_chat",
+            read_timeout=timeout,
+            connect_timeout=5.0,
+        ) as deepseek_transport,
+        LLMTransport(
+            provider="gigachat",
+            api_type="openai_chat",
+            verify=tls_context(os.getenv("GIGACHAT_CA_FILE", "")),
+            read_timeout=timeout,
+            connect_timeout=5.0,
+        ) as giga_transport,
     ):
-        gigachat = GigaChatClient(giga_http, key, budget, response_format=response_format)
-        clients = {"deepseek": LLMClient(deepseek_http, settings), "gigachat": gigachat}
+        gigachat = GigaChatClient(giga_transport, key, budget, response_format=response_format)
+        clients = {
+            "deepseek": LLMClient(deepseek_transport, settings),
+            "gigachat": gigachat,
+        }
         # Resuming can leave only one response of a pair in the checkpoint.
         slots = {provider: asyncio.Lock() for provider in providers}
 

@@ -6,8 +6,8 @@ import fcntl
 import json
 import os
 import random
-import ssl
 import traceback
+from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -15,6 +15,8 @@ import httpx
 
 from app.infra.config import load_env
 from app.infra.files import checksum, write_json
+from app.llm.protocols import LLMResponseError, build_payload, decode_response
+from app.llm.transport import LLMSSLError, LLMTransport, LLMTransportError
 from experiments.gigachat4.providers import KEYS, MODELS, URLS
 from experiments.gigachat4.run import (
     PROBE_PAYLOAD,
@@ -34,6 +36,7 @@ FAMILIES = {
         "OPENROUTER_API_KEY",
     ),
 }
+PROVIDERS = {"deepseek": "deepseek", "gigachat": "cloud_ru", QWEN: "openrouter"}
 PROFILES = {
     "deepseek": {
         "off": {"thinking": {"type": "disabled"}},
@@ -76,6 +79,25 @@ USAGE_FIELDS = (
 )
 
 
+def transport_for(
+    family: str,
+    *,
+    read_timeout: float = 60.0,
+    connect_timeout: float = 5.0,
+    limits: httpx.Limits | None = None,
+    async_client: httpx.AsyncClient | None = None,
+) -> LLMTransport:
+    return LLMTransport(
+        provider=PROVIDERS[family],
+        api_type="openai_chat",
+        read_timeout=read_timeout,
+        connect_timeout=connect_timeout,
+        trust_env=False,
+        limits=limits,
+        async_client=async_client,
+    )
+
+
 @dataclass(frozen=True)
 class Candidate:
     name: str
@@ -112,31 +134,43 @@ class Candidate:
             )
         return request
 
-    async def call(self, http: httpx.AsyncClient, system: str, payload: dict) -> dict:
-        request = {
-            **self.configuration(),
-            "messages": [
-                {"role": "system", "content": system},
-                {
-                    "role": "user",
-                    "content": json.dumps(
-                        payload, ensure_ascii=False, separators=(",", ":")
-                    ),
-                },
-            ],
-        }
+    async def call(
+        self, http: httpx.AsyncClient | LLMTransport, system: str, payload: dict
+    ) -> dict:
+        if isinstance(http, LLMTransport):
+            transport = http
+            timeout = None
+        else:
+            transport = transport_for(self.family, async_client=http)
+            timeout = http.timeout
+        request = build_payload(
+            "openai_chat",
+            FAMILIES[self.family][0],
+            system,
+            json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
+            self.max_tokens,
+            params=self.configuration(),
+        )
         endpoint = FAMILIES[self.family][1]
         history = []
         for attempt in range(3):
             try:
-                response = await http.post(
+                response = await transport.post(
                     endpoint,
                     json=request,
                     headers={"Authorization": f"Bearer {self.api_key}"},
+                    timeout=timeout,
                 )
-                response.raise_for_status()
-            except httpx.HTTPStatusError as exc:
-                status = exc.response.status_code
+            except LLMSSLError:
+                return {"error": "SSLError", "attempts": history}
+            except LLMTransportError as exc:
+                history.append(exc.error_class)
+                if attempt == 2 or exc.error_class not in CONNECT_ERRORS:
+                    return {"error": history[-1], "attempts": history}
+                await asyncio.sleep(2 ** (attempt + 1))
+                continue
+            if not response.is_success:
+                status = response.status_code
                 history.append(f"HTTP {status}")
                 if status not in RETRY_STATUS or attempt == 2:
                     return {
@@ -144,7 +178,7 @@ class Candidate:
                         "http_status": status,
                         "attempts": history,
                     }
-                retry_after = exc.response.headers.get("Retry-After", "")
+                retry_after = response.headers.get("Retry-After", "")
                 delay = (
                     min(int(retry_after), 60)
                     if retry_after.isdecimal()
@@ -152,51 +186,31 @@ class Candidate:
                 )
                 await asyncio.sleep(delay)
                 continue
-            except httpx.RequestError as exc:
-                history.append(type(exc).__name__)
-                if attempt == 2 or not isinstance(
-                    exc, (httpx.ConnectError, httpx.ConnectTimeout)
-                ):
-                    return {"error": history[-1], "attempts": history}
-                await asyncio.sleep(2 ** (attempt + 1))
-                continue
-            except ssl.SSLError:
-                # The request may already have reached the provider when TLS read fails.
-                return {"error": "SSLError", "attempts": history}
             return self.unpack(response, history)
         raise AssertionError("request loop exhausted")
 
     def unpack(self, response: httpx.Response, history: list[str]) -> dict:
         try:
             body = response.json()
-            choice = body["choices"][0]
-            message = choice["message"]
-            usage = body.get("usage") or {}
-            details = usage.get("completion_tokens_details") or {}
-            tokens = details.get("reasoning_tokens")
-            reasoning = (
-                message.get("reasoning") or message.get("reasoning_content") or ""
-            )
-            content = message.get("content")
-            if content is not None and not isinstance(content, str):
-                raise TypeError("completion content must be text")
+            result = decode_response("openai_chat", body, FAMILIES[self.family][0])
+            message = body["choices"][0]["message"]
             return {
                 "reported_model": body.get("model"),
-                "reported_provider": body.get("provider"),
-                "finish_reason": choice.get("finish_reason"),
-                "usage": {key: usage[key] for key in USAGE_FIELDS if key in usage},
-                "reasoning_observed": bool(
-                    reasoning or message.get("reasoning_details") or tokens
-                ),
-                "reasoning_chars": len(reasoning),
-                "content": content,
+                "reported_provider": result.reported_provider,
+                "finish_reason": result.finish_reason,
+                "usage": {key: result.usage[key] for key in USAGE_FIELDS if key in result.usage},
+                "reasoning_observed": result.reasoning_observed,
+                "reasoning_chars": result.reasoning_chars,
+                "content": message.get("content"),
                 "attempts": history,
             }
-        except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+        except (LLMResponseError, AttributeError, IndexError, KeyError, TypeError, ValueError):
             return {"error": "completion envelope", "attempts": history}
 
 
-async def preflight(candidate: Candidate, http: httpx.AsyncClient) -> dict:
+async def preflight(
+    candidate: Candidate, http: httpx.AsyncClient | LLMTransport
+) -> dict:
     result = await candidate.call(http, PROBE_SYSTEM, PROBE_PAYLOAD)
     content = result.pop("content", None)
     try:
@@ -238,14 +252,24 @@ async def run(args: argparse.Namespace) -> None:
     }
     gates = {family: asyncio.Semaphore(count) for family, count in batch_sizes.items()}
     failures: dict[str, str] = {}
-    async with httpx.AsyncClient(
-        timeout=httpx.Timeout(args.timeout, connect=8),
-        limits=httpx.Limits(max_keepalive_connections=64, keepalive_expiry=120),
-        trust_env=False,
-    ) as http:
+    async with AsyncExitStack() as stack:
+        transports = {
+            family: await stack.enter_async_context(
+                transport_for(
+                    family,
+                    read_timeout=args.timeout,
+                    connect_timeout=8,
+                    limits=httpx.Limits(
+                        max_keepalive_connections=64, keepalive_expiry=120
+                    ),
+                )
+            )
+            for family in dict.fromkeys(name.split("-", 1)[0] for name in names)
+        }
 
         async def profile(name: str) -> None:
             family = name.split("-", 1)[0]
+            http = transports[family]
             key_name = FAMILIES[family][2]
             api_key = os.getenv(key_name)
             if not api_key:

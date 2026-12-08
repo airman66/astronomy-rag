@@ -7,7 +7,7 @@ import hashlib
 import json
 import time
 from collections.abc import Sequence
-from contextlib import ExitStack
+from contextlib import AsyncExitStack, ExitStack
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -21,7 +21,14 @@ from app.assistant.source_policy import ArticleScope
 from app.catalog import storage
 from app.infra.config import load_env
 from app.infra.files import checksum, write_json
-from experiments.gigachat4.providers import DEEPSEEK, GIGACHAT, MODELS, Candidate
+from app.llm.transport import LLMTransport
+from experiments.gigachat4.providers import (
+    DEEPSEEK,
+    GIGACHAT,
+    MODELS,
+    Candidate,
+    make_transport,
+)
 from experiments.rag_ab.live import hydrate, run_batches
 from experiments.rag_ab.retrieval import PackedEvidence, evidence_row
 
@@ -103,7 +110,9 @@ async def freeze(out: Path) -> None:
     )
 
 
-async def preflight(candidate: Candidate, http: httpx.AsyncClient) -> dict:
+async def preflight(
+    candidate: Candidate, http: httpx.AsyncClient | LLMTransport
+) -> dict:
     outcome = await candidate.call(http, PROBE_SYSTEM, PROBE_PAYLOAD)
     observed_model = outcome.get("reported_model")
     if (
@@ -130,14 +139,16 @@ class CompletionCandidate(Protocol):
     @property
     def name(self) -> str: ...
 
-    async def call(self, http: httpx.AsyncClient, system: str, payload: dict) -> dict: ...
+    async def call(
+        self, http: httpx.AsyncClient | LLMTransport, system: str, payload: dict
+    ) -> dict: ...
 
 
 async def generate(
     system: str,
     snapshot: dict,
     candidate: CompletionCandidate,
-    http: httpx.AsyncClient,
+    http: httpx.AsyncClient | LLMTransport,
     timeout: int,
 ) -> dict:
     row = {
@@ -197,11 +208,15 @@ async def run(
     inputs_sha = checksum(out / "inputs.json")
     snapshots = {row["id"]: row for row in inputs["inputs"]}
     candidates = {name: Candidate.from_env(name, max_tokens) for name in names}
-    async with httpx.AsyncClient(
-        timeout=httpx.Timeout(timeout, connect=10),
-        transport=httpx.AsyncHTTPTransport(retries=0),
-    ) as http:
+    async with AsyncExitStack() as stack:
+        transports = {
+            name: await stack.enter_async_context(
+                make_transport(name, read_timeout=timeout, connect_timeout=10)
+            )
+            for name in candidates
+        }
         for name, candidate in candidates.items():
+            http = transports[name]
             path = out / f"{name}-configuration.json"
             configuration = {
                 "request": candidate.configuration(),
@@ -223,7 +238,11 @@ async def run(
         async def run_candidate(candidate: Candidate) -> None:
             async def worker(case_id: str) -> dict:
                 return await generate(
-                    inputs["system"], snapshots[case_id], candidate, http, timeout
+                    inputs["system"],
+                    snapshots[case_id],
+                    candidate,
+                    transports[candidate.name],
+                    timeout,
                 )
 
             await run_batches(
@@ -262,8 +281,15 @@ def main() -> None:
                 args.out, providers, args.max_tokens, args.timeout, args.concurrency
             )
         else:
-            async with httpx.AsyncClient(timeout=args.timeout) as http:
+            async with AsyncExitStack() as stack:
                 for name in providers:
+                    http = await stack.enter_async_context(
+                        make_transport(
+                            name,
+                            read_timeout=args.timeout,
+                            connect_timeout=args.timeout,
+                        )
+                    )
                     print(
                         name,
                         await preflight(

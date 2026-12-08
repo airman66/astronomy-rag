@@ -8,10 +8,10 @@ from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any
 
-import requests
-
 from app.assistant.client import LLMClient
 from app.infra.config import LLMSettings
+from app.llm.protocols import build_payload, decode_response
+from app.llm.transport import LLMTransport
 from scripts.translation_review.collect import definition
 from scripts.translation_review.common import (
     ISSUE_TYPES,
@@ -42,41 +42,52 @@ def complete(system: str, payload: dict, model: str, key: str, backend: str, max
         )
         return asyncio.run(LLMClient(settings=settings, read_timeout=300).complete(system, payload)).data
     if backend == "ollama":
-        response = requests.post(
-            "http://127.0.0.1:11434/api/chat",
-            json={
-                "model": model, "format": "json", "stream": False, "think": False,
-                "messages": [{"role": "system", "content": system},
-                             {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}],
-                "options": {"num_predict": max_tokens, "num_ctx": 16384, "temperature": 0},
-            },
-            timeout=300,
-        )
-        response.raise_for_status()
-        return json.loads(response.json()["message"]["content"])
+        with LLMTransport(
+            provider="ollama", api_type="ollama_chat", read_timeout=300, connect_timeout=300
+        ) as transport:
+            response = transport.post_sync(
+                "http://127.0.0.1:11434/api/chat",
+                json=build_payload(
+                    "ollama_chat",
+                    model,
+                    system,
+                    json.dumps(payload, ensure_ascii=False),
+                    max_tokens,
+                    params={
+                        "format": "json",
+                        "think": False,
+                        "options": {"num_ctx": 16384, "temperature": 0},
+                    },
+                ),
+            )
+        if response.status_code >= 400:
+            raise RuntimeError(f"HTTP {response.status_code}")
+        return json.loads(decode_response("ollama_chat", response.json(), model).text)
     return deepseek(system, payload, model, key, max_tokens)
 
 
 def deepseek(system: str, payload: Any, model: str, key: str, max_tokens: int = 16000) -> dict[str, Any]:
-    response = requests.post(
-        API_URL,
-        headers={"Authorization": f"Bearer {key}"},
-        json={
-            "model": model,
-            "messages": [
-                {"role": "system", "content": system},
-                {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
-            ],
-            "response_format": {"type": "json_object"},
-            "thinking": {"type": "enabled"},
-            "max_tokens": max_tokens,
-            "stream": False,
-        },
-        timeout=600,
-    )
-    response.raise_for_status()
-    body = response.json()
-    return json.loads(body["choices"][0]["message"]["content"])
+    with LLMTransport(
+        provider="deepseek", api_type="openai_chat", read_timeout=600, connect_timeout=600
+    ) as transport:
+        response = transport.post_sync(
+            API_URL,
+            headers={"Authorization": f"Bearer {key}"},
+            json=build_payload(
+                "openai_chat",
+                model,
+                system,
+                json.dumps(payload, ensure_ascii=False),
+                max_tokens,
+                params={
+                    "response_format": {"type": "json_object"},
+                    "thinking": {"type": "enabled"},
+                },
+            ),
+        )
+    if response.status_code >= 400:
+        raise RuntimeError(f"HTTP {response.status_code}")
+    return json.loads(decode_response("openai_chat", response.json(), model).text)
 
 
 def review_batches(

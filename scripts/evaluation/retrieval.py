@@ -14,13 +14,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-import httpx
-
-from app.assistant.client import AssistantNotConfigured, AssistantUnavailable, LLMClient
+from app.assistant.client import AssistantNotConfigured, AssistantUnavailable, CompletionClient, ProviderClient
 from app.assistant.prompts import PROMPT_VERSION
 from app.assistant.retrieval import evidence_for
 from app.assistant.service import answer
-from app.infra.config import LLMSettings, assistant_deadline, data_directory, load_env
+from app.infra.config import assistant_deadline, data_directory, load_env
 from app.infra.files import write_json
 
 DATA = data_directory()
@@ -134,21 +132,39 @@ def percentile(values: Sequence[float], fraction: float) -> float | None:
     return round(sorted(values)[max(0, math.ceil(fraction * len(values)) - 1)], 3)
 
 
-def price(usage: dict, input_rate: float, output_rate: float, cached_rate: float | None) -> float | None:
-    incoming, outgoing = usage.get("prompt_tokens"), usage.get("completion_tokens")
-    if not isinstance(incoming, int) or not isinstance(outgoing, int) or min(incoming, outgoing) < 0:
-        return None
-    if "prompt_cache_hit_tokens" in usage:
-        cached = usage["prompt_cache_hit_tokens"]
+def price(
+    usage: dict, input_rate: float, output_rate: float, cached_rate: float | None,
+    *, api_type: str = "openai_chat",
+) -> float | None:
+    if api_type == "ollama_chat":
+        incoming, outgoing = usage.get("prompt_eval_count"), usage.get("eval_count")
+        cached = usage.get("prompt_eval_cached_count", 0)
+    elif api_type == "anthropic_messages":
+        incoming, outgoing = usage.get("input_tokens"), usage.get("output_tokens")
+        # Cache creation has its own tariff. The CLI has no cache write rate.
+        if usage.get("cache_creation_input_tokens") not in (None, 0):
+            return None
+        cached = usage.get("cache_read_input_tokens")
+        if cached is None:
+            cached = 0
+        if type(incoming) is not int or incoming < 0 or type(cached) is not int or cached < 0:
+            return None
+        incoming += cached
     else:
-        details = usage.get("prompt_tokens_details")
+        prefix, output = ("input", "output") if api_type == "openai_responses" else ("prompt", "completion")
+        incoming, outgoing = usage.get(f"{prefix}_tokens"), usage.get(f"{output}_tokens")
+        details = usage.get(f"{prefix}_tokens_details")
         cached = details.get("cached_tokens", 0) if isinstance(details, dict) else 0
-    if not isinstance(cached, int) or not 0 <= cached <= incoming or cached_rate is None:
+        if api_type == "openai_chat":
+            cached = usage.get("prompt_cache_hit_tokens", cached)
+    if type(incoming) is not int or type(outgoing) is not int or min(incoming, outgoing) < 0:
+        return None
+    if type(cached) is not int or not 0 <= cached <= incoming or cached_rate is None:
         cached = 0
     return ((incoming - cached) * input_rate + cached * (cached_rate or 0) + outgoing * output_rate) / 1_000_000
 
 
-async def live_case(case: dict, client: LLMClient, args: argparse.Namespace) -> dict:
+async def live_case(case: dict, client: CompletionClient, args: argparse.Namespace, *, api_type: str) -> dict:
     started = time.perf_counter()
     trace: dict = {}
     row: dict[str, Any] = {"id": case["id"], "question": case["question"], "locale": case["locale"],
@@ -171,9 +187,17 @@ async def live_case(case: dict, client: LLMClient, args: argparse.Namespace) -> 
     row["search_mode"] = trace.get("search_mode")
     row["vector_hits"] = trace.get("vector_hits")
     row["usage"] = trace.get("usage", {})
+    previous_usage = trace.get("previous_usage")
+    if previous_usage is not None:
+        row["previous_usage"] = previous_usage
     row["evidence"] = trace.get("evidence", [])
     if args.input_usd is not None and args.output_usd is not None:
-        row["estimated_cost_usd"] = price(row["usage"], args.input_usd, args.output_usd, args.cached_input_usd)
+        attempts = [row["usage"]] if previous_usage is None else [previous_usage, row["usage"]]
+        costs = [
+            price(usage, args.input_usd, args.output_usd, args.cached_input_usd, api_type=api_type)
+            for usage in attempts
+        ]
+        row["estimated_cost_usd"] = None if None in costs else sum(cost for cost in costs if cost is not None)
     return row
 
 
@@ -256,21 +280,39 @@ async def main() -> None:
             "passage_mrr": round(sum(1 / rank for rank in ranks if rank) / len(ranks), 4) if ranks else None,
         }
     else:
-        settings = LLMSettings.from_env()
-        if not settings.api_key:
-            parser.error(f"No API key configured for {settings.provider}")
-        report.update(provider=settings.provider, model=settings.model, max_tokens=settings.max_tokens or None,
-                      thinking=settings.thinking, reasoning_effort=settings.reasoning_effort or None,
-                      pricing={"input": args.input_usd, "output": args.output_usd, "cached_input": args.cached_input_usd})
-        async with httpx.AsyncClient() as http:
-            client = LLMClient(http, settings)
+        client = ProviderClient()
+        try:
+            try:
+                profile = client.validate()
+                assistant_deadline()
+            except (AssistantNotConfigured, ValueError) as exc:
+                parser.error(str(exc))
+            thinking = profile.params.get("thinking")
+            reasoning = profile.params.get("reasoning")
+            template = profile.params.get("chat_template_kwargs")
+            thinking_type = thinking.get("type") if isinstance(thinking, dict) else None
+            if isinstance(template, dict) and "enable_thinking" in template:
+                thinking_type = "enabled" if template["enable_thinking"] else "disabled"
+            effort = reasoning.get("effort") if isinstance(reasoning, dict) else profile.params.get("reasoning_effort")
+            if profile.api_type == "ollama_chat":
+                effort = profile.params.get("think")
+            if thinking_type is None and effort == "none":
+                thinking_type = "disabled"
+            report.update(
+                provider=profile.provider, model=profile.model, api_type=profile.api_type, max_tokens=profile.max_tokens,
+                thinking=thinking_type if isinstance(thinking_type, str) else "default",
+                reasoning_effort=effort if isinstance(effort, (str, bool)) else None,
+                pricing={"input": args.input_usd, "output": args.output_usd, "cached_input": args.cached_input_usd},
+            )
             for case in cases:
                 try:
-                    rows.append(await live_case(case, client, args))
+                    rows.append(await live_case(case, client, args, api_type=profile.api_type))
                 except AssistantNotConfigured as exc:
                     report["aborted"] = str(exc)
                     break
                 print(case["id"], "PASS" if rows[-1]["passed"] else "FAIL", round(rows[-1]["latency_ms"]), "ms")
+        finally:
+            await client.aclose()
         run_metrics = summarize(rows) if rows else {"cases": 0}
     retrieval_ids = {case["id"] for case in cases if case.get("requested_mode") != "general"}
     searched = {row["id"]: row for row in rows if row["id"] in retrieval_ids}

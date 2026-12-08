@@ -1,10 +1,10 @@
 import logging
 import mimetypes
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from typing import Any
 
-import httpx
 from fastapi import FastAPI
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
@@ -15,13 +15,19 @@ from app.api.errors import http_error, validation_error
 from app.api.paths import API_PREFIX
 from app.api.routes import articles, assistant, health, media, search, terms
 from app.api.schemas.common import ErrorResponse
-from app.assistant.client import CompletionClient, LLMClient
+from app.assistant.client import CompletionClient, ProviderClient
 from app.catalog import storage
 from app.catalog.release import verify_release
 from app.infra.config import RELEASE_DIR, cors_origins
 from app.infra.redis_limits import RateLimiter, RedisLimiter
 from app.middleware.body_limit import AssistantBodyLimitMiddleware
 from app.middleware.request_limits import request_limits
+
+
+def _method(instance: object, name: str) -> Callable[..., Any] | None:
+    # Type lookup keeps Mock autoattributes from faking lifecycle hooks.
+    method = getattr(type(instance), name, None)
+    return method if callable(method) else None
 
 
 @asynccontextmanager
@@ -44,15 +50,15 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     application.state.semantic_readiness = readiness
     with readiness.monitor():
         client = application.state.llm_client
-        if isinstance(client, LLMClient) and client.http is None:
-            async with httpx.AsyncClient() as http:
-                client.http = http
-                try:
-                    yield
-                finally:
-                    client.http = None
-        else:
+        prepare = _method(client, "prepare")
+        if prepare is not None:
+            prepare(client)
+        try:
             yield
+        finally:
+            aclose = _method(client, "aclose")
+            if aclose is not None:
+                await aclose(client)
 
 
 def create_app(
@@ -66,7 +72,7 @@ def create_app(
         exception_handlers={RequestValidationError: validation_error, HTTPException: http_error},
     )
     application.state.rate_limiter = RedisLimiter() if rate_limiter is None else rate_limiter
-    application.state.llm_client = LLMClient() if llm_client is None else llm_client
+    application.state.llm_client = ProviderClient() if llm_client is None else llm_client
 
     origins = cors_origins()
     if origins:

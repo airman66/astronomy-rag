@@ -2,8 +2,11 @@
 
 import json
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
+import httpx
+
+from app.llm.transport import LLMTransport
 from app.pipeline import translate
 
 
@@ -14,30 +17,40 @@ class ScopedTranslationCacheTests(unittest.TestCase):
         self.enterContext(patch.object(translate.time, "sleep"))
 
     def test_same_source_in_different_fields_is_translated_separately(self):
+        calls: list[httpx.Request] = []
         requests_seen = []
+        bodies = []
 
-        def post(_url, **kwargs):
-            rows = json.loads(kwargs["json"]["messages"][1]["content"])
+        def handler(request: httpx.Request) -> httpx.Response:
+            calls.append(request)
+            body = json.loads(request.content)
+            bodies.append(body)
+            rows = json.loads(body["messages"][1]["content"])
             requests_seen.extend(rows)
-            response = Mock()
-            response.json.return_value = {"choices": [{"message": {"content": json.dumps({
+            return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps({
                 row["id"]: "Светило" if "stars" in row["context"] else "Звезда"
                 for row in rows
-            }, ensure_ascii=False)}}]}
-            return response
+            }, ensure_ascii=False)}}]})
 
-        with patch.object(translate.requests, "post", side_effect=post) as http:
-            items = [
-                {"id": "a", "text": "Star", "context": "article:stars | heading"},
-                {"id": "b", "text": "Star", "context": "term:star | title"},
-            ]
-            result = translate.translate_batch(items, "unit-test-key")
-            self.assertEqual(result, {"a": "Светило", "b": "Звезда"})
-            again = translate.translate_batch(items, "unit-test-key")
+        with httpx.Client(transport=httpx.MockTransport(handler)) as http:
+            transport = LLMTransport(provider="deepseek", api_type="openai_chat", sync_client=http)
+            with patch.object(translate, "LLMTransport", return_value=transport):
+                items = [
+                    {"id": "a", "text": "Star", "context": "article:stars | heading"},
+                    {"id": "b", "text": "Star", "context": "term:star | title"},
+                ]
+                result = translate.translate_batch(items, "unit-test-key")
+                self.assertEqual(result, {"a": "Светило", "b": "Звезда"})
+                again = translate.translate_batch(items, "unit-test-key")
         self.assertEqual(result, again)
-        self.assertEqual(http.call_count, 1)
+        self.assertEqual(len(calls), 1)
         self.assertEqual(len(requests_seen), 2)
         self.assertEqual(len(translate.CACHE), 2)
+        self.assertEqual(calls[0].headers["authorization"], "Bearer unit-test-key")
+        self.assertEqual(bodies[0]["model"], "deepseek-flash")
+        self.assertEqual(bodies[0]["temperature"], 0.1)
+        self.assertEqual(bodies[0]["thinking"], {"type": "disabled"})
+        self.assertEqual(bodies[0]["response_format"], {"type": "json_object"})
 
     def test_legacy_text_only_cache_entries_are_not_trusted(self):
         translate.CACHE["Star"] = "Устаревший перевод"

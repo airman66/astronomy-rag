@@ -7,6 +7,9 @@ from typing import Any
 
 import httpx
 
+from app.llm.protocols import LLMResponseError, build_payload, decode_response
+from app.llm.transport import LLMTransport, LLMTransportError
+
 DEEPSEEK = "deepseek"
 GIGACHAT = "gigachat"
 MODELS = {
@@ -18,6 +21,11 @@ URLS = {
     GIGACHAT: "https://foundation-models.api.cloud.ru/v1/chat/completions",
 }
 KEYS = {DEEPSEEK: "DEEPSEEK_API_KEY", GIGACHAT: "CLOUD_RU_API_KEY"}
+PROVIDERS = {DEEPSEEK: "deepseek", GIGACHAT: "cloud_ru"}
+
+
+def make_transport(name: str, **kwargs: Any) -> LLMTransport:
+    return LLMTransport(provider=PROVIDERS[name], api_type="openai_chat", **kwargs)
 
 
 @dataclass(frozen=True)
@@ -52,24 +60,29 @@ class Candidate:
             **options,
         }
 
-    async def call(self, http: httpx.AsyncClient, system: str, payload: dict) -> dict:
-        request = {
-            **self.configuration(),
-            "messages": [
-                {"role": "system", "content": system},
-                {
-                    "role": "user",
-                    "content": json.dumps(
-                        payload, ensure_ascii=False, separators=(",", ":")
-                    ),
-                },
-            ],
-        }
+    async def call(
+        self, http: httpx.AsyncClient | LLMTransport, system: str, payload: dict
+    ) -> dict:
+        if isinstance(http, LLMTransport):
+            transport = http
+            timeout = None
+        else:
+            transport = make_transport(self.name, async_client=http)
+            timeout = http.timeout
+        request = build_payload(
+            "openai_chat",
+            MODELS[self.name],
+            system,
+            json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
+            self.max_tokens,
+            params=self.configuration(),
+        )
         try:
-            response = await http.post(
+            response = await transport.post(
                 URLS[self.name],
                 json=request,
                 headers={"Authorization": f"Bearer {self.api_key}"},
+                timeout=timeout,
             )
             response.raise_for_status()
         except httpx.HTTPStatusError as exc:
@@ -77,14 +90,15 @@ class Candidate:
                 "error": f"HTTP {exc.response.status_code}",
                 "http_status": exc.response.status_code,
             }
-        except httpx.HTTPError as exc:
-            return {"error": type(exc).__name__}
+        except LLMTransportError as exc:
+            if exc.status is not None:
+                return {"error": f"HTTP {exc.status}", "http_status": exc.status}
+            return {"error": exc.error_class}
         try:
             body = response.json()
-            choice = body["choices"][0]
-            usage = body.get("usage")
-            usage = usage if isinstance(usage, dict) else {}
-            message = choice["message"]
+            result = decode_response("openai_chat", body, MODELS[self.name])
+            message = body["choices"][0]["message"]
+            usage = result.usage
             reasoning_details = usage.get("completion_tokens_details") or {}
             reasoning_tokens = reasoning_details.get("reasoning_tokens", 0)
             reasoning_visible = any(
@@ -93,12 +107,12 @@ class Candidate:
             )
             return {
                 "reported_model": body.get("model"),
-                "reported_provider": body.get("provider"),
-                "finish_reason": choice.get("finish_reason"),
+                "reported_provider": result.reported_provider,
+                "finish_reason": result.finish_reason,
                 "usage": usage,
                 "reasoning_observed": reasoning_visible
                 or (isinstance(reasoning_tokens, int) and reasoning_tokens > 0),
                 "content": message.get("content"),
             }
-        except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+        except (LLMResponseError, AttributeError, IndexError, KeyError, TypeError, ValueError):
             return {"error": "completion envelope"}

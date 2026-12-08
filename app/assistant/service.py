@@ -6,13 +6,13 @@ import re
 import time
 import uuid
 from collections.abc import Sequence
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Protocol, cast
 
 import redis
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
-from app.assistant.client import AssistantNotConfigured, AssistantUnavailable, CompletionClient, LLMClient
+from app.assistant.client import AssistantNotConfigured, AssistantUnavailable, CompletionClient
 from app.assistant.prompts import (
     ANSWER_PROMPT,
     MISSING_EVIDENCE,
@@ -37,6 +37,21 @@ log = logging.getLogger(__name__)
 
 class AssistantOverloaded(Exception):
     pass
+
+
+class _ValidatedClient(Protocol):
+    def validate(self) -> object: ...
+
+
+def _declared_method(instance: object, name: str) -> object | None:
+    # Type lookup keeps Mock autoattributes from faking lifecycle hooks.
+    method = getattr(type(instance), name, None)
+    return method if callable(method) else None
+
+
+def _validate_client(client: CompletionClient) -> None:
+    if _declared_method(client, "validate") is not None:
+        cast(_ValidatedClient, client).validate()
 
 
 class ModelBlock(BaseModel):
@@ -139,6 +154,7 @@ def render(
     reply: ReplyDecision, blocks: Sequence[ModelBlock], requested_mode: RequestMode,
     locale: str, evidence: dict[str, Evidence], model: str,
     *, question: str = "", article_scope: ArticleScope | None = None, prompt_version: str = PROMPT_VERSION,
+    provider: str | None = None, api_type: str | None = None,
 ) -> dict:
     fallback: ArticleFallback | None = None
     if isinstance(reply, ModelReply) and requested_mode != "general":
@@ -181,6 +197,11 @@ def render(
     review_status = None
     if used:
         review_status = "draft" if any(item.review_status == "draft" for item in used) else "reviewed"
+    diagnostics = {"prompt_version": prompt_version, "model": model}
+    if provider is not None:
+        diagnostics["provider"] = provider
+    if api_type is not None:
+        diagnostics["api_type"] = api_type
 
     return {
         "mode": mode,
@@ -192,7 +213,7 @@ def render(
         "review_status": review_status,
         "coverage": coverage,
         "blocks": [{"text": text, "source_indices": [indices[key] for key in keys]} for text, keys in passages],
-        "diagnostics": {"prompt_version": prompt_version, "model": model},
+        "diagnostics": diagnostics,
     }
 
 
@@ -267,17 +288,28 @@ async def answer(
     except AssistantUnavailable as exc:
         if trace is not None:
             trace["usage"] = exc.usage
+            if exc.previous_usage is not None:
+                trace["previous_usage"] = exc.previous_usage
         raise
     finally:
         if trace is not None:
             trace["llm_ms"] = round((time.perf_counter() - started) * 1000, 3)
     if trace is not None:
         trace["usage"] = completion.usage
+        if completion.previous_usage is not None:
+            trace["previous_usage"] = completion.previous_usage
+        if completion.provider is not None:
+            trace["provider"] = completion.provider
+        if completion.api_type is not None:
+            trace["api_type"] = completion.api_type
     try:
         reply = ModelReply.model_validate(completion.data)
-    except ValidationError as exc:
-        raise AssistantUnavailable("Модель вернула ответ вне схемы", usage=completion.usage) from exc
-    return render(reply, reply.blocks, mode, locale, evidence, completion.model, question=question, article_scope=scope)
+    except ValidationError:
+        raise AssistantUnavailable("Модель вернула ответ вне схемы", usage=completion.usage) from None
+    return render(
+        reply, reply.blocks, mode, locale, evidence, completion.model, question=question, article_scope=scope,
+        provider=completion.provider, api_type=completion.api_type,
+    )
 
 
 async def run_answer(
@@ -288,12 +320,11 @@ async def run_answer(
     client: CompletionClient,
     limiter: RateLimiter,
 ) -> dict:
-    if isinstance(client, LLMClient):
-        client.configured_settings()
+    _validate_client(client)
     try:
         deadline = assistant_deadline()
-    except ValueError as exc:
-        raise AssistantNotConfigured("Некорректный таймаут помощника") from exc
+    except ValueError:
+        raise AssistantNotConfigured("Некорректный таймаут помощника") from None
 
     token = str(uuid.uuid4())
     if not await run_in_threadpool(limiter.acquire_call, token):

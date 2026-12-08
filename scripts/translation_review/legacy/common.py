@@ -4,6 +4,8 @@ import json
 
 import requests
 
+from app.llm.protocols import LLMResponseError, build_payload, decode_response
+from app.llm.transport import LLMConfigurationError, LLMTransport, LLMTransportError
 from scripts.translation_review.common import DATA, legacy_translation_path
 
 CACHE = DATA / "processed/.translation-cache.json"
@@ -30,21 +32,34 @@ def batches(rows: list[dict], max_chars: int) -> list[list[dict]]:
 
 
 def request_json(system: str, payload: list[dict], key: str) -> dict:
-    response = requests.post(
-        "https://api.deepseek.com/chat/completions",
-        headers={"Authorization": f"Bearer {key}"},
-        json={
-            "model": "deepseek-flash",
-            "messages": [
-                {"role": "system", "content": system},
-                {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
-            ],
-            "thinking": {"type": "disabled"},
-            "response_format": {"type": "json_object"},
-            "max_tokens": 8192,
-            "temperature": 0,
-        },
-        timeout=120,
-    )
-    response.raise_for_status()
-    return json.loads(response.json()["choices"][0]["message"]["content"])
+    # Legacy callers retry requests.RequestException and ValueError; keep both types.
+    try:
+        with LLMTransport(
+            provider="deepseek", api_type="openai_chat", read_timeout=120, connect_timeout=120
+        ) as transport:
+            response = transport.post_sync(
+                "https://api.deepseek.com/chat/completions",
+                headers={"Authorization": f"Bearer {key}"},
+                json=build_payload(
+                    "openai_chat",
+                    "deepseek-flash",
+                    system,
+                    json.dumps(payload, ensure_ascii=False),
+                    8192,
+                    params={
+                        "thinking": {"type": "disabled"},
+                        "response_format": {"type": "json_object"},
+                        "temperature": 0,
+                    },
+                ),
+            )
+    except LLMConfigurationError as exc:
+        raise requests.RequestException(f"LLM request failed: {exc}") from None
+    except LLMTransportError as exc:
+        raise requests.RequestException(f"LLM request failed: {exc.error_class}") from None
+    if response.status_code >= 400:
+        raise requests.RequestException(f"HTTP {response.status_code}")
+    try:
+        return json.loads(decode_response("openai_chat", response.json(), "deepseek-flash").text)
+    except LLMResponseError as exc:
+        raise ValueError(str(exc)) from None

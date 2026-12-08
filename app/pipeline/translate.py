@@ -11,15 +11,16 @@ import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-import requests
-
 from app.assistant.client import AssistantNotConfigured, LLMClient
 from app.infra.config import LLMSettings, ROOT, data_directory, load_env
 from app.infra.files import write_json
+from app.llm.protocols import build_payload, decode_response
+from app.llm.transport import LLMTransport
 from app.pipeline.translation_fields import fields
 
 DATA = data_directory(ROOT / "data")
@@ -140,59 +141,74 @@ def translate_batch(items: list[dict[str, str]], key: str, client: LLMClient | N
         "or line break. Translate labels, alt text, and captions. Do not omit, summarize, "
         "or leave English words untranslated unless they are proper names/acronyms."
     )
+    payload = build_payload(
+        "openai_chat",
+        MODEL,
+        prompt,
+        json.dumps(request_items, ensure_ascii=False),
+        8192,
+        params={
+            "temperature": 0.1,
+            "thinking": {"type": "disabled"},
+            "response_format": {"type": "json_object"},
+        },
+    )
     last: Exception | None = None
-    for attempt in range(5):
-        try:
-            if client:
-                result = asyncio.run(client.complete(prompt, {"items": request_items})).data
-            else:
-                response = requests.post(
-                    API_URL,
-                    headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
-                    json={"model": MODEL, "messages": [
-                        {"role": "system", "content": prompt},
-                        {"role": "user", "content": json.dumps(request_items, ensure_ascii=False)},
-                    ], "temperature": 0.1, "max_tokens": 8192,
-                        "thinking": {"type": "disabled"}, "response_format": {"type": "json_object"}},
-                    timeout=120,
-                )
-                response.raise_for_status()
-                result = json.loads(response.json()["choices"][0]["message"]["content"])
-            if set(result) != {item["id"] for item in request_items} or not all(
-                isinstance(v, str) and v.strip() for v in result.values()
-            ):
-                raise ValueError("Model response keys/values do not match request")
-            for item in request_items:
-                identifier = item["id"]
-                expected = markers[identifier]
-                value = result[identifier]
-                if sorted(MARKER_RE.findall(value)) != sorted(expected):
-                    raise ValueError(f"Protected number/unit markers changed for {identifier}")
-                for marker, original in expected.items():
-                    value = value.replace(marker, original)
-                result[identifier] = value
-                source, _context = source_by_id[identifier]
-                before = protected_tokens(source)
-                after = protected_tokens(value)
-                if before != after:
-                    raise ValueError(f"Numeric/unit token mismatch for {item['id']}: {before!r} != {after!r}")
-            with CACHE_LOCK:
-                for (source, context), identifier in unique.items():
-                    CACHE[translation_cache_key(source, context)] = result[identifier]
-                write_json(TRANSLATION_CACHE, CACHE)
-            for item in items:
-                resolved[item["id"]] = CACHE[translation_cache_key(item["text"], item.get("context", ""))]
-            return resolved
-        except AssistantNotConfigured:
-            raise
-        except requests.HTTPError as exc:
-            if exc.response is not None and exc.response.status_code in {401, 402, 403}:
+    connection = (
+        nullcontext()
+        if client
+        else LLMTransport(provider="deepseek", api_type="openai_chat", read_timeout=120, connect_timeout=120)
+    )
+    with connection as transport:
+        for attempt in range(5):
+            try:
+                if client:
+                    result = asyncio.run(client.complete(prompt, {"items": request_items})).data
+                else:
+                    assert transport is not None
+                    response = transport.post_sync(
+                        API_URL,
+                        headers={
+                            "Authorization": f"Bearer {key}",
+                            "Content-Type": "application/json",
+                        },
+                        json=payload,
+                    )
+                    if response.status_code in {401, 402, 403}:
+                        raise AssistantNotConfigured(f"HTTP {response.status_code}", response.status_code)
+                    if response.status_code >= 400:
+                        raise RuntimeError(f"HTTP {response.status_code}")
+                    result = json.loads(decode_response("openai_chat", response.json(), MODEL).text)
+                if set(result) != {item["id"] for item in request_items} or not all(
+                    isinstance(v, str) and v.strip() for v in result.values()
+                ):
+                    raise ValueError("Model response keys/values do not match request")
+                for item in request_items:
+                    identifier = item["id"]
+                    expected = markers[identifier]
+                    value = result[identifier]
+                    if sorted(MARKER_RE.findall(value)) != sorted(expected):
+                        raise ValueError(f"Protected number/unit markers changed for {identifier}")
+                    for marker, original in expected.items():
+                        value = value.replace(marker, original)
+                    result[identifier] = value
+                    source, _context = source_by_id[identifier]
+                    before = protected_tokens(source)
+                    after = protected_tokens(value)
+                    if before != after:
+                        raise ValueError(f"Numeric/unit token mismatch for {item['id']}: {before!r} != {after!r}")
+                with CACHE_LOCK:
+                    for (source, context), identifier in unique.items():
+                        CACHE[translation_cache_key(source, context)] = result[identifier]
+                    write_json(TRANSLATION_CACHE, CACHE)
+                for item in items:
+                    resolved[item["id"]] = CACHE[translation_cache_key(item["text"], item.get("context", ""))]
+                return resolved
+            except AssistantNotConfigured:
                 raise
-            last = exc
-            time.sleep(min(2 ** attempt, 16))
-        except Exception as exc:
-            last = exc
-            time.sleep(min(2 ** attempt, 16))
+            except Exception as exc:
+                last = exc
+                time.sleep(min(2 ** attempt, 16))
     raise RuntimeError(f"Batch failed after retries: {last}")
 
 def main() -> None:
@@ -210,8 +226,12 @@ def main() -> None:
     key = os.environ.get("DEEPSEEK_API_KEY", "")
     client = None
     if args.provider == "runpod":
-        os.environ["ASSISTANT_PROVIDER"] = "runpod"
-        settings = replace(LLMSettings.from_env(), max_tokens=8192, thinking="disabled", reasoning_effort="none")
+        settings = replace(
+            LLMSettings.from_env(provider="runpod"),
+            max_tokens=8192,
+            thinking="disabled",
+            reasoning_effort="none",
+        )
         client = LLMClient(settings=settings, read_timeout=300)
         client.configured_settings()
     elif not key:
