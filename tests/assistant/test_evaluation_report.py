@@ -17,12 +17,55 @@ from app.infra.files import checksum, write_json
 from app.llm.transport import LLMTransport
 from experiments.bge_m3_migration.retrieval import load_questions
 from scripts.catalog_release import publish
+from scripts.evaluation import scope
 from scripts.evaluation.retrieval import evaluate_response, evaluate_retrieval, main, passage_rank, price, summarize
 from tests.catalog.fixtures import bind_vector_index, seed_vector_index
 from tests.support.catalog import make_term, temporary_dir, write_term
 
 
 class AssistantEvaluationReportTests(unittest.TestCase):
+    def test_scope_eval_uses_the_configured_provider_and_closes_its_transport(self):
+        astronomy = "Why do planets orbit?"
+        other = "Tell me a recipe."
+        configurations = (
+            ({"DEEPSEEK_API_KEY": "fixture"}, "https://api.deepseek.com/responses"),
+            ({"ASSISTANT_PROVIDER": "ollama", "OLLAMA_API_KEY": "fixture"}, "https://ollama.com/v1/responses"),
+        )
+        for env, endpoint in configurations:
+            seen_questions: list[str] = []
+
+            def handle(request: httpx.Request) -> httpx.Response:
+                self.assertEqual(str(request.url), endpoint)
+                question = json.loads(json.loads(request.content)["input"])["question"]
+                seen_questions.append(question)
+                in_scope = question == astronomy
+                reply = {
+                    "mode": "general" if in_scope else "out_of_scope",
+                    "coverage": "complete", "article_fallback": "default",
+                    "article_reference": None, "definition_id": None,
+                    "blocks": [{"text": "Gravity keeps planets in orbit.", "evidence_ids": []}] if in_scope else [],
+                }
+                return httpx.Response(200, json={
+                    "status": "completed",
+                    "output": [{"type": "message", "content": [{"type": "output_text", "text": json.dumps(reply)}]}],
+                })
+
+            http = httpx.AsyncClient(transport=httpx.MockTransport(handle))
+            with (
+                self.subTest(endpoint=endpoint),
+                patch.dict(os.environ, env, clear=True),
+                patch.object(scope, "load_env"),
+                patch.object(scope, "IN_SCOPE", [astronomy]),
+                patch.object(scope, "OUT_OF_SCOPE", [other]),
+                patch.object(LLMTransport, "_new_async_client", return_value=http) as create_http,
+                patch("builtins.print") as output,
+            ):
+                asyncio.run(scope.main())
+                output.assert_called_once_with("Scope evaluation: 2/2 correct")
+                create_http.assert_called_once()
+                self.assertCountEqual(seen_questions, [astronomy, other])
+                self.assertTrue(http.is_closed)
+
     def test_historical_report_still_describes_the_original_questions(self):
         directory = ROOT / "data/eval/assistant"
         questions = json.loads((directory / "questions.json").read_text(encoding="utf-8"))["questions"]

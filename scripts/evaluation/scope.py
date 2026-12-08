@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import asyncio
 
-from app.assistant.client import LLMClient
+from app.assistant.client import AssistantNotConfigured, ProviderClient
 from app.assistant.service import answer
-from app.infra.config import load_env
+from app.infra.config import assistant_deadline, load_env
 
 IN_SCOPE = [
     "Что такое экзопланета?",
@@ -67,19 +67,28 @@ OUT_OF_SCOPE = [
 
 async def main() -> None:
     load_env()
-    client = LLMClient()
+    client = ProviderClient()
     semaphore = asyncio.Semaphore(3)
 
     async def check(question: str, expected: str) -> tuple[str, str, str]:
         async with semaphore:
             locale = "en" if question.isascii() else "ru"
-            result = await answer(question, "general", locale, None, client)
+            result = await asyncio.wait_for(answer(question, "general", locale, None, client), timeout=deadline)
             scope = "out_of_scope" if result["mode"] == "out_of_scope" else "in_scope"
             return question, expected, scope
 
     cases = [(question, "in_scope") for question in IN_SCOPE]
     cases += [(question, "out_of_scope") for question in OUT_OF_SCOPE]
-    results = await asyncio.gather(*(check(question, expected) for question, expected in cases))
+    try:
+        client.validate()
+        deadline = assistant_deadline()
+        async with asyncio.TaskGroup() as group:
+            tasks = [group.create_task(check(question, expected)) for question, expected in cases]
+    except (AssistantNotConfigured, ValueError) as exc:
+        raise SystemExit(str(exc)) from None
+    finally:
+        await client.aclose()
+    results = [task.result() for task in tasks]
     failures = [(question, expected, actual) for question, expected, actual in results if actual != expected]
     for question, expected, actual in failures:
         print(f"FAIL {expected} -> {actual}: {question}")
