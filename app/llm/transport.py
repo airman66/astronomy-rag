@@ -101,7 +101,8 @@ def _explicit_proxy(value: str) -> ProxySelection:
         parsed = urlsplit(value)
         host = parsed.hostname
         parsed.port
-    except ValueError:
+        httpx.URL(value)
+    except (ValueError, httpx.InvalidURL):
         raise LLMConfigurationError("Invalid LLM proxy URL") from None
     if parsed.scheme.casefold() not in _PROXY_SCHEMES or not host:
         raise LLMConfigurationError("Invalid LLM proxy URL") from None
@@ -141,6 +142,19 @@ def _is_ssl_error(exc: BaseException) -> bool:
     return False
 
 
+def _environment_ssl_context() -> ssl.SSLContext | None:
+    # Match HTTPX's CA precedence independently of environment proxy routing.
+    cafile = os.getenv("SSL_CERT_FILE")
+    capath = os.getenv("SSL_CERT_DIR") if not cafile else None
+    if not cafile and not capath:
+        return None
+    try:
+        return ssl.create_default_context(cafile=cafile or None, capath=capath)
+    except (OSError, ValueError):
+        variable = "SSL_CERT_FILE" if cafile else "SSL_CERT_DIR"
+        raise LLMConfigurationError(f"Invalid {variable} for LLM transport") from None
+
+
 class LLMTransport:
     """Async and sync HTTP client pool scoped to one LLM provider."""
 
@@ -167,7 +181,11 @@ class LLMTransport:
         self.provider = provider
         self.api_type = api_type
         self.proxy = select_proxy(provider, proxy=proxy, environ=environ)
-        self.verify = verify
+        proxy_url = self.proxy.url
+        https_proxy = proxy_url is not None and urlsplit(proxy_url).scheme.casefold() == "https"
+        environment_ca = _environment_ssl_context() if verify is True or https_proxy else None
+        self.verify = environment_ca if verify is True and environment_ca is not None else verify
+        self._proxy_ssl_context = environment_ca if https_proxy else None
         self.read_timeout = read_timeout
         self.connect_timeout = connect_timeout
         self.trust_env = trust_env
@@ -324,8 +342,11 @@ class LLMTransport:
         }
         if self.limits is not None:
             kwargs["limits"] = self.limits
-        if key == "proxy":
-            kwargs["proxy"] = self.proxy.url
+        if key == "proxy" and self.proxy.url is not None:
+            kwargs["proxy"] = (
+                httpx.Proxy(self.proxy.url, ssl_context=self._proxy_ssl_context)
+                if self._proxy_ssl_context is not None else self.proxy.url
+            )
         return kwargs
 
     def _new_async_client(self, key: str) -> httpx.AsyncClient:

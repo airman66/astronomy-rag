@@ -10,6 +10,8 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
+import httpx
+
 
 class ProviderSettingsError(ValueError):
     """The selected provider profile is invalid; messages name variables only."""
@@ -39,7 +41,7 @@ _PROTOCOL_PATHS = {
 }
 _CUSTOM_API_TYPES = frozenset(_PROTOCOL_PATHS)
 _RESERVED_HEADERS = frozenset(
-    {"authorization", "x-api-key", "proxy-authorization", "cookie", "host"}
+    {"authorization", "x-api-key", "proxy-authorization", "cookie", "host", "content-length", "transfer-encoding"}
 )
 _RESERVED_PARAMS = frozenset(
     {
@@ -71,10 +73,10 @@ def _required(env: Mapping[str, str], name: str) -> str:
 
 
 def _required_secret(env: Mapping[str, str], name: str) -> str:
-    value = env.get(name) or ""
-    if not value.strip():
-        raise ProviderSettingsError(f"{name} is required")
-    return value.strip()
+    value = _required(env, name)
+    if not _valid_header_value(value):
+        raise ProviderSettingsError(f"{name} must be a valid HTTP header value")
+    return value
 
 
 def _protocol(env: Mapping[str, str], name: str, default: str, allowed: frozenset[str]) -> str:
@@ -133,10 +135,12 @@ def _json_object(env: Mapping[str, str], name: str) -> dict[str, Any]:
         return {}
     try:
         value = json.loads(raw, parse_constant=_reject_json_constant)
-    except (TypeError, ValueError):
-        raise ProviderSettingsError(f"{name} must be a JSON object") from None
-    if not isinstance(value, dict):
-        raise ProviderSettingsError(f"{name} must be a JSON object")
+        if not isinstance(value, dict):
+            raise ValueError
+        # Match the JSON encoding used for provider requests, including nested values.
+        json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf-8")
+    except (ValueError, RecursionError):
+        raise ProviderSettingsError(f"{name} must be a valid UTF-8 JSON object") from None
     return value
 
 
@@ -148,7 +152,8 @@ def _validate_url(value: str, name: str, *, allow_query: bool) -> None:
     try:
         parsed = urlsplit(value)
         username, password, host, port = parsed.username, parsed.password, parsed.hostname, parsed.port
-    except ValueError:
+        httpx.URL(value)
+    except (ValueError, httpx.InvalidURL):
         raise ProviderSettingsError(f"{name} must be an absolute HTTP(S) URL") from None
     if parsed.scheme not in ("http", "https") or not parsed.netloc or not host:
         raise ProviderSettingsError(f"{name} must be an absolute HTTP(S) URL")
@@ -193,7 +198,7 @@ def _custom_auth_type(env: Mapping[str, str], api_type: str, key: str) -> str:
 
 
 def _valid_header_value(value: str) -> bool:
-    if "\r" in value or "\n" in value or "\x7f" in value:
+    if value != value.strip(" \t") or "\x7f" in value:
         return False
     if any(ord(char) < 0x20 and char != "\t" for char in value):
         return False
@@ -274,7 +279,10 @@ def _deepseek(env: Mapping[str, str]) -> AssistantProfile:
     max_tokens = _budget(env, "ASSISTANT_MAX_OUTPUT_TOKENS") or 768
     if api_type == "openai_responses":
         endpoint = "https://api.deepseek.com/responses"
-        params: dict[str, Any] = {"reasoning": {"effort": "none"}}
+        params: dict[str, Any] = {
+            "reasoning": {"effort": "none"},
+            "text": {"format": {"type": "json_object"}},
+        }
     else:
         endpoint = "https://api.deepseek.com/chat/completions"
         params = {"thinking": {"type": "disabled"}, "response_format": {"type": "json_object"}}
@@ -427,6 +435,8 @@ def _custom(env: Mapping[str, str]) -> AssistantProfile:
     endpoint = _custom_endpoint(env, api_type)
     key = _text(env, "CUSTOM_API_KEY")
     auth_type = _custom_auth_type(env, api_type, key)
+    if auth_type != "none" and not _valid_header_value(key):
+        raise ProviderSettingsError("CUSTOM_API_KEY must be a valid HTTP header value")
     params = _custom_params(env, api_type)
     temperature = _temperature(env)
     if temperature is not None:

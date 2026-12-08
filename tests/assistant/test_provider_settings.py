@@ -47,7 +47,7 @@ class ProviderSettingsTests(unittest.TestCase):
         message = self.config_error("ASSISTANT_PROVIDER", "unknown")
         self.assertNotIn("unknown", message)
 
-    def test_deepseek_defaults_to_responses_without_native_json(self):
+    def test_deepseek_defaults_to_responses_with_native_json(self):
         profile = self.make_profile("deepseek", DEEPSEEK_API_KEY="key")
         self.assertEqual(profile.provider, "deepseek")
         self.assertEqual(profile.api_type, "openai_responses")
@@ -55,7 +55,10 @@ class ProviderSettingsTests(unittest.TestCase):
         self.assertEqual(profile.model, "deepseek-flash")
         self.assertEqual(profile.max_tokens, 768)
         self.assertEqual(profile.read_timeout, 35.0)
-        self.assertEqual(profile.params, {"reasoning": {"effort": "none"}})
+        self.assertEqual(profile.params, {
+            "reasoning": {"effort": "none"},
+            "text": {"format": {"type": "json_object"}},
+        })
         self.assertEqual(profile.headers["Authorization"], "Bearer key")
         self.assertFalse(profile.retry_json)
 
@@ -415,10 +418,13 @@ class ProviderSettingsTests(unittest.TestCase):
         self.custom_error("CUSTOM_HEADERS_JSON", CUSTOM_HEADERS_JSON="{")
 
     def test_json_rejects_non_finite_numbers(self):
-        for raw in ('{"x": NaN}', '{"x": Infinity}', '{"x": -Infinity}'):
+        for raw in ('{"x": NaN}', '{"x": Infinity}', '{"x": -Infinity}', '{"x": [1e309, -1e309]}'):
             with self.subTest(raw=raw):
                 self.custom_error("CUSTOM_PARAMS_JSON", CUSTOM_PARAMS_JSON=raw)
                 self.custom_error("CUSTOM_HEADERS_JSON", CUSTOM_HEADERS_JSON=raw)
+
+    def test_custom_params_reject_lone_surrogate(self):
+        self.custom_error("CUSTOM_PARAMS_JSON", CUSTOM_PARAMS_JSON=r'{"metadata": {"tag": "\ud800"}}')
 
     def test_anthropic_version_is_allowed_only_for_anthropic(self):
         profile = self.custom_profile(

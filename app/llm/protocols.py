@@ -324,7 +324,11 @@ def _decode_anthropic(body: object, model: str) -> LLMResult:
 
 def _decode_ollama(body: object, model: str) -> LLMResult:
     data = _response_object(body)
-    usage = {key: data[key] for key in ("prompt_eval_count", "eval_count") if key in data}
+    usage = {
+        key: data[key]
+        for key in ("prompt_eval_count", "prompt_eval_cached_count", "eval_count")
+        if key in data
+    }
     message = data.get("message")
     if not isinstance(message, dict):
         raise LLMResponseError("LLM response envelope is invalid", usage=usage)

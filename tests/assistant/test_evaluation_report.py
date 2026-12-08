@@ -8,10 +8,13 @@ import unittest
 from collections import Counter
 from unittest.mock import patch
 
+import httpx
+
 from app.catalog import storage
 from app.catalog.corpus import corpus_digest
 from app.infra.config import ROOT
 from app.infra.files import checksum, write_json
+from app.llm.transport import LLMTransport
 from experiments.bge_m3_migration.retrieval import load_questions
 from scripts.catalog_release import publish
 from scripts.evaluation.retrieval import evaluate_response, evaluate_retrieval, main, passage_rank, price, summarize
@@ -88,6 +91,74 @@ class AssistantEvaluationReportTests(unittest.TestCase):
         self.assertEqual(price({**usage, "prompt_cache_hit_tokens": None}, 1, 2, 0.1), 0.0014)
         self.assertEqual(price(usage, 1, 2, None), 0.0014)
         self.assertIsNone(price({"prompt_tokens": -1, "completion_tokens": 5}, 1, 2, 0.1))
+
+    def test_price_handles_messages_cache_usage_without_assuming_a_write_rate(self):
+        usage = {"input_tokens": 700, "output_tokens": 200, "cache_read_input_tokens": 300}
+        self.assertEqual(price(usage, 1, 2, 0.1, api_type="anthropic_messages"), 0.00113)
+        self.assertIsNone(price({**usage, "cache_creation_input_tokens": 300}, 1, 2, 0.1,
+                                api_type="anthropic_messages"))
+
+    def test_live_eval_uses_production_profiles_and_prices_all_attempts(self):
+        directory = temporary_dir(self)
+        suite = directory / "questions.json"
+        output = directory / "report.json"
+        write_json(suite, {"questions": [
+            {"id": "orbit", "question": "Why do planets orbit?", "locale": "en",
+             "requested_mode": "general", "expected_modes": ["general"]},
+        ]})
+        cli = ["evaluate", "--check", "--suite", str(suite), "--output", str(output),
+               "--input-usd", "1", "--output-usd", "2", "--cached-input-usd", "0.1"]
+        answer = json.dumps({
+            "mode": "general", "coverage": "complete", "article_fallback": "default",
+            "article_reference": None, "definition_id": None,
+            "blocks": [{"text": "Gravity keeps planets in orbit.", "evidence_ids": []}],
+        })
+        cases = (
+            ({"DEEPSEEK_API_KEY": "fixture"}, "deepseek", "openai_responses",
+             "https://api.deepseek.com/responses", 0.00122, 1),
+            ({"ASSISTANT_PROVIDER": "ollama", "OLLAMA_API_KEY": "fixture", "OLLAMA_API_TYPE": "ollama_chat"},
+             "ollama", "ollama_chat", "https://ollama.com/api/chat", 0.00244, 2),
+        )
+        for env, provider, api_type, endpoint, expected_cost, attempts in cases:
+            requests: list[httpx.Request] = []
+
+            def handle(request: httpx.Request) -> httpx.Response:
+                requests.append(request)
+                self.assertEqual(str(request.url), endpoint)
+                if api_type == "openai_responses":
+                    self.assertEqual(json.loads(request.content)["text"], {"format": {"type": "json_object"}})
+                    return httpx.Response(200, json={
+                        "status": "completed", "model": "reported-model",
+                        "output": [{"type": "message", "content": [{"type": "output_text", "text": answer}]}],
+                        "usage": {"input_tokens": 1000, "output_tokens": 200,
+                                  "input_tokens_details": {"cached_tokens": 200}},
+                    })
+                return httpx.Response(200, json={
+                    "model": "reported-model", "done": True, "done_reason": "stop",
+                    "message": {"content": "" if len(requests) == 1 else answer},
+                    "prompt_eval_count": 1000, "prompt_eval_cached_count": 200, "eval_count": 200,
+                })
+
+            http = httpx.AsyncClient(transport=httpx.MockTransport(handle))
+            with (
+                self.subTest(provider=provider),
+                patch.object(sys, "argv", cli),
+                patch.dict(os.environ, env, clear=True),
+                patch("scripts.evaluation.retrieval.load_env"),
+                patch("builtins.print"),
+                patch.object(LLMTransport, "_new_async_client", return_value=http),
+            ):
+                asyncio.run(main())
+                report = json.loads(output.read_bytes())
+                (row,) = report["results"]
+                self.assertEqual(len(requests), attempts)
+                self.assertEqual(report["provider"], provider)
+                self.assertEqual(report["api_type"], api_type)
+                self.assertEqual(row["result"]["diagnostics"]["model"], "reported-model")
+                self.assertEqual(row["result"]["diagnostics"]["api_type"], api_type)
+                self.assertEqual("previous_usage" in row, attempts > 1)
+                self.assertAlmostEqual(row["estimated_cost_usd"], expected_cost)
+                self.assertTrue(http.is_closed)
 
     def test_retrieval_checks_fact_only_sources_and_uses_explicit_mode(self):
         case = {"id": "fact-only", "requested_mode": "article", "locale": "ru", "question": "Объясни",

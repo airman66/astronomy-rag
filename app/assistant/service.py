@@ -40,7 +40,7 @@ class AssistantOverloaded(Exception):
 
 
 class _ValidatedClient(Protocol):
-    def validate(self) -> None: ...
+    def validate(self) -> object: ...
 
 
 def _declared_method(instance: object, name: str) -> object | None:
@@ -288,12 +288,16 @@ async def answer(
     except AssistantUnavailable as exc:
         if trace is not None:
             trace["usage"] = exc.usage
+            if exc.previous_usage is not None:
+                trace["previous_usage"] = exc.previous_usage
         raise
     finally:
         if trace is not None:
             trace["llm_ms"] = round((time.perf_counter() - started) * 1000, 3)
     if trace is not None:
         trace["usage"] = completion.usage
+        if completion.previous_usage is not None:
+            trace["previous_usage"] = completion.previous_usage
         if completion.provider is not None:
             trace["provider"] = completion.provider
         if completion.api_type is not None:

@@ -39,6 +39,7 @@ class Completion:
     usage: dict[str, Any] = field(default_factory=dict)
     provider: str | None = None
     api_type: str | None = None
+    previous_usage: dict[str, Any] | None = None
 
 
 class CompletionClient(Protocol):
@@ -49,6 +50,7 @@ class AssistantUnavailable(Exception):
     def __init__(self, message: str, *, usage: dict[str, Any] | None = None) -> None:
         super().__init__(message)
         self.usage = usage or {}
+        self.previous_usage: dict[str, Any] | None = None
 
 
 class AssistantNotConfigured(AssistantUnavailable):
@@ -289,10 +291,12 @@ class ProviderClient:
         self._transport = transport
         self._provider = WireProvider(profile, transport)
 
-    def validate(self) -> None:
+    def validate(self) -> AssistantProfile:
         self.prepare()
         if self._error is not None:
             raise AssistantNotConfigured(self._error)
+        assert self._profile is not None
+        return self._profile
 
     async def aclose(self) -> None:
         if self._transport is not None:
@@ -311,6 +315,7 @@ class ProviderClient:
         limit = deadline
         if limit is None:
             limit = asyncio.get_running_loop().time() + provider.profile.read_timeout
+        previous_usage = None
         try:
             async with asyncio.timeout_at(limit):
                 result = await provider.complete(system, user, timeout=_remaining(limit))
@@ -319,6 +324,7 @@ class ProviderClient:
                 except ValueError:
                     if not provider.profile.retry_json:
                         raise AssistantUnavailable("Модель вернула не JSON", usage=result.usage) from None
+                    previous_usage = result.usage
                     retry = await provider.complete(
                         f"{system}\n\n{JSON_RETRY_INSTRUCTION}", user, timeout=_remaining(limit),
                     )
@@ -327,13 +333,18 @@ class ProviderClient:
                     except ValueError:
                         raise AssistantUnavailable("Модель вернула не JSON", usage=retry.usage) from None
                     result = retry
+        except AssistantUnavailable as exc:
+            exc.previous_usage = previous_usage
+            raise
         except TimeoutError:
             if explicit_deadline:
                 raise
-            raise AssistantUnavailable("LLM request failed: Timeout") from None
+            error = AssistantUnavailable("LLM request failed: Timeout")
+            error.previous_usage = previous_usage
+            raise error from None
         return Completion(
             data, result.model, result.usage, provider=provider.profile.provider,
-            api_type=provider.profile.api_type,
+            api_type=provider.profile.api_type, previous_usage=previous_usage,
         )
 
 

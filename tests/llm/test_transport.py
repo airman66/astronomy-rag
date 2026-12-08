@@ -134,6 +134,56 @@ class LoopbackTests(unittest.TestCase):
                 self.assertFalse(is_loopback_url(url))
 
 
+class TLSConfigurationTests(unittest.TestCase):
+    def test_environment_ca_survives_direct_and_explicit_proxy_routing(self):
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        env = {"SSL_CERT_FILE": "/fixture/root.pem", "SSL_CERT_DIR": "/fixture/roots"}
+        cases = (
+            (None, "http://localhost:9000", "direct"),
+            ("direct", "https://llm.example", "direct"),
+            ("http://proxy.example:8080", "https://llm.example", "proxy"),
+            ("https://proxy.example:8443", "https://llm.example", "proxy"),
+        )
+        for proxy, endpoint, route in cases:
+            with (
+                self.subTest(proxy=proxy, endpoint=endpoint),
+                patch.dict(os.environ, env, clear=True),
+                patch("app.llm.transport.ssl.create_default_context", return_value=context) as make_context,
+                patch("app.llm.transport.httpx.Client") as http,
+            ):
+                http.return_value.post.return_value = httpx.Response(200)
+                with LLMTransport(provider="test", proxy=proxy) as transport:
+                    self.assertEqual(transport._client_key(endpoint), route)
+                    transport.post_sync(endpoint)
+                make_context.assert_called_once_with(cafile=env["SSL_CERT_FILE"], capath=None)
+                kwargs = http.call_args.kwargs
+                self.assertIs(kwargs["verify"], context)
+                self.assertFalse(kwargs["trust_env"])
+                if isinstance(proxy, str) and proxy.startswith("https:"):
+                    self.assertIs(kwargs["proxy"].ssl_context, context)
+
+    def test_ca_dir_is_used_without_file_and_explicit_destination_ca_wins(self):
+        env = {"SSL_CERT_DIR": "/fixture/roots"}
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        with (
+            patch.dict(os.environ, env, clear=True),
+            patch("app.llm.transport.ssl.create_default_context", return_value=context) as make_context,
+        ):
+            self.assertIs(LLMTransport(provider="test", proxy="direct").verify, context)
+            make_context.assert_called_once_with(cafile=None, capath=env["SSL_CERT_DIR"])
+            make_context.reset_mock()
+            self.assertIs(LLMTransport(provider="test", proxy="direct", verify=context).verify, context)
+            make_context.assert_not_called()
+
+    def test_bad_ca_configuration_hides_file_path(self):
+        with (
+            patch.dict(os.environ, {"SSL_CERT_FILE": "/fixture/internal.pem"}, clear=True),
+            patch("app.llm.transport.ssl.create_default_context", side_effect=OSError("/fixture/internal.pem")),
+            self.assertRaisesRegex(LLMConfigurationError, r"^Invalid SSL_CERT_FILE for LLM transport$"),
+        ):
+            LLMTransport(provider="test")
+
+
 class InjectedAsyncClientTests(unittest.IsolatedAsyncioTestCase):
     async def test_json_post_uses_injected_client(self):
         seen: dict[str, Any] = {}
