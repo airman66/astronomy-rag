@@ -1,4 +1,5 @@
 """Check that the deployed media files match the canonical records."""
+
 from __future__ import annotations
 
 import argparse

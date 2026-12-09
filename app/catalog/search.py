@@ -31,12 +31,19 @@ def _fuse(lexical: list[dict[str, Any]], semantic: list[dict[str, Any]], limit: 
             if "chunk_id" in item and "chunk_id" not in fused[key]:
                 fused[key].update(chunk_id=item["chunk_id"], evidence_text=item["evidence_text"])
             fused[key]["score"] += 1.0 / (60 + len(seen))
-    return sorted(fused.values(), key=lambda row: (bool(row.get("exact_title")), row["score"]), reverse=True)[:limit]
+    return sorted(fused.values(), key=lambda row: (bool(row.get("exact_title")), row["score"]), reverse=True)[
+        :limit
+    ]
 
 
 def search_with_mode(
-    query: str, locale: str, limit: int = 20, *, allow_index_load: bool = True,
-    record_ids: tuple[str, ...] = (), include_glossary: bool = False,
+    query: str,
+    locale: str,
+    limit: int = 20,
+    *,
+    allow_index_load: bool = True,
+    record_ids: tuple[str, ...] = (),
+    include_glossary: bool = False,
 ) -> tuple[list[dict[str, Any]], SearchMode]:
     """Fuse catalogue hits or return lexical evidence when semantic retrieval is unavailable."""
     global _last_semantic_error
@@ -72,7 +79,11 @@ def search_with_mode(
             results = [item for group in within_articles for item in group] + glossary
         elif corpus:
             semantic = vector.search(
-                query, locale, min(limit, SEMANTIC_POOL), corpus_sha=corpus, allow_index_load=allow_index_load,
+                query,
+                locale,
+                min(limit, SEMANTIC_POOL),
+                corpus_sha=corpus,
+                allow_index_load=allow_index_load,
             )
             results = _fuse(lexical, semantic, limit)
         else:
@@ -115,7 +126,10 @@ def rerank_candidates(query: str, hits: list[dict[str, Any]]) -> list[dict[str, 
 
 
 def paged_search(
-    query: str, locale: str, limit: int, *,
+    query: str,
+    locale: str,
+    limit: int,
+    *,
     semantic: Callable[[str, str, int], list[dict[str, Any]]] | None = None,
 ) -> tuple[list[dict[str, Any]], Literal["hybrid"]]:
     """Fuse FTS hits with a semantic ranker bound to the caller's runtime generation."""
@@ -126,13 +140,20 @@ def paged_search(
             raise bge.SemanticUnavailable("No catalogue is available")
         if semantic is None:
             matches = vector.search(
-                query, locale, min(limit, SEMANTIC_POOL), PUBLIC_MIN_SCORE, corpus_sha=corpus, allow_index_load=False,
+                query,
+                locale,
+                min(limit, SEMANTIC_POOL),
+                PUBLIC_MIN_SCORE,
+                corpus_sha=corpus,
+                allow_index_load=False,
             )
         else:
             matches = semantic(query, locale, min(limit, SEMANTIC_POOL))
     except (sqlite3.Error, OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
         raise bge.SemanticUnavailable("Semantic search unavailable") from exc
     matching_records = {item["record_id"] for item in matches}
-    confirmed = [dict(item) for item in lexical if item.get("exact_title") or item["record_id"] in matching_records]
+    confirmed = [
+        dict(item) for item in lexical if item.get("exact_title") or item["record_id"] in matching_records
+    ]
     count("astronomy_search_hybrid_total")
     return _fuse(confirmed, matches, limit), "hybrid"

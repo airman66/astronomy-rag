@@ -28,11 +28,13 @@ class SmokeProvider(BaseHTTPRequestHandler):
             "definition_id": None,
             "blocks": [{"text": "Gravity keeps planets in orbit.", "evidence_ids": []}],
         }
-        payload = json.dumps({
-            "model": "smoke-model",
-            "choices": [{"message": {"content": json.dumps(completion)}, "finish_reason": "stop"}],
-            "usage": {"prompt_tokens": 10, "completion_tokens": 20, "total_tokens": 30},
-        }).encode()
+        payload = json.dumps(
+            {
+                "model": "smoke-model",
+                "choices": [{"message": {"content": json.dumps(completion)}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 20, "total_tokens": 30},
+            }
+        ).encode()
         try:
             self.send_response(200)
             self.send_header("Content-Type", "application/json")

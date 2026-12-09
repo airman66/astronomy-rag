@@ -22,9 +22,7 @@ from experiments.qwen4.suite import SCHEMA_VERSION, SUITES
 
 SCORING_POLICIES = ("current", "legacy-v1")
 MECHANICAL_SCHEMA_VERSION = {"current": SCHEMA_VERSION, "legacy-v1": 1}
-ASTRONOMY_RUBRIC_SHA256 = (
-    "88ffad3d7b45f17d630b9a20959239d5d931b54e2be0b67aab41aaea380594b2"
-)
+ASTRONOMY_RUBRIC_SHA256 = "88ffad3d7b45f17d630b9a20959239d5d931b54e2be0b67aab41aaea380594b2"
 HISTORICAL_V1 = {
     "methodology": "v1",
     "mechanical_schema_version": 1,
@@ -66,10 +64,7 @@ def verify_inputs(
             "these inputs are the frozen 2026-12-05 v1 archive; "
             "pass --scoring-policy legacy-v1 to reproduce it"
         )
-    if (
-        production.get("mechanical_schema_version")
-        != MECHANICAL_SCHEMA_VERSION["current"]
-    ):
+    if production.get("mechanical_schema_version") != MECHANICAL_SCHEMA_VERSION["current"]:
         raise ValueError("current scoring requires freshly frozen, versioned inputs")
     if astronomy_sha != rubrics.get("astronomy"):
         raise ValueError("astronomy rubric differs from the frozen inputs")
@@ -95,9 +90,7 @@ def load_rules(
         if frozen_sha is None or question_sha != frozen_sha:
             raise ValueError(f"{suite}: suite changed after freeze")
         hashes[suite] = astronomy_sha if suite == "astronomy" else question_sha
-        rows: list[dict[str, Any]] = read_json(
-            path
-        )["rubric" if suite == "astronomy" else "questions"]
+        rows: list[dict[str, Any]] = read_json(path)["rubric" if suite == "astronomy" else "questions"]
         for row in rows:
             rules[f"{suite}/{row['id']}"] = row
     if "holdout" in questions:
@@ -110,9 +103,7 @@ def load_rules(
     return rules, hashes
 
 
-def astronomy_rule(
-    suite: str, rule: Mapping[str, Any]
-) -> dict[str, Any]:
+def astronomy_rule(suite: str, rule: Mapping[str, Any]) -> dict[str, Any]:
     """Return the astronomy rule for the current audit operation."""
     if suite == "astronomy":
         return dict(rule)
@@ -141,16 +132,12 @@ def selectors(rule: Mapping[str, Any]) -> list[list[str]]:
     return groups
 
 
-def expected_retrieval(
-    suite: str, rule: Mapping[str, Any], snapshot: Mapping[str, Any]
-) -> bool | None:
+def expected_retrieval(suite: str, rule: Mapping[str, Any], snapshot: Mapping[str, Any]) -> bool | None:
     """Return the expected retrieval for the current audit operation."""
     evidence: list[dict[str, Any]] = snapshot["evidence"]
     if suite in ("astronomy", "ab", "oae"):
         facts: list[dict[str, Any]] = astronomy_rule(suite, rule)["facts"]
-        ranks = [
-            first_rank(evidence, fact["sources"]) for fact in facts if fact["sources"]
-        ]
+        ranks = [first_rank(evidence, fact["sources"]) for fact in facts if fact["sources"]]
         return all(rank is not None for rank in ranks) if ranks else None
     if suite == "legacy":
         records = rule["expected_record_ids"]
@@ -174,9 +161,7 @@ def check(
     result = row["result"]
     evidence = snapshot["evidence"]
     proposed = row["proposed"]
-    proposed_ids = {
-        item for block in proposed["blocks"] for item in block["evidence_ids"]
-    }
+    proposed_ids = {item for block in proposed["blocks"] for item in block["evidence_ids"]}
     if proposed["definition_id"]:
         proposed_ids.add(proposed["definition_id"])
     checks = {
@@ -203,11 +188,8 @@ def check(
         checks.update(
             diagnostic_mode=result["mode"] in diagnostics["expected_modes"],
             allowed_sources=all(
-                (chunks := allowed.get((item["record_id"], item["section_id"])))
-                is not None
-                and (
-                    not chunks or item["chunk_id"] is None or item["chunk_id"] in chunks
-                )
+                (chunks := allowed.get((item["record_id"], item["section_id"]))) is not None
+                and (not chunks or item["chunk_id"] is None or item["chunk_id"] in chunks)
                 for item in result["sources"]
             ),
         )
@@ -260,25 +242,17 @@ def metrics(rows: list[Mapping[str, Any]]) -> dict[str, Any]:
     measured = [cost for cost in costs if isinstance(cost, (int, float))]
     timing = [row["llm_ms"] / 1000 for row in rows]
     readable_timing = [row["llm_ms"] / 1000 for row in readable]
-    details: list[Mapping[str, Any]] = [
-        usage.get("completion_tokens_details") or {} for usage in usages
-    ]
+    details: list[Mapping[str, Any]] = [usage.get("completion_tokens_details") or {} for usage in usages]
     reasoning = [
-        details_value
-        for detail in details
-        if type(details_value := detail.get("reasoning_tokens")) is int
+        details_value for detail in details if type(details_value := detail.get("reasoning_tokens")) is int
     ]
-    reasoning_chars = [
-        row["reasoning_chars"] for row in rows if type(row["reasoning_chars"]) is int
-    ]
+    reasoning_chars = [row["reasoning_chars"] for row in rows if type(row["reasoning_chars"]) is int]
     return {
         "attempted": len(rows),
         "readable": len(readable),
         "mechanical_pass": sum(passes(row) for row in readable),
         "failed_checks": dict(
-            Counter(
-                key for row in readable for key, ok in row["checks"].items() if not ok
-            )
+            Counter(key for row in readable for key, ok in row["checks"].items() if not ok)
         ),
         "reasoning_observed": sum(row["reasoning_observed"] is True for row in rows),
         "reasoning_unknown": sum(row["reasoning_observed"] is None for row in rows),
@@ -293,37 +267,24 @@ def metrics(rows: list[Mapping[str, Any]]) -> dict[str, Any]:
         "reasoning_chars_p95": percentile(reasoning_chars, 0.95),
         "prompt_tokens": sum(int(x) for x in prompt if isinstance(x, int)),
         "completion_tokens": sum(int(x) for x in completion if isinstance(x, int)),
-
         "token_usage_rows": sum(type(x) is int for x in completion),
         "cost_usd_reported": round(sum(measured), 8) if measured else None,
         "cost_rows": len(measured),
         "transport_retries": sum(len(row.get("attempts") or []) for row in rows),
         "worker_counts": dict(Counter(str(row["family_workers"]) for row in rows)),
         "states": dict(states),
-        "models": dict(
-            Counter(row["reported_model"] for row in rows if row["reported_model"])
-        ),
-        "providers": dict(
-            Counter(
-                row["reported_provider"] for row in rows if row["reported_provider"]
-            )
-        ),
+        "models": dict(Counter(row["reported_model"] for row in rows if row["reported_model"])),
+        "providers": dict(Counter(row["reported_provider"] for row in rows if row["reported_provider"])),
     }
 
 
 def passes(row: Mapping[str, Any]) -> bool:
     """Return the passes for the current audit operation."""
-    live = [
-        passed
-        for key, passed in row["checks"].items()
-        if not key.startswith("diagnostic_")
-    ]
+    live = [passed for key, passed in row["checks"].items() if not key.startswith("diagnostic_")]
     return bool(live) and all(live)
 
 
-def repeat_stability(
-    rows: list[dict[str, Any]], repeated: set[str]
-) -> dict[str, int]:
+def repeat_stability(rows: list[dict[str, Any]], repeated: set[str]) -> dict[str, int]:
     """Return the repeat stability for the current audit operation."""
     outcomes: dict[str, list[bool]] = {case_id: [] for case_id in repeated}
     for row in rows:
@@ -346,9 +307,7 @@ def paired(before: Mapping[str, bool], after: Mapping[str, bool]) -> dict[str, i
     n = before_wins + after_wins
     p = min(
         1.0,
-        sum(math.comb(n, k) for k in range(min(before_wins, after_wins) + 1))
-        / 2**n
-        * 2,
+        sum(math.comb(n, k) for k in range(min(before_wins, after_wins) + 1)) / 2**n * 2,
     )
     return {
         "pairs": len(both),
@@ -359,9 +318,7 @@ def paired(before: Mapping[str, bool], after: Mapping[str, bool]) -> dict[str, i
     }
 
 
-def checkpoint_rows(
-    path: Path, partial: bool
-) -> dict[tuple[str, int], dict[str, Any]]:
+def checkpoint_rows(path: Path, partial: bool) -> dict[tuple[str, int], dict[str, Any]]:
     """Return the checkpoint rows for the current audit operation."""
     content = path.read_bytes()
     if partial and content and not content.endswith(b"\n"):
@@ -384,18 +341,12 @@ def with_retries(
         return rows
     for key, replay in checkpoint_rows(path, partial).items():
         initial = rows.get(key, {})
-        if (
-            initial.get("error") not in errors
-            or initial["request_sha256"] != replay["request_sha256"]
-        ):
-            raise ValueError(
-                f"{path.name}: replay does not match an initial rejected request"
-            )
+        if initial.get("error") not in errors or initial["request_sha256"] != replay["request_sha256"]:
+            raise ValueError(f"{path.name}: replay does not match an initial rejected request")
         rows[key] = {
             **replay,
             "llm_ms": initial["llm_ms"] + replay["llm_ms"],
-            "attempts": (initial.get("attempts") or [])
-            + (replay.get("attempts") or []),
+            "attempts": (initial.get("attempts") or []) + (replay.get("attempts") or []),
         }
     return rows
 
@@ -417,27 +368,19 @@ def run(
     holdout_sha = checksum(holdout_rubric) if holdout_rubric else None
     configuration: dict[str, Any] = frozen.get("configuration") or {}
     verify_inputs(policy, configuration, inputs_sha, astronomy_sha, holdout_sha)
-    rules, hashes = load_rules(
-        configuration, holdout_rubric, astronomy_sha, holdout_sha
-    )
-    rules_by_request: dict[
-        tuple[str, int], list[tuple[str, str, dict[str, Any]]]
-    ] = {}
+    rules, hashes = load_rules(configuration, holdout_rubric, astronomy_sha, holdout_sha)
+    rules_by_request: dict[tuple[str, int], list[tuple[str, str, dict[str, Any]]]] = {}
     retrieval: dict[str, bool | None] = {}
     for case in frozen["cases"]:
         case_id, request_id, replicate = case["id"], case["request"], case["replicate"]
         snapshot = frozen["requests"][request_id]
         suite = case_id.partition("/")[0]
         rule = rules[case_id]
-        rules_by_request.setdefault((request_id, replicate), []).append(
-            (case_id, suite, rule)
-        )
+        rules_by_request.setdefault((request_id, replicate), []).append((case_id, suite, rule))
         if replicate == 0:
             retrieval[case_id] = expected_retrieval(suite, rule, snapshot)
     primary: set[str] = {
-        aliases[0][0]
-        for (_, replicate), aliases in rules_by_request.items()
-        if replicate == 0
+        aliases[0][0] for (_, replicate), aliases in rules_by_request.items() if replicate == 0
     }
     repeated = {case["id"] for case in frozen["cases"] if case["replicate"] > 0}
     blind_key_path = out / "blind-seed.json"
@@ -460,25 +403,19 @@ def run(
         configs[profile] = config
         rows = checkpoint_rows(results, partial)
         for suffix, errors in REPLAY_ERRORS.items():
-            rows = with_retries(
-                rows, out / f"{profile}-{suffix}-retries.jsonl", partial, errors
-            )
+            rows = with_retries(rows, out / f"{profile}-{suffix}-retries.jsonl", partial, errors)
         keys = rows.keys()
         if not keys <= rules_by_request.keys():
             raise ValueError(f"{profile}: unknown generation keys")
         if not partial and keys != rules_by_request.keys():
-            raise ValueError(
-                f"{profile}: incomplete results: {len(keys)} of {len(rules_by_request)}"
-            )
+            raise ValueError(f"{profile}: incomplete results: {len(keys)} of {len(rules_by_request)}")
         all_rows[profile] = []
         for row in rows.values():
             request_id, replicate = row["id"], row["replicate"]
             snapshot = frozen["requests"][request_id]
             if row["request_sha256"] != digest([frozen["system"], snapshot["payload"]]):
                 raise ValueError(f"{profile}: request checksum mismatch")
-            aliases: list[tuple[str, str, dict[str, Any]]] = rules_by_request[
-                request_id, replicate
-            ]
+            aliases: list[tuple[str, str, dict[str, Any]]] = rules_by_request[request_id, replicate]
             for case_id, suite, rule in aliases:
                 checks, packet = check(suite, rule, row, snapshot, policy)
                 detail: dict[str, Any] = {
@@ -521,43 +458,25 @@ def run(
     winners: dict[str, dict[str, bool]] = {}
     for profile, rows in all_rows.items():
         winners[profile] = {
-            row["id"]: passes(row)
-            for row in rows
-            if row["replicate"] == 0 and row["id"] in primary
+            row["id"]: passes(row) for row in rows if row["replicate"] == 0 and row["id"] in primary
         }
         by_suite[profile] = {
-            "unique_first_calls": metrics(
-                [r for r in rows if r["replicate"] == 0 and r["id"] in primary]
-            ),
+            "unique_first_calls": metrics([r for r in rows if r["replicate"] == 0 and r["id"] in primary]),
             "repeat_calls": metrics([r for r in rows if r["replicate"] > 0]),
             "repeat_stability": repeat_stability(rows, repeated),
             "suites": {
-                suite: metrics(
-                    [r for r in rows if r["suite"] == suite and r["replicate"] == 0]
-                )
+                suite: metrics([r for r in rows if r["suite"] == suite and r["replicate"] == 0])
                 for suite in sorted({r["suite"] for r in rows})
             },
             "locales": {
                 locale: metrics(
-                    [
-                        r
-                        for r in rows
-                        if r["locale"] == locale
-                        and r["replicate"] == 0
-                        and r["id"] in primary
-                    ]
+                    [r for r in rows if r["locale"] == locale and r["replicate"] == 0 and r["id"] in primary]
                 )
                 for locale in ("en", "ru")
             },
             "categories": {
                 name: metrics(
-                    [
-                        r
-                        for r in rows
-                        if r["category"] == name
-                        and r["replicate"] == 0
-                        and r["id"] in primary
-                    ]
+                    [r for r in rows if r["category"] == name and r["replicate"] == 0 and r["id"] in primary]
                 )
                 for name in sorted({r["category"] for r in rows})
             },
@@ -577,11 +496,7 @@ def run(
         "total_jobs_per_profile": len(rules_by_request),
         "retrieval": {
             suite: dict(
-                Counter(
-                    str(status)
-                    for case, status in retrieval.items()
-                    if case.partition("/")[0] == suite
-                )
+                Counter(str(status) for case, status in retrieval.items() if case.partition("/")[0] == suite)
             )
             for suite in sorted({case.partition("/")[0] for case in retrieval})
         },
@@ -594,9 +509,7 @@ def run(
     write_json(out / "audit.json", all_rows)
     write_json(out / "summary.json", summary)
     write_json(out / "blind-key.json", grading)
-    write_json(
-        out / "blind-packet.json", {label: blind[label] for label in sorted(blind)}
-    )
+    write_json(out / "blind-packet.json", {label: blind[label] for label in sorted(blind)})
     (out / "review-instructions.txt").write_text(REVIEW_GUIDE)
     print(f"{len(all_rows)} profiles audited, {len(blind)} review items", flush=True)
 
@@ -610,10 +523,7 @@ if __name__ == "__main__":
         "--scoring-policy",
         choices=SCORING_POLICIES,
         default="current",
-        help=(
-            "current: holdout coverage is mechanical; "
-            "legacy-v1: reproduce the 2026-12-05 archive exactly"
-        ),
+        help=("current: holdout coverage is mechanical; legacy-v1: reproduce the 2026-12-05 archive exactly"),
     )
     args = parser.parse_args()
     run(args.out, args.holdout_rubric, args.partial, args.scoring_policy)

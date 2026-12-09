@@ -67,7 +67,9 @@ def localized_entries() -> dict[str, dict[str, Any]]:
     return entries
 
 
-def journal_items(previous: dict[str, dict[str, Any]], entries: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+def journal_items(
+    previous: dict[str, dict[str, Any]], entries: dict[str, dict[str, Any]]
+) -> dict[str, dict[str, Any]]:
     """Merge scanned localizations into the journal, keeping review metadata."""
     items = deepcopy(previous)
     stamp = datetime.now(timezone.utc).isoformat()

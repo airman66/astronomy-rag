@@ -47,7 +47,12 @@ class PostHandler(BaseHTTPRequestHandler):
 
 class BgeClientTests(unittest.TestCase):
     def setUp(self) -> None:
-        PostHandler.ports, PostHandler.requests, PostHandler.busy, PostHandler.failing = set(), 0, False, False
+        PostHandler.ports, PostHandler.requests, PostHandler.busy, PostHandler.failing = (
+            set(),
+            0,
+            False,
+            False,
+        )
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), PostHandler)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.addCleanup(self.server.server_close)

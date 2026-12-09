@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 @dataclass(frozen=True)
 class LLMSettings:
     """Legacy settings for historical DeepSeek and RunPod experiments."""
+
     provider: str
     model: str
     api_key: str = field(repr=False)

@@ -31,7 +31,9 @@ HEADING_PREFIX = "Термин глоссария: "
 URL = re.compile(r"https?://\S+")
 
 
-def _current_records(records: dict[str, dict[str, Any]], settings: AuditSettings) -> dict[str, dict[str, Any]]:
+def _current_records(
+    records: dict[str, dict[str, Any]], settings: AuditSettings
+) -> dict[str, dict[str, Any]]:
     current: dict[str, dict[str, Any]] = {}
     for record_id, record in records.items():
         path = record_path(record, settings)
@@ -58,9 +60,14 @@ def sync_editorial(records: dict[str, dict[str, Any]], settings: AuditSettings) 
             )
             replacements = [
                 Replacement(record_path(updated[key], settings), key, before, updated[key])
-                for key, before in current.items() if before != updated[key]
+                for key, before in current.items()
+                if before != updated[key]
             ]
-            replacements.append(Replacement(settings.journal("editorial_sync.json"), "editorial history", previous, history, indent=1))
+            replacements.append(
+                Replacement(
+                    settings.journal("editorial_sync.json"), "editorial history", previous, history, indent=1
+                )
+            )
             transaction.write(replacements)
         records.update(updated)
     print(f"sync-editorial: fields={len(changes)}", flush=True)
@@ -166,7 +173,9 @@ def guard(unit: dict[str, Any], proposed: str) -> str | None:
     return None
 
 
-def run_apply(units: dict[str, dict[str, Any]], records: dict[str, dict[str, Any]], settings: AuditSettings) -> dict[str, Any]:
+def run_apply(
+    units: dict[str, dict[str, Any]], records: dict[str, dict[str, Any]], settings: AuditSettings
+) -> dict[str, Any]:
     """Recover pending writes and apply only decisions for the exact current proposal."""
     with canonical_commit(settings.data) as transaction:
         current = _current_records(records, settings)
@@ -176,15 +185,16 @@ def run_apply(units: dict[str, dict[str, Any]], records: dict[str, dict[str, Any
 
 
 def _apply(
-    units: dict[str, dict[str, Any]], records: dict[str, dict[str, Any]], transaction: CanonicalCommit, settings: AuditSettings,
+    units: dict[str, dict[str, Any]],
+    records: dict[str, dict[str, Any]],
+    transaction: CanonicalCommit,
+    settings: AuditSettings,
 ) -> dict[str, Any]:
     original = deepcopy(records)
     reviews = latest(read_jsonl(settings.journal("review.jsonl")), REVIEW_VERSIONS)
     verifications = latest_decisions(read_jsonl(settings.journal("verify.jsonl")), VERIFY_VERSIONS)
     manual, replaced_digests, replaced_texts = previous_edits(settings)
-    manual_paths = {
-        (record_id, path) for record_id, path, _, _ in manual_definition_edits(records, settings)
-    }
+    manual_paths = {(record_id, path) for record_id, path, _, _ in manual_definition_edits(records, settings)}
     manual_paths.update((record_id, path) for record_id, path, _ in manual_media_edits(records, settings))
     manual_paths.update((record_id, path) for record_id, path, _ in manual_page_edits(records, settings))
     previous, history = _load_history(settings.journal("applied.json"), "runs")
@@ -323,7 +333,9 @@ def _apply(
     }
     if applied or (disputed and (not history["runs"] or history["runs"][-1].get("disputed") != disputed)):
         history["runs"].append(result)
-        replacements.append(Replacement(settings.journal("applied.json"), "applied history", previous, history, indent=1))
+        replacements.append(
+            Replacement(settings.journal("applied.json"), "applied history", previous, history, indent=1)
+        )
     transaction.write(replacements)
     print(f"apply: fields={len(applied)} disputed={len(disputed)} records={len(changed)}", flush=True)
     return result

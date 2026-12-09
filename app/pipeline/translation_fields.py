@@ -220,7 +220,6 @@ def validate_copy(record: dict[str, Any], validate: Any) -> dict[str, Any]:
     return candidate
 
 
-
 def fields(record: dict[str, Any]) -> Iterator[dict[str, Any]]:
     """Every non-empty translatable EN field with the path of its Russian counterpart."""
     locales = record.get("locales", {})

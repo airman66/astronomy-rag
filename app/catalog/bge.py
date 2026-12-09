@@ -148,15 +148,19 @@ def encode(texts: list[str], *, timeout: float = QUERY_TIMEOUT) -> NDArray[np.fl
 
 
 def encode_with(
-    encoder: Client | None, texts: list[str], *, timeout: float = QUERY_TIMEOUT,
+    encoder: Client | None,
+    texts: list[str],
+    *,
+    timeout: float = QUERY_TIMEOUT,
 ) -> NDArray[np.float32]:
     """Encode texts through ``encoder`` or the process-wide client, validating the pinned contract."""
     started = time.perf_counter()
     count("astronomy_embedding_requests_total")
     try:
         payload = (
-            encoder.post("embeddings", {"texts": texts}, timeout) if encoder is not None else
-            _post("embeddings", {"texts": texts}, timeout)
+            encoder.post("embeddings", {"texts": texts}, timeout)
+            if encoder is not None
+            else _post("embeddings", {"texts": texts}, timeout)
         )
         if payload["encoding"] != ENCODING:
             raise SemanticUnavailable("BGE returned an incompatible encoding configuration")
@@ -181,7 +185,9 @@ def rerank(query: str, passages: list[str]) -> list[float] | None:
 
 
 def rerank_with(
-    encoder: Client | None, query: str, passages: list[str],
+    encoder: Client | None,
+    query: str,
+    passages: list[str],
 ) -> list[float] | None:
     """Score passages through ``encoder`` or the process-wide client, or return None if unavailable."""
     if not RERANK_ENABLED or len(passages) < 2:
@@ -190,13 +196,16 @@ def rerank_with(
     count("astronomy_rerank_requests_total")
     try:
         payload = (
-            encoder.post("rerank", {"query": query, "passages": passages}, RERANK_TIMEOUT) if encoder is not None else
-            _post("rerank", {"query": query, "passages": passages}, RERANK_TIMEOUT)
+            encoder.post("rerank", {"query": query, "passages": passages}, RERANK_TIMEOUT)
+            if encoder is not None
+            else _post("rerank", {"query": query, "passages": passages}, RERANK_TIMEOUT)
         )
         scores = [_number(score) for score in payload["scores"]]
         if (
-            payload["model"] != RERANKER or payload["revision"] != RERANKER_REVISION
-            or len(scores) != len(passages) or not all(math.isfinite(score) for score in scores)
+            payload["model"] != RERANKER
+            or payload["revision"] != RERANKER_REVISION
+            or len(scores) != len(passages)
+            or not all(math.isfinite(score) for score in scores)
         ):
             raise ValueError("Invalid BGE reranker response")
         return scores

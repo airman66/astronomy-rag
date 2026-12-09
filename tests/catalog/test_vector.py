@@ -146,12 +146,23 @@ class VectorScopeTests(unittest.TestCase):
         index.add(np.array([[1, 0, 0], [1, 0, 0], [0.8, 0.6, 0]], dtype=np.float32))
         chunks: dict[str, SearchChunk] = {
             str(i): {
-                "id": str(i), "locale": locale, "record_id": article, "section_id": "overview",
-                "kind": "article", "title": "Star", "text": "A star", "url": "/article", "review_status": "draft",
+                "id": str(i),
+                "locale": locale,
+                "record_id": article,
+                "section_id": "overview",
+                "kind": "article",
+                "title": "Star",
+                "text": "A star",
+                "url": "/article",
+                "review_status": "draft",
             }
-            for i, (locale, article) in enumerate((
-                ("en", "article:wanted"), ("ru", "article:other"), ("ru", "article:wanted"),
-            ))
+            for i, (locale, article) in enumerate(
+                (
+                    ("en", "article:wanted"),
+                    ("ru", "article:other"),
+                    ("ru", "article:wanted"),
+                )
+            )
         }
         mapping = [{"chunk_id": str(i)} for i in range(len(chunks))]
         hits = vector.rank_chunks(index, mapping, chunks, query, "ru", 1, -1.0, record_id="article:wanted")

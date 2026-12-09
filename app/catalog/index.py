@@ -64,10 +64,12 @@ def check_chunk_manifest(root: Path, manifest: dict[str, Any]) -> dict[str, Any]
         chunks: dict[str, Any] = json.loads((root / CHUNK_MANIFEST_NAME).read_text(encoding="utf-8"))
     except FileNotFoundError:
         raise ValueError("Missing chunk manifest") from None
-    if (chunks["chunks_sha256"] != manifest["chunks_sha256"]
-            or chunks["chunk_count"] != manifest["chunk_count"]
-            or chunks.get("corpus_sha256") != manifest.get("corpus_sha256")
-            or manifest.get("chunk_config", chunks) != chunks):
+    if (
+        chunks["chunks_sha256"] != manifest["chunks_sha256"]
+        or chunks["chunk_count"] != manifest["chunk_count"]
+        or chunks.get("corpus_sha256") != manifest.get("corpus_sha256")
+        or manifest.get("chunk_config", chunks) != chunks
+    ):
         raise ValueError("Chunk manifest does not match index manifest")
     if not manifest.get("corpus_sha256") or "chunk_config" not in manifest:
         raise ValueError("Missing index corpus provenance")
@@ -83,7 +85,9 @@ def check_encoding(manifest: dict[str, Any]) -> None:
 
 
 def load_artifacts(
-    root: Path, *, require_current_encoding: bool = False,
+    root: Path,
+    *,
+    require_current_encoding: bool = False,
 ):
     """Load FAISS, chunks, and their mapping after integrity checks."""
     import faiss
@@ -106,7 +110,10 @@ def load_artifacts(
     rows = read_chunks(root / "chunks.jsonl")
     chunks = {row["id"]: row for row in rows}
     count = manifest["chunk_count"]
-    if not (len(rows) == len(chunks) == len(mapping) == index.ntotal == count) or index.d != manifest["dimension"]:
+    if (
+        not (len(rows) == len(chunks) == len(mapping) == index.ntotal == count)
+        or index.d != manifest["dimension"]
+    ):
         raise ValueError("Index dimension, count or chunk IDs mismatch")
     if not isinstance(index, faiss.IndexFlatIP) or index.metric_type != faiss.METRIC_INNER_PRODUCT:
         raise ValueError("FAISS index must use inner-product metric")
@@ -121,7 +128,9 @@ def load_artifacts(
         mapped_ids.add(chunk_id)
         if item.get("vector_id", None if current_encoding else position) != position:
             raise ValueError(f"Vector {position} has a non-sequential ID")
-        if item.get("content_hash", None if current_encoding else chunk.get("content_hash")) != chunk.get("content_hash"):
+        if item.get("content_hash", None if current_encoding else chunk.get("content_hash")) != chunk.get(
+            "content_hash"
+        ):
             raise ValueError(f"Vector {position} hash disagrees with its chunk")
     vectors = _reconstructed(index, count)
     if not count or vectors is None or not np.allclose(np.linalg.norm(vectors, axis=1), 1.0, atol=1e-4):
@@ -142,12 +151,7 @@ def _reconstructed(index: faiss.Index, count: int) -> NDArray[np.float32] | None
 def model_path(models: Path, manifest: dict[str, Any]) -> Path:
     """Resolve a historical model path relative to the index root."""
     filename = manifest.get("model_file")
-    if (
-        not isinstance(filename, str)
-        or not filename
-        or Path(filename).name != filename
-        or filename == ".."
-    ):
+    if not isinstance(filename, str) or not filename or Path(filename).name != filename or filename == "..":
         raise ValueError("Embedding model must be a local filename")
     return models / filename
 

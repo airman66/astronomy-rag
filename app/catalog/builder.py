@@ -71,8 +71,15 @@ def stems(text: str, locale: str) -> str:
 
 
 def ensure_database(
-    database: Path, read_only: bool, checked: dict[str, float], data: Path, *, recheck: float,
-    rebuild: Callable[[str | None], None], force_check: bool = False, allow_stale: bool = True,
+    database: Path,
+    read_only: bool,
+    checked: dict[str, float],
+    data: Path,
+    *,
+    recheck: float,
+    rebuild: Callable[[str | None], None],
+    force_check: bool = False,
+    allow_stale: bool = True,
 ) -> None:
     """Rebuild the DB when it is missing or the canonical JSON set changed.
 
@@ -104,7 +111,11 @@ def ensure_database(
 
 
 def build_database(
-    root: Path, destination: Path, current_fingerprint: str | None = None, *, immutable: bool = False,
+    root: Path,
+    destination: Path,
+    current_fingerprint: str | None = None,
+    *,
+    immutable: bool = False,
 ) -> None:
     """Populate ``destination`` from canonical JSON and swap it in atomically."""
     from app.catalog.corpus import corpus_digest
@@ -183,9 +194,18 @@ def _populate_database(db: sqlite3.Connection, current_fingerprint: str, root: P
         db.execute(
             "INSERT INTO search_fts VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
             (
-                record_id, section_id, locale, kind, title, body, url, status,
-                normalize(searchable_title), normalize(body),
-                stems(searchable_title, locale), stems(body, locale),
+                record_id,
+                section_id,
+                locale,
+                kind,
+                title,
+                body,
+                url,
+                status,
+                normalize(searchable_title),
+                normalize(body),
+                stems(searchable_title, locale),
+                stems(body, locale),
             ),
         )
 
@@ -206,7 +226,16 @@ def _populate_database(db: sqlite3.Connection, current_fingerprint: str, root: P
                 )
                 body = " ".join(filter(None, captions))
                 if title or body:
-                    index(record["id"], item["id"], locale, item["kind"], title, body, f"/api/v1/media/{item['id']}", item["review"]["status"])
+                    index(
+                        record["id"],
+                        item["id"],
+                        locale,
+                        item["kind"],
+                        title,
+                        body,
+                        f"/api/v1/media/{item['id']}",
+                        item["review"]["status"],
+                    )
 
     for path in term_paths:
         term = read_record(path)
@@ -227,15 +256,29 @@ def _populate_database(db: sqlite3.Connection, current_fingerprint: str, root: P
         db.execute(
             "INSERT INTO terms VALUES (?,?,?,?,?,?,?,?,?)",
             (
-                number, en["title"], ru["title"],
-                normalize(en["title"]), normalize(ru["title"]), normalize(aliases),
+                number,
+                en["title"],
+                ru["title"],
+                normalize(en["title"]),
+                normalize(ru["title"]),
+                normalize(aliases),
                 json.dumps(term.get("metadata", {}).get("categories", [])),
-                status, json.dumps(term, ensure_ascii=False),
+                status,
+                json.dumps(term, ensure_ascii=False),
             ),
         )
         url = f"/api/v1/terms/{number}"
         for locale, loc in (("en", en), ("ru", ru)):
-            index(term["id"], "title", locale, "term", loc["title"], ", ".join(loc.get("aliases", [])), url, status)
+            index(
+                term["id"],
+                "title",
+                locale,
+                "term",
+                loc["title"],
+                ", ".join(loc.get("aliases", [])),
+                url,
+                status,
+            )
             for section in term["sections"]:
                 block = loc.get("blocks", {}).get(section["id"], {})
                 if body := block.get("body"):
@@ -248,9 +291,13 @@ def _populate_database(db: sqlite3.Connection, current_fingerprint: str, root: P
         db.execute(
             "INSERT INTO articles VALUES (?,?,?,?,?,?,?)",
             (
-                article["id"], en["title"], ru["title"],
-                normalize(en["title"]), normalize(ru["title"]),
-                status, json.dumps(article, ensure_ascii=False),
+                article["id"],
+                en["title"],
+                ru["title"],
+                normalize(en["title"]),
+                normalize(ru["title"]),
+                status,
+                json.dumps(article, ensure_ascii=False),
             ),
         )
         url = f"/api/v1/articles/{article['id']}"
@@ -258,7 +305,17 @@ def _populate_database(db: sqlite3.Connection, current_fingerprint: str, root: P
             for section in article["sections"]:
                 block = loc.get("blocks", {}).get(section["id"], {})
                 if body := block.get("body"):
-                    index(article["id"], section["id"], locale, "article", loc["title"], body, url, status, block.get("heading", ""))
+                    index(
+                        article["id"],
+                        section["id"],
+                        locale,
+                        "article",
+                        loc["title"],
+                        body,
+                        url,
+                        status,
+                        block.get("heading", ""),
+                    )
         index_media(article)
     db.execute("INSERT INTO meta VALUES ('fingerprint', ?)", (current_fingerprint,))
     db.execute("INSERT INTO meta VALUES ('schema_version', ?)", (SCHEMA_VERSION,))

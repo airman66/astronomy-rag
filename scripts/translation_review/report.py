@@ -23,7 +23,9 @@ from scripts.translation_review.proposals import latest_decisions
 from scripts.translation_review.settings import AuditSettings
 
 
-def run_report(records: dict[str, dict[str, Any]], units_payload: dict[str, Any], settings: AuditSettings) -> dict[str, Any]:
+def run_report(
+    records: dict[str, dict[str, Any]], units_payload: dict[str, Any], settings: AuditSettings
+) -> dict[str, Any]:
     """Summarize review decisions and canonical edits for every record."""
     units: dict[str, dict[str, Any]] = units_payload["units"]
     reviews = latest(read_jsonl(settings.journal("review.jsonl")), REVIEW_VERSIONS)
@@ -36,7 +38,9 @@ def run_report(records: dict[str, dict[str, Any]], units_payload: dict[str, Any]
     )
     verifications = [*historical.values(), *bound.values()]
     applied_path = settings.journal("applied.json")
-    runs: list[dict[str, Any]] = json.loads(applied_path.read_text(encoding="utf-8"))["runs"] if applied_path.exists() else []
+    runs: list[dict[str, Any]] = (
+        json.loads(applied_path.read_text(encoding="utf-8"))["runs"] if applied_path.exists() else []
+    )
     applied_by_field: dict[tuple[str, str], dict[str, Any]] = {}
     for run in runs:  # later runs refine earlier fixes of the same field; keep the original "old"
         for row in run["applied"]:
@@ -218,8 +222,8 @@ def run_report(records: dict[str, dict[str, Any]], units_payload: dict[str, Any]
             "В отчёте учтены ручная сверка, вердикты прежних автоматических проверок и "
             "детерминированные проверки. Ручная сверка подтверждается контрольными суммами "
             "пары EN/RU и отмечается как manual_ok. Статусы review записей не меняются."
-            if settings.review_corpus else
-            "Автоматическое ревью: рецензент-модель проверяет каждое поле в контексте записи, каждое предложенное исправление независимо проверяет другая модель, затем детерминированные проверки. Не является подтверждением человеком; статусы review записей не меняются."
+            if settings.review_corpus
+            else "Автоматическое ревью: рецензент-модель проверяет каждое поле в контексте записи, каждое предложенное исправление независимо проверяет другая модель, затем детерминированные проверки. Не является подтверждением человеком; статусы review записей не меняются."
         ),
         "models": {"review": settings.review_model, "verify": settings.verify_model},
         "models_used": {
@@ -280,4 +284,6 @@ def write_summary(report: dict[str, Any], settings: AuditSettings) -> None:
                 continue  # the same English text is stored in several fields of one record
             seen.add(item["note"])
             lines.append(f"- `{record_id}` `{item['path']}`: {item['note']}")
-    settings.journal("summary.md").write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8", newline="\n")
+    settings.journal("summary.md").write_text(
+        "\n".join(lines).rstrip() + "\n", encoding="utf-8", newline="\n"
+    )

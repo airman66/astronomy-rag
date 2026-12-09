@@ -29,7 +29,11 @@ class LLMNotConfigured(LLMUnavailable):
     """Missing local configuration or a provider account that rejected the request."""
 
     def __init__(
-        self, message: str, status: int | None = None, *, usage: dict[str, Any] | None = None,
+        self,
+        message: str,
+        status: int | None = None,
+        *,
+        usage: dict[str, Any] | None = None,
     ) -> None:
         """Initialize the llmnot configured with its configured dependencies."""
         super().__init__(message, usage=usage)

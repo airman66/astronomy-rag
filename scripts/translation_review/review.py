@@ -36,18 +36,27 @@ API_URL = "https://api.deepseek.com/chat/completions"
 
 def _json_completion(profile: LLMProfile, system: str, payload: object) -> dict[str, Any]:
     with LLMTransport(
-        provider=profile.provider, api_type=profile.api_type, read_timeout=profile.read_timeout,
+        provider=profile.provider,
+        api_type=profile.api_type,
+        read_timeout=profile.read_timeout,
         connect_timeout=profile.read_timeout,
     ) as transport:
         result = SyncWireProvider(profile, transport=transport).complete(
-            system, json.dumps(payload, ensure_ascii=False), allow_missing_finish=profile.api_type == "ollama_chat",
+            system,
+            json.dumps(payload, ensure_ascii=False),
+            allow_missing_finish=profile.api_type == "ollama_chat",
         )
     decoded: object = decode_json(result.text, fenced=False)
     return object_mapping(decoded)
 
 
 def complete(
-    system: str, payload: dict[str, Any], model: str, key: str, backend: str, max_tokens: int,
+    system: str,
+    payload: dict[str, Any],
+    model: str,
+    key: str,
+    backend: str,
+    max_tokens: int,
 ) -> dict[str, Any]:
     """Run one review request with the configured provider and audit budgets."""
     if backend == "deepseek":
@@ -55,15 +64,21 @@ def complete(
     if backend == "runpod":
         environment = dict(os.environ)
         environment.update(
-            ASSISTANT_PROVIDER="runpod", RUNPOD_MODEL=model,
-            RUNPOD_THINKING="disabled", RUNPOD_REASONING_EFFORT="none",
+            ASSISTANT_PROVIDER="runpod",
+            RUNPOD_MODEL=model,
+            RUNPOD_THINKING="disabled",
+            RUNPOD_REASONING_EFFORT="none",
             ASSISTANT_MAX_OUTPUT_TOKENS="0",
         )
         profile = replace(profile_from_env(environment), max_tokens=max_tokens, read_timeout=300.0)
     elif backend == "ollama":
         profile = local_profile(
-            provider="ollama", api_type="ollama_chat", endpoint="http://127.0.0.1:11434/api/chat", model=model,
-            max_tokens=max_tokens, read_timeout=300.0,
+            provider="ollama",
+            api_type="ollama_chat",
+            endpoint="http://127.0.0.1:11434/api/chat",
+            model=model,
+            max_tokens=max_tokens,
+            read_timeout=300.0,
             params={"format": "json", "think": False, "options": {"num_ctx": 16384, "temperature": 0}},
         )
     else:
@@ -74,8 +89,13 @@ def complete(
 def deepseek(system: str, payload: object, model: str, key: str, max_tokens: int = 16000) -> dict[str, Any]:
     """Use the audit's established DeepSeek Chat Completions settings."""
     profile = local_profile(
-        provider="deepseek", api_type="openai_chat", endpoint=API_URL, model=model, api_key=key,
-        max_tokens=max_tokens, read_timeout=600.0,
+        provider="deepseek",
+        api_type="openai_chat",
+        endpoint=API_URL,
+        model=model,
+        api_key=key,
+        max_tokens=max_tokens,
+        read_timeout=600.0,
         params={"response_format": {"type": "json_object"}, "thinking": {"type": "enabled"}},
     )
     return _json_completion(profile, system, payload)
@@ -173,21 +193,33 @@ def run_review(
     workers: int,
     max_chars: int,
     limit: int | None = None,
-    *, settings: AuditSettings,
+    *,
+    settings: AuditSettings,
 ) -> None:
     """Review pending batches and checkpoint the successful responses."""
-    done = {row["unit"] for row in read_jsonl(settings.journal("review.jsonl")) if row.get("prompt_version") in REVIEW_VERSIONS}
+    done = {
+        row["unit"]
+        for row in read_jsonl(settings.journal("review.jsonl"))
+        if row.get("prompt_version") in REVIEW_VERSIONS
+    }
     batches = review_batches(units, records, done, max_chars)[:limit]
     print(
-        f"review: units={len(units)} done={len(done)} batches={len(batches)} model={settings.review_model}", flush=True
+        f"review: units={len(units)} done={len(done)} batches={len(batches)} model={settings.review_model}",
+        flush=True,
     )
 
     def work(batch: list[dict[str, Any]]) -> int:
         last: Exception | None = None
         for attempt in range(4):
             try:
-                result = complete(REVIEW_SYSTEM, review_payload(batch, records), settings.review_model, key,
-                                  settings.review_backend, 16000)
+                result = complete(
+                    REVIEW_SYSTEM,
+                    review_payload(batch, records),
+                    settings.review_model,
+                    key,
+                    settings.review_backend,
+                    16000,
+                )
                 rows = validate_review(result, batch)
                 stamp = now()
                 append_jsonl(
@@ -221,11 +253,17 @@ def run_review(
 
 
 def run_verify(
-    units: dict[str, dict[str, Any]], records: dict[str, dict[str, Any]], key: str, workers: int, *, settings: AuditSettings,
+    units: dict[str, dict[str, Any]],
+    records: dict[str, dict[str, Any]],
+    key: str,
+    workers: int,
+    *,
+    settings: AuditSettings,
 ) -> None:
     """Verify each pending proposal against its own snapshot, once per snapshot."""
     proposals = [
-        row for unit_id, row in latest(read_jsonl(settings.journal("review.jsonl")), REVIEW_VERSIONS).items()
+        row
+        for unit_id, row in latest(read_jsonl(settings.journal("review.jsonl")), REVIEW_VERSIONS).items()
         if unit_id in units and row["verdict"] == "fix"
     ]
     verifications = latest_decisions(read_jsonl(settings.journal("verify.jsonl")), VERIFY_VERSIONS)
@@ -262,8 +300,14 @@ def run_verify(
         last: Exception | None = None
         for attempt in range(4):
             try:
-                result = complete(VERIFY_SYSTEM, {"items": items}, settings.verify_model, key,
-                                  settings.verify_backend, 12000)
+                result = complete(
+                    VERIFY_SYSTEM,
+                    {"items": items},
+                    settings.verify_model,
+                    key,
+                    settings.verify_backend,
+                    12000,
+                )
                 decisions = validate_verification(result.get("results"), expected)
                 stamp = now()
                 append_jsonl(

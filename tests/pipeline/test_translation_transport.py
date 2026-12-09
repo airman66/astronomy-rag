@@ -35,9 +35,7 @@ class TranslationTransportTests(unittest.TestCase):
 
         with patch.object(translate, "build_transport", return_value=self.patched_transport(handler)):
             with self.assertRaises(LLMNotConfigured) as raised:
-                translate.translate_batch(
-                    [{"id": "a", "text": "Star", "context": "term:star"}], "bad-key"
-                )
+                translate.translate_batch([{"id": "a", "text": "Star", "context": "term:star"}], "bad-key")
 
         self.assertEqual(len(self.calls), 1)
         self.assertEqual(raised.exception.status, 401)
@@ -66,9 +64,21 @@ class TranslationTransportTests(unittest.TestCase):
             seen.append(body)
             rows = _items(body)
             # Echo the masked text so the protected markers are kept, as a model should.
-            return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(
-                {row["id"]: "Звезда " + row["text"] for row in rows}, ensure_ascii=False,
-            )}}]})
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {
+                            "message": {
+                                "content": json.dumps(
+                                    {row["id"]: "Звезда " + row["text"] for row in rows},
+                                    ensure_ascii=False,
+                                )
+                            }
+                        }
+                    ]
+                },
+            )
 
         with patch.object(translate, "build_transport", return_value=self.patched_transport(handler)):
             result = translate.translate_batch(
@@ -83,9 +93,21 @@ class TranslationTransportTests(unittest.TestCase):
 
     def test_changed_numbers_are_rejected(self):
         def handler(request: httpx.Request) -> httpx.Response:
-            return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(
-                {"u0": "Звезда ⟦Q0⟧ и 11 km"}, ensure_ascii=False,
-            )}}]})
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {
+                            "message": {
+                                "content": json.dumps(
+                                    {"u0": "Звезда ⟦Q0⟧ и 11 km"},
+                                    ensure_ascii=False,
+                                )
+                            }
+                        }
+                    ]
+                },
+            )
 
         with patch.object(translate, "build_transport", return_value=self.patched_transport(handler)):
             with self.assertRaises(ResponseFormatError):
@@ -124,7 +146,9 @@ class TranslationTransportTests(unittest.TestCase):
         settings = translate.TranslationSettings(max_tokens=512, model="other-model")
         with patch.object(translate, "build_transport", return_value=self.patched_transport(handler)):
             translate.translate_batch(
-                [{"id": "a", "text": "Star", "context": "term:star"}], "key", settings=settings,
+                [{"id": "a", "text": "Star", "context": "term:star"}],
+                "key",
+                settings=settings,
             )
         self.assertEqual(seen[0]["max_tokens"], 512)
         self.assertEqual(seen[0]["model"], "other-model")
@@ -197,6 +221,4 @@ class ReviewTransportTests(unittest.TestCase):
         self.assertEqual(body["format"], "json")
         self.assertIs(body["think"], False)
         self.assertFalse(body["stream"])
-        self.assertEqual(
-            body["options"], {"num_ctx": 16384, "temperature": 0, "num_predict": 12000}
-        )
+        self.assertEqual(body["options"], {"num_ctx": 16384, "temperature": 0, "num_predict": 12000})

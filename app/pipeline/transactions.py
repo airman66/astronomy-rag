@@ -120,7 +120,9 @@ def _recover(root: Path) -> None:
         if actual == new:
             continue
         if actual != old:
-            raise CommitConflict(f"{operation_id}: {record_id} changed at {relative}; intent remains at {pending}")
+            raise CommitConflict(
+                f"{operation_id}: {record_id} changed at {relative}; intent remains at {pending}"
+            )
         outstanding.append((path, new, indent))
     for path, data, indent in outstanding:
         _write_json(path, data, indent)
@@ -133,11 +135,20 @@ def _write_json(path: Path, value: object, indent: int = 2) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         _sync_directory(path.parent.parent)
     with NamedTemporaryFile(
-        mode="w", encoding="utf-8", newline="\n", dir=path.parent, prefix=f".{path.name}.", delete=False,
+        mode="w",
+        encoding="utf-8",
+        newline="\n",
+        dir=path.parent,
+        prefix=f".{path.name}.",
+        delete=False,
     ) as stream:
         temporary = Path(stream.name)
         try:
-            mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else (0o600 if path.name == INTENT_FILE else 0o644)
+            mode = (
+                stat.S_IMODE(path.stat().st_mode)
+                if path.exists()
+                else (0o600 if path.name == INTENT_FILE else 0o644)
+            )
             os.fchmod(stream.fileno(), mode)
             json.dump(value, stream, ensure_ascii=False, indent=indent)
             stream.write("\n")

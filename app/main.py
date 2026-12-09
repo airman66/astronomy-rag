@@ -34,7 +34,9 @@ async def lifespan(application: FastAPI) -> AsyncGenerator[None, None]:
 
 
 def create_app(
-    *, rate_limiter: RateLimiter | None = None, llm_client: CompletionClient | None = None,
+    *,
+    rate_limiter: RateLimiter | None = None,
+    llm_client: CompletionClient | None = None,
 ) -> FastAPI:
     """Construct an independent ASGI application with injectable provider and limiter."""
     application = FastAPI(
@@ -50,11 +52,17 @@ def create_app(
     origins = cors_origins()
     if origins:
         application.add_middleware(
-            CORSMiddleware, allow_origins=origins, allow_methods=["GET", "POST"],
-            allow_headers=["Content-Type"], allow_credentials=True,
+            CORSMiddleware,
+            allow_origins=origins,
+            allow_methods=["GET", "POST"],
+            allow_headers=["Content-Type"],
+            allow_credentials=True,
         )
+
     @application.middleware("http")
-    async def scoped_limits(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
+    async def scoped_limits(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
         runtime: SemanticReadiness | None = getattr(request.app.state, "semantic_readiness", None)
         if runtime is None:
             return await request_limits(request, call_next)

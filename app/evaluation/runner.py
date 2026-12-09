@@ -78,8 +78,6 @@ async def generate(
         hydrate(known, locale=payload["locale"]),
         row["reported_model"],
         question=payload["question"],
-        article_scope=ArticleScope(tuple(scope["record_ids"]), scope["unresolved"])
-        if scope
-        else None,
+        article_scope=ArticleScope(tuple(scope["record_ids"]), scope["unresolved"]) if scope else None,
     )
     return row

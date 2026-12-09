@@ -28,7 +28,6 @@ def assistant_deadline() -> float:
     return deadline
 
 
-
 def redis_url() -> str:
     """Return the configured Redis endpoint."""
     return os.getenv("REDIS_URL", "redis://localhost:6379/0")

@@ -89,7 +89,10 @@ class RedisLimiter:
         self.redis = cast(
             "redis.Redis",
             client_factory.from_url(
-                url or redis_url(), decode_responses=True, socket_connect_timeout=2, socket_timeout=2,
+                url or redis_url(),
+                decode_responses=True,
+                socket_connect_timeout=2,
+                socket_timeout=2,
             ),
         )
 
@@ -99,23 +102,44 @@ class RedisLimiter:
         key = hashlib.sha256(identity.encode()).hexdigest()
         ip_key = hashlib.sha256(ip.encode()).hexdigest()
         if category == "assistant":
-            return int(self.redis.eval(
-                _ASSISTANT_BOTH, 2, f"rl:assistant:{key}", f"rl:ip:assistant:{ip_key}",
-                10, limit * 4,
-            ))
-        return int(self.redis.eval(
-            _WINDOW_BOTH, 4,
-            f"rl:{category}:{key}", f"rl:cool:{category}:{key}",
-            f"rl:ip:{category}:{ip_key}", f"rl:cool:ip:{category}:{ip_key}",
-            limit, limit * 4, 10,
-        ))
+            return int(
+                self.redis.eval(
+                    _ASSISTANT_BOTH,
+                    2,
+                    f"rl:assistant:{key}",
+                    f"rl:ip:assistant:{ip_key}",
+                    10,
+                    limit * 4,
+                )
+            )
+        return int(
+            self.redis.eval(
+                _WINDOW_BOTH,
+                4,
+                f"rl:{category}:{key}",
+                f"rl:cool:{category}:{key}",
+                f"rl:ip:{category}:{ip_key}",
+                f"rl:cool:ip:{category}:{ip_key}",
+                limit,
+                limit * 4,
+                10,
+            )
+        )
 
     def acquire_call(self, token: str, maximum: int = 4) -> bool:
         """Try to occupy one of ``maximum`` in-flight LLM leases."""
         now = time.time()
-        return bool(self.redis.eval(
-            _ACQUIRE_CALL, 1, "deepseek:inflight", now, now + CALL_LEASE_SECONDS, maximum, token,
-        ))
+        return bool(
+            self.redis.eval(
+                _ACQUIRE_CALL,
+                1,
+                "deepseek:inflight",
+                now,
+                now + CALL_LEASE_SECONDS,
+                maximum,
+                token,
+            )
+        )
 
     def release_call(self, token: str) -> None:
         """Remove the lease entry for ``token`` from the sorted set."""

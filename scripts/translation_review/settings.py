@@ -20,8 +20,12 @@ class AuditSettings:
 
     @classmethod
     def from_env(
-        cls, data: Path | None = None, *, corpus: str | None = None,
-        review_model: str | None = None, verify_model: str | None = None,
+        cls,
+        data: Path | None = None,
+        *,
+        corpus: str | None = None,
+        review_model: str | None = None,
+        verify_model: str | None = None,
     ) -> "AuditSettings":
         """Resolve settings after the caller has loaded its environment file."""
         selected = corpus or os.getenv("AUDIT_CORPUS") or "terms"
@@ -39,7 +43,9 @@ class AuditSettings:
     @property
     def output(self) -> Path:
         """Directory of journals for the selected corpus."""
-        return self.data / "eval" / ("review_translation_audit" if self.review_corpus else "translation_audit")
+        return (
+            self.data / "eval" / ("review_translation_audit" if self.review_corpus else "translation_audit")
+        )
 
     @property
     def terms(self) -> Path:

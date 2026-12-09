@@ -49,10 +49,7 @@ PROFILES = {
         "default": {},
         "instant": {"chat_template_kwargs": {"reasoning": False}},
         "reasoning": {"chat_template_kwargs": {"reasoning": True}},
-        **{
-            effort: {"reasoning_effort": effort}
-            for effort in ("none", "low", "medium", "high")
-        },
+        **{effort: {"reasoning_effort": effort} for effort in ("none", "low", "medium", "high")},
     },
     QWEN: {
         "default": {},
@@ -63,9 +60,7 @@ PROFILES = {
         },
     },
 }
-PROFILE_NAMES = tuple(
-    f"{family}-{mode}" for family in PROFILES for mode in PROFILES[family]
-)
+PROFILE_NAMES = tuple(f"{family}-{mode}" for family in PROFILES for mode in PROFILES[family])
 BATCH_SIZE = {"deepseek": 20, "gigachat": 12, QWEN: 24}
 RETRY_STATUS = {408, 429, 500, 502, 503, 504, 529}
 CONNECT_ERRORS = {"ConnectError", "ConnectTimeout"}
@@ -105,6 +100,7 @@ def transport_for(
 @dataclass(frozen=True)
 class Candidate:
     """Configuration and state for the candidate."""
+
     name: str
     max_tokens: int
     qwen_route: str
@@ -190,19 +186,13 @@ class Candidate:
                         "attempts": history,
                     }
                 retry_after = response.headers.get("Retry-After", "")
-                delay = (
-                    min(int(retry_after), 60)
-                    if retry_after.isdecimal()
-                    else 2 ** (attempt + 1)
-                )
+                delay = min(int(retry_after), 60) if retry_after.isdecimal() else 2 ** (attempt + 1)
                 await asyncio.sleep(delay)
                 continue
             return self.unpack(response, history)
         raise AssertionError("request loop exhausted")
 
-    def unpack(
-        self, response: httpx.Response, history: list[str]
-    ) -> dict[str, Any]:
+    def unpack(self, response: httpx.Response, history: list[str]) -> dict[str, Any]:
         """Return the unpack for the current candidate operation."""
         try:
             body: dict[str, Any] = response.json()
@@ -222,16 +212,12 @@ class Candidate:
             return {"error": "completion envelope", "attempts": history}
 
 
-async def preflight(
-    candidate: Candidate, http: httpx.AsyncClient | LLMTransport
-) -> dict[str, Any]:
+async def preflight(candidate: Candidate, http: httpx.AsyncClient | LLMTransport) -> dict[str, Any]:
     """Return the preflight for the current run operation."""
     result = await candidate.call(http, PROBE_SYSTEM, PROBE_PAYLOAD)
     content = result.pop("content", None)
     try:
-        result["probe_answer_correct"] = (
-            float(json.loads(content or "")["answer"]) == 27000
-        )
+        result["probe_answer_correct"] = float(json.loads(content or "")["answer"]) == 27000
     except (ValueError, KeyError, TypeError):
         result["probe_answer_correct"] = False
     return result
@@ -242,9 +228,7 @@ def replayable(row: Mapping[str, Any], policy: str) -> bool:
     errors = REPLAY_ERRORS[policy]
     if policy == "connection":
         history: list[Any] = list(row.get("attempts") or [])
-        return row.get("error") in errors and all(
-            attempt in CONNECT_ERRORS for attempt in history
-        )
+        return row.get("error") in errors and all(attempt in CONNECT_ERRORS for attempt in history)
     return row.get("error") in errors
 
 
@@ -275,9 +259,7 @@ async def run(args: argparse.Namespace) -> None:
                     family,
                     read_timeout=args.timeout,
                     connect_timeout=8,
-                    limits=httpx.Limits(
-                        max_keepalive_connections=64, keepalive_expiry=120
-                    ),
+                    limits=httpx.Limits(max_keepalive_connections=64, keepalive_expiry=120),
                 )
             )
             for family in dict.fromkeys(name.split("-", 1)[0] for name in names)
@@ -299,9 +281,7 @@ async def run(args: argparse.Namespace) -> None:
                 try:
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError:
-                    raise SystemExit(
-                        f"{name}: another launch already holds {args.out}"
-                    ) from None
+                    raise SystemExit(f"{name}: another launch already holds {args.out}") from None
                 configuration = {
                     "request": candidate.configuration(),
                     "inputs_sha256": inputs_sha,
@@ -311,10 +291,7 @@ async def run(args: argparse.Namespace) -> None:
                 answer_path = args.out / f"{name}-answers.jsonl"
                 if marker.exists():
                     previous = read_json(marker)["configuration"]
-                    if any(
-                        previous.get(key) != value
-                        for key, value in configuration.items()
-                    ):
+                    if any(previous.get(key) != value for key, value in configuration.items()):
                         raise SystemExit(f"{name}: checkpoint configuration changed")
                 elif answer_path.exists():
                     raise SystemExit(
@@ -324,16 +301,11 @@ async def run(args: argparse.Namespace) -> None:
                 else:
                     async with gates[family]:
                         proof = await preflight(candidate, http)
-                    if (
-                        not proof.get("reported_model")
-                        or proof.get("finish_reason") != "stop"
-                    ):
+                    if not proof.get("reported_model") or proof.get("finish_reason") != "stop":
                         failures[name] = proof.get("error", "incomplete probe")
                         write_json(args.out / f"{name}-preflight-error.json", proof)
                         return
-                    write_json(
-                        marker, {"configuration": configuration, "preflight": proof}
-                    )
+                    write_json(marker, {"configuration": configuration, "preflight": proof})
                     print(
                         name,
                         "preflight OK",
@@ -364,26 +336,14 @@ async def run(args: argparse.Namespace) -> None:
                 if args.replay:
                     with answer_path.open("r+b") as handle:
                         prior = recover_rows(handle)
-                    base = {
-                        (row["id"], row["replicate"]): row for row in prior
-                    }
+                    base = {(row["id"], row["replicate"]): row for row in prior}
                     if len(base) != len(prior) or base.keys() != set(jobs):
-                        raise ValueError(
-                            f"{name}: complete initial run before retry"
-                        )
+                        raise ValueError(f"{name}: complete initial run before retry")
                     for row in prior:
-                        expected = digest(
-                            [frozen["system"], snapshots[row["id"]]["payload"]]
-                        )
+                        expected = digest([frozen["system"], snapshots[row["id"]]["payload"]])
                         if row.get("request_sha256") != expected:
-                            raise ValueError(
-                                f"{name}: initial request changed since freeze"
-                            )
-                    planned = [
-                        key
-                        for key, row in base.items()
-                        if replayable(row, args.replay)
-                    ]
+                            raise ValueError(f"{name}: initial request changed since freeze")
+                    planned = [key for key, row in base.items() if replayable(row, args.replay)]
                     answer_path = args.out / f"{name}-{args.replay}-retries.jsonl"
                     if not planned:
                         return
@@ -399,9 +359,7 @@ async def run(args: argparse.Namespace) -> None:
             try:
                 await profile(name)
             except (Exception, SystemExit) as exc:
-                failures[name] = (
-                    str(exc) if isinstance(exc, SystemExit) else type(exc).__name__
-                )
+                failures[name] = str(exc) if isinstance(exc, SystemExit) else type(exc).__name__
                 frame = traceback.extract_tb(exc.__traceback__)[-1]
                 print(
                     name,

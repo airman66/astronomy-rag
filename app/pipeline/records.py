@@ -167,7 +167,9 @@ def page_sections(html: str, media: list[JsonObject]) -> list[JsonObject]:
     main = soup.select_one("div.main")
     if main is None:
         raise ValueError("Missing main page content")
-    media_by_url = {urlparse(as_text(m.get("record_url"))).path.rstrip("/"): as_text(m.get("id")) for m in media}
+    media_by_url = {
+        urlparse(as_text(m.get("record_url"))).path.rstrip("/"): as_text(m.get("id")) for m in media
+    }
     result: list[JsonObject] = []
     for section in main.find_all("section"):
         heading_tag = section.select_one("h2.module-title")
@@ -276,7 +278,9 @@ def merge_sections(
             (as_text(link.get("url")), as_text(link.get("text"))): link
             for link in objects_at(previous, "links")
         }
-        new_links = {(as_text(link.get("url")), as_text(link.get("text"))) for link in objects_at(section, "links")}
+        new_links = {
+            (as_text(link.get("url")), as_text(link.get("text"))) for link in objects_at(section, "links")
+        }
         if previous and set(old_links) != new_links:
             source_changed = True
         for link in objects_at(section, "links"):
@@ -297,7 +301,11 @@ def merge_sections(
         old_index = find_index(prior_sections, old)
         old_block = object_at(old_ru_blocks, old_id)
         for field in ("heading", "body"):
-            keep_stale(f"/sections/{old_index}/{field}_ru", opt_text(old.get(field)), opt_text(old.get(f"{field}_ru")))
+            keep_stale(
+                f"/sections/{old_index}/{field}_ru",
+                opt_text(old.get(field)),
+                opt_text(old.get(f"{field}_ru")),
+            )
             keep_stale(
                 f"/locales/ru/blocks/{old_id}/{field}",
                 opt_text(old.get(field)),
@@ -312,7 +320,9 @@ def merge_sections(
     return source_changed
 
 
-def merge_media(media_rows: list[JsonObject], prior: JsonObject, keep_stale: StaleTranslationCallback) -> bool:
+def merge_media(
+    media_rows: list[JsonObject], prior: JsonObject, keep_stale: StaleTranslationCallback
+) -> bool:
     """Carry prior media translations and review state over, flagging changes.
 
     A changed original file or English caption invalidates the row's review;
@@ -326,7 +336,11 @@ def merge_media(media_rows: list[JsonObject], prior: JsonObject, keep_stale: Sta
         old = old_media[old_id]
         old_index = find_index(prior_media, old)
         for field in ("title", "short_caption", "caption", "alt"):
-            keep_stale(f"/media/{old_index}/{field}_ru", opt_text(old.get(f"{field}_en")), opt_text(old.get(f"{field}_ru")))
+            keep_stale(
+                f"/media/{old_index}/{field}_ru",
+                opt_text(old.get(f"{field}_en")),
+                opt_text(old.get(f"{field}_ru")),
+            )
     for media_index, row in enumerate(media_rows):
         previous = old_media.get(as_text(row.get("id")), {})
         source_file_changed = bool(previous and row.get("source_url") != previous.get("source_url"))
@@ -394,7 +408,10 @@ def merge_term(number: int, sources: TermSources, prior: JsonObject, *, refresh:
     same_categories = old_metadata.get("categories") == categories
 
     blocks_en: JsonObject = {
-        as_text(section.get("id")): {"heading": as_text(section.get("heading")), "body": as_text(section.get("body"))}
+        as_text(section.get("id")): {
+            "heading": as_text(section.get("heading")),
+            "body": as_text(section.get("body")),
+        }
         for section in sections
     }
     old_en_blocks = object_at(old_en, "blocks")
@@ -411,7 +428,11 @@ def merge_term(number: int, sources: TermSources, prior: JsonObject, *, refresh:
             translated[field] = as_text(previous_ru.get(field)) if previous == text else ""
             if previous and previous != text:
                 source_changed = True
-                keep_stale(f"/locales/ru/blocks/{section_id}/{field}", opt_text(previous), opt_text(previous_ru.get(field)))
+                keep_stale(
+                    f"/locales/ru/blocks/{section_id}/{field}",
+                    opt_text(previous),
+                    opt_text(previous_ru.get(field)),
+                )
         blocks_ru[section_id] = translated
 
     if old_en and not same_title:

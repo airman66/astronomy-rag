@@ -67,9 +67,7 @@ class ProxySelectionTests(unittest.TestCase):
         self.assertEqual(selection, ProxySelection("proxy", "http://explicit:8080"))
 
     def test_blank_explicit_argument_uses_environment(self):
-        selection = select_proxy(
-            "deepseek", proxy=" ", environ={"DEEPSEEK_PROXY_URL": "socks5://env:1080"}
-        )
+        selection = select_proxy("deepseek", proxy=" ", environ={"DEEPSEEK_PROXY_URL": "socks5://env:1080"})
         self.assertEqual(selection, ProxySelection("proxy", "socks5://env:1080"))
 
     def test_https_and_socks5_proxies_are_accepted(self):
@@ -178,7 +176,9 @@ class TLSConfigurationTests(unittest.TestCase):
     def test_bad_ca_configuration_hides_file_path(self):
         with (
             patch.dict(os.environ, {"SSL_CERT_FILE": "/fixture/internal.pem"}, clear=True),
-            patch("app.llm.transport.ssl.create_default_context", side_effect=OSError("/fixture/internal.pem")),
+            patch(
+                "app.llm.transport.ssl.create_default_context", side_effect=OSError("/fixture/internal.pem")
+            ),
             self.assertRaisesRegex(LLMConfigurationError, r"^Invalid SSL_CERT_FILE for LLM transport$"),
         ):
             LLMTransport(provider="test")
@@ -218,9 +218,7 @@ class InjectedAsyncClientTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_network_error_keeps_class_without_leaking_details(self):
         def handler(request: httpx.Request) -> httpx.Response:
-            raise httpx.ConnectError(
-                "http://proxy-user:proxy-secret@llm.invalid/v1?prompt=hidden"
-            )
+            raise httpx.ConnectError("http://proxy-user:proxy-secret@llm.invalid/v1?prompt=hidden")
 
         client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
         transport = LLMTransport(
@@ -257,9 +255,7 @@ class InjectedAsyncClientTests(unittest.IsolatedAsyncioTestCase):
             raise error
 
         client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-        transport = LLMTransport(
-            provider="qwen", api_type="openai_chat", async_client=client, environ={}
-        )
+        transport = LLMTransport(provider="qwen", api_type="openai_chat", async_client=client, environ={})
         try:
             with self.assertRaises(LLMSSLError) as raised:
                 await transport.post("https://llm.invalid/v1", json={})
@@ -275,9 +271,7 @@ class InjectedAsyncClientTests(unittest.IsolatedAsyncioTestCase):
             raise ssl.SSLError("tls failed at https://secret.invalid")
 
         client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-        transport = LLMTransport(
-            provider="qwen", api_type="openai_chat", async_client=client, environ={}
-        )
+        transport = LLMTransport(provider="qwen", api_type="openai_chat", async_client=client, environ={})
         try:
             with self.assertRaises(LLMSSLError) as raised:
                 await transport.post("https://llm.invalid/v1", json={})
@@ -339,9 +333,7 @@ class InjectedAsyncClientTests(unittest.IsolatedAsyncioTestCase):
             provider="test-provider", api_type="openai_chat", async_client=client, environ={}
         )
         try:
-            response = await transport.post(
-                "http://llm.invalid/v1", json={}, timeout=httpx.Timeout(2.0)
-            )
+            response = await transport.post("http://llm.invalid/v1", json={}, timeout=httpx.Timeout(2.0))
         finally:
             await transport.aclose()
             await client.aclose()
@@ -363,9 +355,7 @@ class InjectedAsyncClientTests(unittest.IsolatedAsyncioTestCase):
             environ={},
         )
         try:
-            response = await transport.post(
-                "http://llm.invalid/v1", headers={"X-Test": "1"}, json={"x": 1}
-            )
+            response = await transport.post("http://llm.invalid/v1", headers={"X-Test": "1"}, json={"x": 1})
         finally:
             await transport.aclose()
         self.assertEqual(response.status_code, 200)
@@ -403,9 +393,7 @@ class InjectedAsyncClientTests(unittest.IsolatedAsyncioTestCase):
         try:
             with self.assertLogs("app.llm.transport", level="INFO") as captured:
                 with self.assertRaises(asyncio.TimeoutError):
-                    await asyncio.wait_for(
-                        transport.post("http://llm.invalid/v1", json={}), timeout=0.01
-                    )
+                    await asyncio.wait_for(transport.post("http://llm.invalid/v1", json={}), timeout=0.01)
         finally:
             await transport.aclose()
             await client.aclose()
@@ -484,9 +472,7 @@ class InjectedSyncClientTests(unittest.TestCase):
             return httpx.Response(200, json={"access_token": "token"})
 
         client = httpx.Client(transport=httpx.MockTransport(handler))
-        transport = LLMTransport(
-            provider="gigachat", api_type="oauth", sync_client=client, environ={}
-        )
+        transport = LLMTransport(provider="gigachat", api_type="oauth", sync_client=client, environ={})
         try:
             response = transport.post_sync(
                 "https://oauth.invalid/api/v2/oauth",
@@ -528,9 +514,7 @@ class _RecordingHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         length = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(length) if length else b""
-        type(self).records.append(
-            {"path": self.path, "body": body, "headers": dict(self.headers)}
-        )
+        type(self).records.append({"path": self.path, "body": body, "headers": dict(self.headers)})
         if self.path.endswith("/redirect"):
             self.send_response(307)
             self.send_header("Location", "/final")
@@ -579,9 +563,7 @@ class LocalHTTPProxyTests(unittest.IsolatedAsyncioTestCase):
             connect_timeout=5,
         )
         try:
-            response = await transport.post(
-                "http://llm-proxy.invalid/v1/chat/completions", json={"x": 1}
-            )
+            response = await transport.post("http://llm-proxy.invalid/v1/chat/completions", json={"x": 1})
         finally:
             await transport.aclose()
 
@@ -608,9 +590,7 @@ class LocalHTTPProxyTests(unittest.IsolatedAsyncioTestCase):
             await transport.aclose()
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(
-            _RecordingHandler.records[0]["path"], "http://llm-priority.invalid/v1"
-        )
+        self.assertEqual(_RecordingHandler.records[0]["path"], "http://llm-priority.invalid/v1")
 
     async def test_loopback_bypasses_explicit_proxy(self):
         transport = LLMTransport(
@@ -622,9 +602,7 @@ class LocalHTTPProxyTests(unittest.IsolatedAsyncioTestCase):
             connect_timeout=5,
         )
         try:
-            response = await transport.post(
-                f"http://127.0.0.1:{self.port}/direct", json={"x": 1}
-            )
+            response = await transport.post(f"http://127.0.0.1:{self.port}/direct", json={"x": 1})
         finally:
             await transport.aclose()
 
@@ -702,9 +680,7 @@ class LocalHTTPProxyTests(unittest.IsolatedAsyncioTestCase):
             await transport.aclose()
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(
-            _RecordingHandler.records[0]["path"], "http://llm-explicit.invalid/v1"
-        )
+        self.assertEqual(_RecordingHandler.records[0]["path"], "http://llm-explicit.invalid/v1")
 
     async def test_standard_environment_proxy_is_used_when_llm_proxy_is_empty(self):
         transport = LLMTransport(
@@ -726,9 +702,7 @@ class LocalHTTPProxyTests(unittest.IsolatedAsyncioTestCase):
         }
         try:
             with patch.dict(os.environ, env, clear=False):
-                response = await transport.post(
-                    "http://llm-env.invalid/v1/chat/completions", json={"x": 1}
-                )
+                response = await transport.post("http://llm-env.invalid/v1/chat/completions", json={"x": 1})
         finally:
             await transport.aclose()
 
@@ -795,16 +769,12 @@ class LocalHTTPProxyTests(unittest.IsolatedAsyncioTestCase):
             connect_timeout=5,
         )
         try:
-            response = await transport.post(
-                f"http://127.0.0.1:{self.port}/redirect", json={"x": 1}
-            )
+            response = await transport.post(f"http://127.0.0.1:{self.port}/redirect", json={"x": 1})
         finally:
             await transport.aclose()
 
         self.assertEqual(response.status_code, 307)
-        self.assertEqual(
-            [record["path"] for record in _RecordingHandler.records], ["/redirect"]
-        )
+        self.assertEqual([record["path"] for record in _RecordingHandler.records], ["/redirect"])
 
     async def test_limits_are_passed_to_the_client(self):
         transport = LLMTransport(
@@ -816,9 +786,7 @@ class LocalHTTPProxyTests(unittest.IsolatedAsyncioTestCase):
             connect_timeout=5,
         )
         try:
-            response = await transport.post(
-                f"http://127.0.0.1:{self.port}/limited", json={"x": 1}
-            )
+            response = await transport.post(f"http://127.0.0.1:{self.port}/limited", json={"x": 1})
         finally:
             await transport.aclose()
 

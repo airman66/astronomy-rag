@@ -59,10 +59,14 @@ def seed_vector_index(root: Path) -> None:
     (index_dir / "chunks.jsonl").write_text(
         "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in chunks)
     )
-    (index_dir / "vector-map.json").write_text(json.dumps([
-        {"vector_id": i, "chunk_id": row["id"], "content_hash": row["content_hash"]}
-        for i, row in enumerate(chunks)
-    ]))
+    (index_dir / "vector-map.json").write_text(
+        json.dumps(
+            [
+                {"vector_id": i, "chunk_id": row["id"], "content_hash": row["content_hash"]}
+                for i, row in enumerate(chunks)
+            ]
+        )
+    )
     index = faiss.IndexFlatIP(int(ENCODING["dimension"]))
     index.add(np.array([unit_vector(0), unit_vector(1)], dtype="float32"))
     faiss.write_index(index, str(index_dir / "index.faiss"))

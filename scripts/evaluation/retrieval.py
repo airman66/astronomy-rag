@@ -80,9 +80,14 @@ def _parser(description: str) -> argparse.ArgumentParser:
         type=Path,
         help="Alternative .env read before settings; process variables still win",
     )
-    parser.add_argument("--retrieval-only", action="store_true", help="Check evidence packing without LLM calls")
-    parser.add_argument("--require-search-mode", choices=("hybrid", "lexical"),
-                        help="Reject retrieval executed in another mode")
+    parser.add_argument(
+        "--retrieval-only", action="store_true", help="Check evidence packing without LLM calls"
+    )
+    parser.add_argument(
+        "--require-search-mode",
+        choices=("hybrid", "lexical"),
+        help="Reject retrieval executed in another mode",
+    )
     parser.add_argument("--check", action="store_true", help="Exit with an error if any selected case fails")
     parser.add_argument("--case", action="append", help="Run only these case IDs")
     parser.add_argument("--limit", type=int, help="Run the first N selected cases")
@@ -107,25 +112,41 @@ def evaluate_retrieval(case: Mapping[str, Any]) -> dict[str, Any] | None:
     if mode == "general" and not has_expectations:
         return None
     trace: dict[str, Any] = {}
-    evidence = {} if mode == "general" else evidence_for(
-        case["question"], case["locale"], prefer_article=mode == "article",
-        context_record_id=case.get("context_record_id"), trace=trace,
+    evidence = (
+        {}
+        if mode == "general"
+        else evidence_for(
+            case["question"],
+            case["locale"],
+            prefer_article=mode == "article",
+            context_record_id=case.get("context_record_id"),
+            trace=trace,
+        )
     )
     fragments = evidence_rows(evidence)
     sources = [item.reference() for item in evidence.values()]
     missing = [group for group in groups if not covers([group], sources)]
     ranks = [passage_rank(passage, fragments) for passage in passages]
     return {
-        "id": case["id"], "evidence": sources, "missing_groups": missing,
-        "passage_ranks": ranks, "missing_passages": [p for p, rank in zip(passages, ranks) if rank is None],
-        "all_expected": (not missing and all(rank is not None for rank in ranks)) if has_expectations else None,
+        "id": case["id"],
+        "evidence": sources,
+        "missing_groups": missing,
+        "passage_ranks": ranks,
+        "missing_passages": [p for p, rank in zip(passages, ranks) if rank is None],
+        "all_expected": (not missing and all(rank is not None for rank in ranks))
+        if has_expectations
+        else None,
         **trace,
     }
 
 
 def price(
-    usage: Mapping[str, Any], input_rate: float, output_rate: float, cached_rate: float | None,
-    *, api_type: str = "openai_chat",
+    usage: Mapping[str, Any],
+    input_rate: float,
+    output_rate: float,
+    cached_rate: float | None,
+    *,
+    api_type: str = "openai_chat",
 ) -> float | None:
     """Estimated USD for one attempt under the CLI tariff.
 
@@ -150,29 +171,47 @@ def price(
         prefix, output = ("input", "output") if api_type == "openai_responses" else ("prompt", "completion")
         incoming, outgoing = usage.get(f"{prefix}_tokens"), usage.get(f"{output}_tokens")
         details = usage.get(f"{prefix}_tokens_details")
-        cached: object = cast(dict[str, Any], details).get("cached_tokens", 0) if isinstance(details, dict) else 0
+        cached: object = (
+            cast(dict[str, Any], details).get("cached_tokens", 0) if isinstance(details, dict) else 0
+        )
         if api_type == "openai_chat":
             cached = usage.get("prompt_cache_hit_tokens", cached)
     if type(incoming) is not int or type(outgoing) is not int or min(incoming, outgoing) < 0:
         return None
     if type(cached) is not int or not 0 <= cached <= incoming or cached_rate is None:
         cached = 0
-    return ((incoming - cached) * input_rate + cached * (cached_rate or 0) + outgoing * output_rate) / 1_000_000
+    return (
+        (incoming - cached) * input_rate + cached * (cached_rate or 0) + outgoing * output_rate
+    ) / 1_000_000
 
 
 async def live_case(
-    case: Mapping[str, Any], client: CompletionClient, args: argparse.Namespace, *, api_type: str,
+    case: Mapping[str, Any],
+    client: CompletionClient,
+    args: argparse.Namespace,
+    *,
+    api_type: str,
 ) -> dict[str, Any]:
     """Call the assistant for one case and record its outcome, including failures."""
     started = time.perf_counter()
     trace: dict[str, Any] = {}
-    row: dict[str, Any] = {"id": case["id"], "question": case["question"], "locale": case["locale"],
-                           "expected_modes": case["expected_modes"], "passed": False}
+    row: dict[str, Any] = {
+        "id": case["id"],
+        "question": case["question"],
+        "locale": case["locale"],
+        "expected_modes": case["expected_modes"],
+        "passed": False,
+    }
     try:
         result = await asyncio.wait_for(
-            answer(case["question"], case.get("requested_mode", "auto"), case["locale"],
-                   {"record_id": case["context_record_id"]} if "context_record_id" in case else None,
-                   client, trace=trace),
+            answer(
+                case["question"],
+                case.get("requested_mode", "auto"),
+                case["locale"],
+                {"record_id": case["context_record_id"]} if "context_record_id" in case else None,
+                client,
+                trace=trace,
+            ),
             timeout=assistant_deadline(),
         )
         row.update(result=result, **evaluate_response(case, result, trace["evidence"]))
@@ -221,8 +260,13 @@ def summarize(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         "estimated_total_usd": total,
         "estimated_usd_per_1000_valid": 1000 * total / good if total is not None and good else None,
         "confusion": {
-            expected: dict(Counter(row.get("result", {}).get("mode", "error")
-                                   for row in rows if row["expected_modes"][0] == expected))
+            expected: dict(
+                Counter(
+                    row.get("result", {}).get("mode", "error")
+                    for row in rows
+                    if row["expected_modes"][0] == expected
+                )
+            )
             for expected in sorted({row["expected_modes"][0] for row in rows})
         },
     }
@@ -251,7 +295,9 @@ def _effort(profile: LLMProfile) -> object:
     params = _params(profile)
     reasoning = params.get("reasoning")
     effort: object = (
-        cast(dict[str, Any], reasoning).get("effort") if isinstance(reasoning, dict) else params.get("reasoning_effort")
+        cast(dict[str, Any], reasoning).get("effort")
+        if isinstance(reasoning, dict)
+        else params.get("reasoning_effort")
     )
     return params.get("think") if profile.api_type == "ollama_chat" else effort
 
@@ -271,9 +317,11 @@ def _retrieval_metrics(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     """
     ranks = [rank for row in rows for rank in row["passage_ranks"]]
     return {
-        "cases": len(rows), "evidence_cases": sum(row["all_expected"] is not None for row in rows),
+        "cases": len(rows),
+        "evidence_cases": sum(row["all_expected"] is not None for row in rows),
         "with_all_evidence": sum(row["all_expected"] is True for row in rows),
-        "passages_checked": len(ranks), "passages_found": sum(rank is not None for rank in ranks),
+        "passages_checked": len(ranks),
+        "passages_found": sum(rank is not None for rank in ranks),
         "passage_mrr": round(sum(1 / rank for rank in ranks if rank) / len(ranks), 4) if ranks else None,
     }
 
@@ -281,7 +329,9 @@ def _retrieval_metrics(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
 def _search_metrics(rows: Sequence[Mapping[str, Any]], cases: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     retrieval_ids = {case["id"] for case in cases if case.get("requested_mode") != "general"}
     searched = {row["id"]: row for row in rows if row["id"] in retrieval_ids}
-    search_modes = Counter(searched.get(case_id, {}).get("search_mode") or "missing" for case_id in retrieval_ids)
+    search_modes = Counter(
+        searched.get(case_id, {}).get("search_mode") or "missing" for case_id in retrieval_ids
+    )
     return {
         "search_modes": dict(search_modes),
         "with_vector_hits": sum(bool(row.get("vector_hits")) for row in searched.values()),
@@ -293,7 +343,8 @@ async def main() -> None:
     parser = _parser(__doc__ or "")
     args = parser.parse_args()
     if (args.input_usd is None) != (args.output_usd is None) or any(
-        not math.isfinite(rate) or rate < 0 for rate in (args.input_usd, args.output_usd, args.cached_input_usd)
+        not math.isfinite(rate) or rate < 0
+        for rate in (args.input_usd, args.output_usd, args.cached_input_usd)
         if rate is not None
     ):
         parser.error("Provide both non-negative finite input and output prices")
@@ -307,7 +358,7 @@ async def main() -> None:
         if set(args.case) - {case["id"] for case in cases}:
             parser.error("Unknown case ID")
     if args.limit is not None:
-        cases = cases[:max(0, args.limit)]
+        cases = cases[: max(0, args.limit)]
     if not cases:
         parser.error("No cases selected")
 
@@ -334,10 +385,17 @@ async def main() -> None:
                 parser.error(str(exc))
             thinking_type = _thinking_type(profile)
             report.update(
-                provider=profile.provider, model=profile.model, api_type=profile.api_type, max_tokens=profile.max_tokens,
+                provider=profile.provider,
+                model=profile.model,
+                api_type=profile.api_type,
+                max_tokens=profile.max_tokens,
                 thinking=thinking_type,
                 reasoning_effort=_reasoning_effort(profile),
-                pricing={"input": args.input_usd, "output": args.output_usd, "cached_input": args.cached_input_usd},
+                pricing={
+                    "input": args.input_usd,
+                    "output": args.output_usd,
+                    "cached_input": args.cached_input_usd,
+                },
             )
             for case in cases:
                 try:
@@ -345,13 +403,17 @@ async def main() -> None:
                 except AssistantNotConfigured as exc:
                     report["aborted"] = str(exc)
                     break
-                print(case["id"], "PASS" if rows[-1]["passed"] else "FAIL", round(rows[-1]["latency_ms"]), "ms")
+                print(
+                    case["id"], "PASS" if rows[-1]["passed"] else "FAIL", round(rows[-1]["latency_ms"]), "ms"
+                )
         finally:
             await client.aclose()
         run_metrics = summarize(rows) if rows else {"cases": 0}
     run_metrics.update(_search_metrics(rows, cases))
     report.update(metrics=run_metrics, results=rows)
-    output = args.output or evaluation / ("full_retrieval_report.json" if args.retrieval_only else "full_report.json")
+    output = args.output or evaluation / (
+        "full_retrieval_report.json" if args.retrieval_only else "full_report.json"
+    )
     write_json(output, report)
     print(json.dumps(run_metrics, ensure_ascii=False))
     if "aborted" in report:
@@ -360,7 +422,10 @@ async def main() -> None:
 
 
 def _exit_status(
-    args: argparse.Namespace, rows: Sequence[Mapping[str, Any]], run_metrics: Mapping[str, Any], output: Path,
+    args: argparse.Namespace,
+    rows: Sequence[Mapping[str, Any]],
+    run_metrics: Mapping[str, Any],
+    output: Path,
 ) -> None:
     """Report failures and choose the exit code.
 

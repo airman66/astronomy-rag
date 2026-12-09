@@ -15,7 +15,9 @@ class DataAuditTests(unittest.TestCase):
     def test_complete_cover_audit_fails_when_catalog_is_missing(self):
         root = temporary_dir(self)
         with (
-            patch.multiple(manifest, TERMS=root / "terms", FILES=root / "files", MANIFEST=root / "manifest.json"),
+            patch.multiple(
+                manifest, TERMS=root / "terms", FILES=root / "files", MANIFEST=root / "manifest.json"
+            ),
             patch("builtins.print"),
         ):
             self.assertEqual(manifest.verify(complete=True), 1)

@@ -68,6 +68,7 @@ class AnswerResponse(BaseModel):
     review_status: str | None
     diagnostics: AnswerDiagnostics
     coverage: Literal["complete", "partial", "insufficient"] = Field(
-        default="complete", description="Полнота ответа в запрошенном режиме",
+        default="complete",
+        description="Полнота ответа в запрошенном режиме",
     )
     blocks: list[AnswerBlock] = Field(default_factory=list)

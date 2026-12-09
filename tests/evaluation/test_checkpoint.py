@@ -24,8 +24,10 @@ class CheckpointTests(unittest.TestCase):
                 handle.seek(0)
                 self.assertEqual(handle.read(), b'{"id": "a"}\n{"id": "b"}\n')
                 append_row(handle, {"id": "c"})
-            self.assertEqual([json.loads(line) for line in path.read_text().splitlines()],
-                             [{"id": "a"}, {"id": "b"}, {"id": "c"}])
+            self.assertEqual(
+                [json.loads(line) for line in path.read_text().splitlines()],
+                [{"id": "a"}, {"id": "b"}, {"id": "c"}],
+            )
 
     def test_valid_final_row_without_newline_is_kept(self):
         """A whole row missing only its newline is a committed row."""

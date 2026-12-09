@@ -40,8 +40,14 @@ class FakeClient:
 
 def answer_with(mode: str) -> Completion:
     return Completion(
-        {"mode": mode, "coverage": "complete", "article_fallback": "default",
-         "article_reference": None, "definition_id": None, "blocks": []},
+        {
+            "mode": mode,
+            "coverage": "complete",
+            "article_fallback": "default",
+            "article_reference": None,
+            "definition_id": None,
+            "blocks": [],
+        },
         "fixture",
     )
 
@@ -51,9 +57,14 @@ class ScopeCaseTests(unittest.TestCase):
         output: list[str] = []
         with patch.dict(os.environ, {"ASSISTANT_DEADLINE": str(deadline)}):
             with self.assertRaises(SystemExit) as raised:
-                asyncio.run(scope.run(
-                    client=client, in_scope=in_scope, out_of_scope=out_of_scope, output=output.append,
-                ))
+                asyncio.run(
+                    scope.run(
+                        client=client,
+                        in_scope=in_scope,
+                        out_of_scope=out_of_scope,
+                        output=output.append,
+                    )
+                )
         return raised.exception.code, output
 
     def test_status_case_failure_reports_id_and_keeps_later_results(self):
@@ -63,7 +74,9 @@ class ScopeCaseTests(unittest.TestCase):
         client = FakeClient({"B?": error})
         code, output = self.run_scope(client)
         self.assertEqual(code, 1)
-        self.assertEqual(output[0], "FAIL out-1 (out_of_scope): error: LLM request failed: HTTP 402 (HTTP 402)")
+        self.assertEqual(
+            output[0], "FAIL out-1 (out_of_scope): error: LLM request failed: HTTP 402 (HTTP 402)"
+        )
         self.assertEqual(output[-1], "Scope evaluation: 1/2 correct")
         self.assertEqual(client.asked, ["A?", "B?"])
         self.assertEqual(client.closes, 1)

@@ -43,6 +43,7 @@ def refreshing() -> bool:
     """Return whether raw snapshots should be re-fetched instead of reused."""
     return bool(REFRESH)
 
+
 # One paginated API envelope as recorded by Astro4Edu.
 ApiEnvelope = dict[str, Any]
 SOURCE_IMAGE_CHANGED_REVIEW: JsonObject = {
@@ -64,9 +65,7 @@ def fetch(url: str, *, binary: bool = False) -> bytes:
     success; diagrams are allowed to fail early because the page fallback is
     more reliable for them.
     """
-    url = url.replace("http://www.astro4edu.org", BASE).replace(
-        "http://astro4edu.org", BASE
-    )
+    url = url.replace("http://www.astro4edu.org", BASE).replace("http://astro4edu.org", BASE)
     last_error: Exception | None = None
     for attempt in range(6):
         try:
@@ -202,7 +201,9 @@ def load_term_sources(number: int) -> TermSources | None:
             media_envelope = ApiEnvelope(
                 count=len(fallback_rows), next=None, results=fallback_rows, source="page_slugs"
             )
-            save_snapshot(media_path, (json.dumps(media_envelope, ensure_ascii=False, indent=2) + "\n").encode())
+            save_snapshot(
+                media_path, (json.dumps(media_envelope, ensure_ascii=False, indent=2) + "\n").encode()
+            )
         if media_envelope.get("next"):
             raise ValueError(f"Media pagination needed for term {number}: {endpoint}")
         media_paths.append(current_snapshot(media_path))
@@ -287,7 +288,11 @@ def download_media(
             elif base_path.exists() and checksum(base_path) == actual:
                 path = base_path
             else:
-                path = base_path if not base_path.exists() else base_path.with_name(f"{base_path.stem}.{actual}{extension}")
+                path = (
+                    base_path
+                    if not base_path.exists()
+                    else base_path.with_name(f"{base_path.stem}.{actual}{extension}")
+                )
                 write_immutable(path, content)
             content_changed = bool(expected and actual != expected)
             if path != recorded_path:
@@ -301,6 +306,7 @@ def download_media(
             return identifier, path != recorded_path, None, content_changed
         except Exception as exc:
             return identifier, False, str(exc), False
+
     with ThreadPoolExecutor(max_workers=workers) as pool:
         for future in as_completed([pool.submit(one, entry) for entry in entries.items()]):
             identifier, created, problem, content_changed = future.result()
@@ -327,7 +333,9 @@ def download_media(
                 if item.get(field) != source.get(field):
                     item[field] = source.get(field)
                     changed = True
-        if source_changed or any(as_text(item["id"]) in changed_media for item in as_objects(record.get("media", []))):
+        if source_changed or any(
+            as_text(item["id"]) in changed_media for item in as_objects(record.get("media", []))
+        ):
             record["review"] = SOURCE_IMAGE_CHANGED_REVIEW.copy()
             changed = True
         if changed:
@@ -347,8 +355,13 @@ def discover_max_id() -> tuple[int, int]:
     pages = (count + size - 1) // size
     for page in range(2, pages + 1):
         try:
-            envelope = raw_json(DATA / "raw" / "glossary_pages" / f"{page}.json", f"{API}/glossary-terms/?language=en&page={page}")
-            max_id = max(max_id, *(int(cast(int, row["term_number"])) for row in as_objects(envelope["results"])))
+            envelope = raw_json(
+                DATA / "raw" / "glossary_pages" / f"{page}.json",
+                f"{API}/glossary-terms/?language=en&page={page}",
+            )
+            max_id = max(
+                max_id, *(int(cast(int, row["term_number"])) for row in as_objects(envelope["results"]))
+            )
         except RuntimeError:
             # Per-ID fetching below is resilient to large truncated pages.
             pass

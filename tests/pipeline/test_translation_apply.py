@@ -43,12 +43,26 @@ class TranslationAuditApplyTests(unittest.TestCase):
             "review": {"status": "draft"},
         }
         records = {record_id: record}
-        ledger.write_text(json.dumps({"records": {record_id: {"intro": {
-            "en_sha256": sha256(section["body"].encode()).hexdigest(),
-            "ru_sha256": sha256(section["body_ru"].encode()).hexdigest(),
-            "heading_links_en_sha256": sha256(b'["Introduction",[["https://example.org/a","Resource"]]]').hexdigest(),
-            "heading_links_ru_sha256": sha256('["Введение",[["https://example.org/a","Материал"]]]'.encode()).hexdigest(),
-        }}}}))
+        ledger.write_text(
+            json.dumps(
+                {
+                    "records": {
+                        record_id: {
+                            "intro": {
+                                "en_sha256": sha256(section["body"].encode()).hexdigest(),
+                                "ru_sha256": sha256(section["body_ru"].encode()).hexdigest(),
+                                "heading_links_en_sha256": sha256(
+                                    b'["Introduction",[["https://example.org/a","Resource"]]]'
+                                ).hexdigest(),
+                                "heading_links_ru_sha256": sha256(
+                                    '["Введение",[["https://example.org/a","Материал"]]]'.encode()
+                                ).hexdigest(),
+                            }
+                        }
+                    }
+                }
+            )
+        )
         expected = {
             "/sections/0/heading_ru": "Введение",
             "/locales/ru/blocks/intro/heading": "Введение",
@@ -57,7 +71,9 @@ class TranslationAuditApplyTests(unittest.TestCase):
             "/sections/0/links/0/text_ru": "Материал",
         }
 
-        self.assertEqual({path: value for _, path, value in common.manual_page_edits(records, settings)}, expected)
+        self.assertEqual(
+            {path: value for _, path, value in common.manual_page_edits(records, settings)}, expected
+        )
         link["url"] = "https://example.org/b"
         self.assertEqual(
             {path for _, path, _ in common.manual_page_edits(records, settings)},
@@ -135,7 +151,12 @@ class TranslationAuditApplyTests(unittest.TestCase):
                     "sections": [],
                     "review": {"status": "draft"},
                 }
-                units[unit] = {"en": source, "ru": current, "context_record": record_id, "occurrences": [(record_id, title)]}
+                units[unit] = {
+                    "en": source,
+                    "ru": current,
+                    "context_record": record_id,
+                    "occurrences": [(record_id, title)],
+                }
                 reviews.append(
                     {
                         "unit": unit,
@@ -152,7 +173,9 @@ class TranslationAuditApplyTests(unittest.TestCase):
                             "unit": unit,
                             "decision": "accept",
                             "model": "verifier",
-                            "proposal_sha256": verification_item(reviews[-1], units, records)["proposal_sha256"],
+                            "proposal_sha256": verification_item(reviews[-1], units, records)[
+                                "proposal_sha256"
+                            ],
                             "prompt_version": VERIFY_PROMPT_VERSION,
                         }
                     )
@@ -195,25 +218,42 @@ class CanonicalRecoveryTests(unittest.TestCase):
             "review": {"status": "draft"},
         }
         self.records = {"term:1": self.record}
-        self.units = {"unit": {
-            "en": "Star", "ru": "Стар", "context_record": "term:1", "kinds": ["title"],
-            "occurrences": [("term:1", "/locales/ru/title")],
-        }}
+        self.units = {
+            "unit": {
+                "en": "Star",
+                "ru": "Стар",
+                "context_record": "term:1",
+                "kinds": ["title"],
+                "occurrences": [("term:1", "/locales/ru/title")],
+            }
+        }
         self.path.write_text(json.dumps(self.record))
 
     def proposal(self, text):
         review = {
-            "unit": "unit", "verdict": "fix", "issues": [], "corrected_ru": text, "model": "reviewer",
+            "unit": "unit",
+            "verdict": "fix",
+            "issues": [],
+            "corrected_ru": text,
+            "model": "reviewer",
             "prompt_version": REVIEW_PROMPT_VERSION,
         }
         self.review.write_text(json.dumps(review) + "\n")
         return verification_item(review, self.units, self.records)["proposal_sha256"]
 
     def approve(self, proposal_id, model="verifier"):
-        self.verify.write_text(json.dumps({
-            "unit": "unit", "proposal_sha256": proposal_id, "decision": "accept", "model": model,
-            "prompt_version": VERIFY_PROMPT_VERSION,
-        }) + "\n")
+        self.verify.write_text(
+            json.dumps(
+                {
+                    "unit": "unit",
+                    "proposal_sha256": proposal_id,
+                    "decision": "accept",
+                    "model": model,
+                    "prompt_version": VERIFY_PROMPT_VERSION,
+                }
+            )
+            + "\n"
+        )
 
     def fail_before_ledger(self, ledger):
         original = transactions._write_json
@@ -241,22 +281,43 @@ class CanonicalRecoveryTests(unittest.TestCase):
     def test_import_only_accepts_a_full_current_package(self):
         first = self.proposal("Звезда")
         (request,) = packages.export_verify(
-            self.units, self.records, self.data / "requests", 3, settings=self.settings,
+            self.units,
+            self.records,
+            self.data / "requests",
+            3,
+            settings=self.settings,
         )
         response = self.data / "response.json"
-        response.write_text(json.dumps({
-            "results": [{"id": "unit", "proposal_sha256": first, "decision": "accept"}],
-        }))
+        response.write_text(
+            json.dumps(
+                {
+                    "results": [{"id": "unit", "proposal_sha256": first, "decision": "accept"}],
+                }
+            )
+        )
         self.proposal("Светило")
         with self.assertRaisesRegex(ValueError, "stale"):
             packages.import_verify(
-                self.units, self.records, [response], "verifier", requests=[request], settings=self.settings,
+                self.units,
+                self.records,
+                [response],
+                "verifier",
+                requests=[request],
+                settings=self.settings,
             )
         self.assertFalse(self.verify.exists())
         self.proposal("Звезда")
-        self.assertEqual(packages.import_verify(
-            self.units, self.records, [response], "verifier", requests=[request], settings=self.settings,
-        ), 1)
+        self.assertEqual(
+            packages.import_verify(
+                self.units,
+                self.records,
+                [response],
+                "verifier",
+                requests=[request],
+                settings=self.settings,
+            ),
+            1,
+        )
         self.assertEqual(len(apply.run_apply(self.units, self.records, self.settings)["applied"]), 1)
 
     def test_apply_recovers_history_once(self):

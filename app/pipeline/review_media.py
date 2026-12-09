@@ -20,16 +20,12 @@ MediaRow = dict[str, Any]
 
 def label_text(root: Tag, name: str) -> str:
     """Return the label text for the current review media operation."""
-    label = root.find(
-        "b", string=re.compile(rf"^(?:Image|Diagram|Video) {name}:$", re.I)
-    )
+    label = root.find("b", string=re.compile(rf"^(?:Image|Diagram|Video) {name}:$", re.I))
     if not label:
         return ""
     parts: list[str] = []
     for node in label.next_siblings:
-        if isinstance(node, Tag) and (
-            node.name in ("b", "p") or str(node.get("href", "")).startswith("#")
-        ):
+        if isinstance(node, Tag) and (node.name in ("b", "p") or str(node.get("href", "")).startswith("#")):
             break
         if isinstance(node, Tag):
             if node.name == "a" and node.get_text(strip=True) == "Credit Link":
@@ -52,22 +48,14 @@ def media_record(data: Path, path: str, glossary: dict[str, MediaRow]) -> MediaR
         url = BASE + path + "/"
         raw = raw_bytes(data / "raw" / "reviews" / f"{kind}-{slug}.html", url)
         page = BeautifulSoup(raw, "html.parser")
-        download = next(
-            a
-            for a in page.select("a[href]")
-            if a.get_text(" ", strip=True) == "Download File"
-        )
+        download = next(a for a in page.select("a[href]") if a.get_text(" ", strip=True) == "Download File")
         source = urljoin(url, str(download["href"]))
         heading = page.find("h2")
         if not heading:
             raise ValueError(f"Cannot find media title: {url}")
         title = heading.get_text(" ", strip=True)
         license_link = page.select_one("a[rel=license]")
-        license_name = (
-            license_link.get_text(" ", strip=True)
-            if license_link
-            else label_text(page, "license")
-        )
+        license_name = license_link.get_text(" ", strip=True) if license_link else label_text(page, "license")
         caption = label_text(page, "caption")
         credit = label_text(page, "credit")
         image = page.select_one("a[href] img[alt][src*='/media/']")
@@ -87,11 +75,7 @@ def media_record(data: Path, path: str, glossary: dict[str, MediaRow]) -> MediaR
                 "diagram",
             )
         else:
-            file_type = (
-                "img"
-                if Path(urlsplit(source).path).suffix.lower() in IMAGE_SUFFIXES
-                else "vid"
-            )
+            file_type = "img" if Path(urlsplit(source).path).suffix.lower() in IMAGE_SUFFIXES else "vid"
             item = normalize_media(
                 {
                     "record_url": url,

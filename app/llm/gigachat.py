@@ -16,7 +16,12 @@ class GigaChatOAuth:
     """Cached GigaChat access token, refreshed once for concurrent callers."""
 
     def __init__(
-        self, transport: LLMTransport, key: str, *, scope: str = SCOPE, url: str = OAUTH_URL,
+        self,
+        transport: LLMTransport,
+        key: str,
+        *,
+        scope: str = SCOPE,
+        url: str = OAUTH_URL,
     ) -> None:
         """Initialize the giga chat oauth with its configured dependencies."""
         self.transport = transport

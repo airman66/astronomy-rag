@@ -77,9 +77,12 @@ def _split_prose(paragraph: str, budget: int) -> list[str]:
     """
     if token_count(paragraph) <= budget:
         return [paragraph]
-    if ("\\begin{" in paragraph or "$$" in paragraph
-            or re.search(r"(?m)^\s*(?:[-*•]|\d+[.)])\s", paragraph)
-            or re.search(r"(?m)^\s*\|[^\n]*\|", paragraph)):
+    if (
+        "\\begin{" in paragraph
+        or "$$" in paragraph
+        or re.search(r"(?m)^\s*(?:[-*•]|\d+[.)])\s", paragraph)
+        or re.search(r"(?m)^\s*\|[^\n]*\|", paragraph)
+    ):
         return [paragraph]
 
     def split_sentence(sentence: str) -> list[str]:
@@ -119,6 +122,7 @@ def _split_prose(paragraph: str, budget: int) -> list[str]:
         result.append(" ".join(current))
     return result
 
+
 def paragraphs(body: str, budget: int, overlap: float) -> list[str]:
     """Pack article prose at paragraph/sentence boundaries with bounded overlap."""
     if budget <= 0 or not 0 <= overlap < 1:
@@ -140,8 +144,10 @@ def paragraphs(body: str, budget: int, overlap: float) -> list[str]:
             retained: list[str] = []
             for old in reversed(current):
                 candidate = [old, *retained]
-                if (token_count("\n\n".join(candidate)) > budget * overlap
-                        or token_count("\n\n".join([*candidate, part])) > budget):
+                if (
+                    token_count("\n\n".join(candidate)) > budget * overlap
+                    or token_count("\n\n".join([*candidate, part])) > budget
+                ):
                     break
                 retained = candidate
             current = retained
@@ -206,9 +212,7 @@ def build_chunks(budget: int = 400, overlap: float = 0.1) -> list[Chunk]:
         kind = "article" if record_id.startswith("article:") else "term"
         source = cast(dict[str, object], record["source"])
         route = (
-            f"/api/v1/articles/{record_id}"
-            if kind == "article"
-            else f"/api/v1/terms/{source['term_number']}"
+            f"/api/v1/articles/{record_id}" if kind == "article" else f"/api/v1/terms/{source['term_number']}"
         )
         review = cast(dict[str, str], record["review"])
         locales = cast(dict[str, object], record["locales"])
@@ -287,7 +291,9 @@ def write_chunks(budget: int = 400, overlap: float = 0.1) -> ChunkManifest:
         chunks = build_chunks(budget, overlap)
         if corpus_digest(DATA) != source_sha:
             raise ValueError("Canonical JSON changed during chunk generation")
-        content = "".join(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n" for row in chunks).encode()
+        content = "".join(
+            json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n" for row in chunks
+        ).encode()
         manifest = ChunkManifest(
             chunk_version=CHUNK_VERSION,
             corpus_sha256=source_sha,

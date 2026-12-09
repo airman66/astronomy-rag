@@ -16,7 +16,9 @@ from app.catalog.media import local_file, localized_digest, localized_filename
 router = APIRouter(prefix="/media")
 
 
-@router.get("/{media_id}", response_model=MediaDetail, responses={404: {"model": ErrorResponse}, **RATE_LIMITED})
+@router.get(
+    "/{media_id}", response_model=MediaDetail, responses={404: {"model": ErrorResponse}, **RATE_LIMITED}
+)
 def media_detail(media_id: str) -> MediaDetail | JSONResponse:
     """Return the media detail for the current media operation."""
     item = storage.get_media(media_id)

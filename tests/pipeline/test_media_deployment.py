@@ -11,10 +11,14 @@ class DeploymentMediaTests(unittest.TestCase):
     def setUp(self):
         self.root = temporary_dir(self)
         term = make_term(1, "Star", "Звезда", "Hot", "Горячая")
-        term["media"] = [{
-            "id": "media:example", "original_path": "data/media/original/example.png",
-            "sha256": hashlib.sha256(b"original").hexdigest(), "ru_path": None,
-        }]
+        term["media"] = [
+            {
+                "id": "media:example",
+                "original_path": "data/media/original/example.png",
+                "sha256": hashlib.sha256(b"original").hexdigest(),
+                "ru_path": None,
+            }
+        ]
         write_term(self.root, term)
         self.target = self.root / "media/original/example.png"
 

@@ -31,18 +31,24 @@ def _hydrate(catalogue: Catalogue, record_id: str) -> Record | None:
     return catalogue.record(record_id)
 
 
-def _within_record(catalogue: Catalogue, query: str, locale: str, limit: int, record_id: str) -> list[dict[str, Any]]:
+def _within_record(
+    catalogue: Catalogue, query: str, locale: str, limit: int, record_id: str
+) -> list[dict[str, Any]]:
     """Read within-record FTS hits from the request's own catalogue snapshot."""
     return [dict(hit) for hit in catalogue.lexical(query, locale, limit, record_id=record_id)]
 
 
-def image_for(record: Mapping[str, Any], section: Mapping[str, Any], locale: str, *, snapshot: Catalogue | None = None) -> dict[str, Any] | None:
+def image_for(
+    record: Mapping[str, Any], section: Mapping[str, Any], locale: str, *, snapshot: Catalogue | None = None
+) -> dict[str, Any] | None:
     """Pick the cover illustration or source media shown with one evidence section."""
-    with (nullcontext(snapshot) if snapshot is not None else storage.snapshot()) as catalogue:
+    with nullcontext(snapshot) if snapshot is not None else storage.snapshot() as catalogue:
         return _image_for(record, section, locale, catalogue)
 
 
-def _image_for(record: Mapping[str, Any], section: Mapping[str, Any], locale: str, catalogue: Catalogue) -> dict[str, Any] | None:
+def _image_for(
+    record: Mapping[str, Any], section: Mapping[str, Any], locale: str, catalogue: Catalogue
+) -> dict[str, Any] | None:
     illustration = record.get("illustration")
     caption = section["type"] == "caption"
     if not caption and illustration and illustration.get("url"):
@@ -84,17 +90,29 @@ EVIDENCE_LIMIT = 8
 FRAGMENT_LIMIT = 1800
 CONTEXT_LIMIT = 8500
 PACKING_VERSION = "2026-11-25.3"
-ARTICLE_PASSAGES_REQUEST = re.compile(r"\b(?:по статье|из статьи|use (?:the |an? )?article|from (?:the |an? )?article)\b", re.IGNORECASE)
+ARTICLE_PASSAGES_REQUEST = re.compile(
+    r"\b(?:по статье|из статьи|use (?:the |an? )?article|from (?:the |an? )?article)\b", re.IGNORECASE
+)
 DEFINITION_REQUEST = re.compile(r"\b(?:define(?:\s+(?:an?|the))?|дай(?:те)?\s+определение)\s+", re.IGNORECASE)
 NON_EVIDENCE_HEADINGS = (
-    "activit", "related media", "related diagram", "external link", "further reading",
-    "активност", "учебн", "образовательн", "связанн", "ссылк", "дополнительное чтение",
+    "activit",
+    "related media",
+    "related diagram",
+    "external link",
+    "further reading",
+    "активност",
+    "учебн",
+    "образовательн",
+    "связанн",
+    "ссылк",
+    "дополнительное чтение",
 )
 EvidenceKind = Literal["term", "article", "caption"]
 
 
 class EvidenceReference(TypedDict):
     """The stable source identifiers carried in citations."""
+
     record_id: str
     section_id: str
     chunk_id: str | None
@@ -103,6 +121,7 @@ class EvidenceReference(TypedDict):
 @dataclass(frozen=True)
 class Evidence:
     """A source fragment and its metadata captured for one prompt."""
+
     record: Mapping[str, Any]
     section: Mapping[str, Any]
     kind: EvidenceKind
@@ -128,8 +147,13 @@ def _page_evidence(record_id: str, locale: str, catalogue: Catalogue) -> tuple[R
         if number > 2**63 - 1:
             return None
         record = catalogue.term(number)
-    elif record_id.startswith("article:") and len(record_id) <= 180 and re.fullmatch(
-        r"article:[A-Za-z0-9_.:-]+", record_id,
+    elif (
+        record_id.startswith("article:")
+        and len(record_id) <= 180
+        and re.fullmatch(
+            r"article:[A-Za-z0-9_.:-]+",
+            record_id,
+        )
     ):
         record = catalogue.article(record_id)
     else:
@@ -145,9 +169,15 @@ def _page_evidence(record_id: str, locale: str, catalogue: Catalogue) -> tuple[R
 
 
 def evidence_for(
-    question: str, locale: str, *, prefer_article: bool = False,
-    context_record_id: str | None = None, trace: dict[str, Any] | None = None, allow_index_load: bool = True,
-    article_scope: ArticleScope | None = None, require_semantic: bool = False,
+    question: str,
+    locale: str,
+    *,
+    prefer_article: bool = False,
+    context_record_id: str | None = None,
+    trace: dict[str, Any] | None = None,
+    allow_index_load: bool = True,
+    article_scope: ArticleScope | None = None,
+    require_semantic: bool = False,
     snapshot: Catalogue | None = None,
 ) -> dict[str, Evidence]:
     """Keep exact passages, diversify by record and reserve space for a matching article.
@@ -156,28 +186,52 @@ def evidence_for(
     one catalogue snapshot. Pass ``snapshot`` to share the caller's connection;
     otherwise one is opened for this call and closed before it returns.
     """
-    with (nullcontext(snapshot) if snapshot is not None else storage.snapshot()) as catalogue:
+    with nullcontext(snapshot) if snapshot is not None else storage.snapshot() as catalogue:
         return _evidence_for(
-            catalogue, question, locale, prefer_article=prefer_article, context_record_id=context_record_id,
-            trace=trace, allow_index_load=allow_index_load, article_scope=article_scope,
+            catalogue,
+            question,
+            locale,
+            prefer_article=prefer_article,
+            context_record_id=context_record_id,
+            trace=trace,
+            allow_index_load=allow_index_load,
+            article_scope=article_scope,
             require_semantic=require_semantic,
         )
 
 
 def _evidence_for(
-    catalogue: Catalogue, question: str, locale: str, *, prefer_article: bool,
-    context_record_id: str | None, trace: dict[str, Any] | None, allow_index_load: bool,
-    article_scope: ArticleScope | None, require_semantic: bool,
+    catalogue: Catalogue,
+    question: str,
+    locale: str,
+    *,
+    prefer_article: bool,
+    context_record_id: str | None,
+    trace: dict[str, Any] | None,
+    allow_index_load: bool,
+    article_scope: ArticleScope | None,
+    require_semantic: bool,
 ) -> dict[str, Evidence]:
-    scope = article_scope if article_scope is not None else explicit_articles(question, context_record_id, catalogue)
+    scope = (
+        article_scope
+        if article_scope is not None
+        else explicit_articles(question, context_record_id, catalogue)
+    )
     if scope:
         hits, search_mode = search_with_mode(
             ARTICLE_ID.sub(" ", question).strip() or question,
-            locale, limit=80, allow_index_load=allow_index_load,
-            record_ids=scope.record_ids[:EVIDENCE_LIMIT], include_glossary=allows_glossary(question),
+            locale,
+            limit=80,
+            allow_index_load=allow_index_load,
+            record_ids=scope.record_ids[:EVIDENCE_LIMIT],
+            include_glossary=allows_glossary(question),
         )
         if not scope.record_ids:
-            hits = [hit for hit in hits if hit["record_id"].startswith("term:")] if allows_glossary(question) else []
+            hits = (
+                [hit for hit in hits if hit["record_id"].startswith("term:")]
+                if allows_glossary(question)
+                else []
+            )
     else:
         hits, search_mode = search_with_mode(question, locale, limit=80, allow_index_load=allow_index_load)
     if require_semantic and search_mode != "hybrid":
@@ -186,7 +240,12 @@ def _evidence_for(
     if trace is not None:
         trace["search_mode"] = search_mode
         trace["vector_hits"] = sum(bool(hit.get("chunk_id")) for hit in hits)
-    records: dict[str, tuple[Mapping[str, Any], Mapping[str, Any], Mapping[str, Mapping[str, Any]], dict[str, dict[str, Any]]]] = {}
+    records: dict[
+        str,
+        tuple[
+            Mapping[str, Any], Mapping[str, Any], Mapping[str, Mapping[str, Any]], dict[str, dict[str, Any]]
+        ],
+    ] = {}
     primary: dict[str, Evidence] = {}
     extras: dict[tuple[str, str, str], Evidence] = {}
     for hit in hits:
@@ -202,7 +261,9 @@ def _evidence_for(
             sections = {section["id"]: section for section in record["sections"]}
             media = {item["id"]: item for item in record.get("media", [])}
             records[record_id] = record, localized, sections, media
-            definition = next((section for section in sections.values() if section["type"] == "definition"), None)
+            definition = next(
+                (section for section in sections.values() if section["type"] == "definition"), None
+            )
             if definition and (item := _section_evidence(record, localized, definition, {})):
                 primary[record_id] = item
 
@@ -218,7 +279,11 @@ def _evidence_for(
         if section and section["type"] != "media_collection":
             item = _section_evidence(record, localized, section, hit)
         else:
-            item = _caption_evidence(record, localized, media[section_id], locale, hit) if section_id in media else None
+            item = (
+                _caption_evidence(record, localized, media[section_id], locale, hit)
+                if section_id in media
+                else None
+            )
         if item:
             if record_id not in primary:
                 primary[record_id] = item
@@ -238,16 +303,25 @@ def _evidence_for(
         elif page := _page_evidence(context_record_id, locale, catalogue):
             record, pinned = page
             records[context_record_id] = (
-                record, record["locales"][locale],
+                record,
+                record["locales"][locale],
                 {section["id"]: section for section in record["sections"]},
                 {item["id"]: item for item in record.get("media", [])},
             )
         if pinned is not None:
             ordered.insert(0, pinned)
     if match := DEFINITION_REQUEST.search(question):
-        requested = " ".join(normalized_words(question[match.end():]))
-        definition = next((item for item in ordered if item.canonical_definition and item.title
-                           and (requested + " ").startswith(" ".join(normalized_words(item.title)) + " ")), None)
+        requested = " ".join(normalized_words(question[match.end() :]))
+        definition = next(
+            (
+                item
+                for item in ordered
+                if item.canonical_definition
+                and item.title
+                and (requested + " ").startswith(" ".join(normalized_words(item.title)) + " ")
+            ),
+            None,
+        )
         if definition:
             ordered.remove(definition)
             ordered.insert(0, definition)
@@ -274,10 +348,12 @@ def _evidence_for(
         lead = [*lead[:3], article]
     lead_ids = {item.record["id"] for item in lead}
     lead_passages = {(item.record["id"], item.section["id"], item.text) for item in lead}
-    supporting = [item for key, item in extras.items() if item.record["id"] in lead_ids and key not in lead_passages]
+    supporting = [
+        item for key, item in extras.items() if item.record["id"] in lead_ids and key not in lead_passages
+    ]
     if article and prioritize_article:
         supporting.sort(key=lambda item: item.record["id"] != article.record["id"])
-    lead.extend(supporting[:EVIDENCE_LIMIT - len(lead)])
+    lead.extend(supporting[: EVIDENCE_LIMIT - len(lead)])
     lead.extend(item for item in ordered if item.record["id"] not in lead_ids)
     packed = _pack_context(lead)
     if prefer_article and article and not any(item.kind == "term" for item in packed.values()):
@@ -288,18 +364,25 @@ def _evidence_for(
 
 
 def scoped_hits(
-    hits: list[dict[str, Any]], question: str, locale: str, scope: ArticleScope, *, snapshot: Catalogue | None = None,
+    hits: list[dict[str, Any]],
+    question: str,
+    locale: str,
+    scope: ArticleScope,
+    *,
+    snapshot: Catalogue | None = None,
 ) -> list[dict[str, Any]]:
     """Reorder hits for an explicit article scope; shared with retrieval benchmarks.
 
     When ``snapshot`` is omitted, one reader snapshot is opened and closed for
     the duration of this call.
     """
-    with (nullcontext(snapshot) if snapshot is not None else storage.snapshot()) as catalogue:
+    with nullcontext(snapshot) if snapshot is not None else storage.snapshot() as catalogue:
         return _scoped_hits(catalogue, hits, question, locale, scope)
 
 
-def _scoped_hits(catalogue: Catalogue, hits: list[dict[str, Any]], question: str, locale: str, scope: ArticleScope) -> list[dict[str, Any]]:
+def _scoped_hits(
+    catalogue: Catalogue, hits: list[dict[str, Any]], question: str, locale: str, scope: ArticleScope
+) -> list[dict[str, Any]]:
     query = ARTICLE_ID.sub(" ", question)
     selected: list[dict[str, Any]] = []
     for record_id in scope.record_ids[:EVIDENCE_LIMIT]:
@@ -317,7 +400,10 @@ def _scoped_hits(catalogue: Catalogue, hits: list[dict[str, Any]], question: str
 
 
 def _pack_scoped(
-    scope: ArticleScope, primary: dict[str, Evidence], extras: dict[tuple[str, str, str], Evidence], locale: str,
+    scope: ArticleScope,
+    primary: dict[str, Evidence],
+    extras: dict[tuple[str, str, str], Evidence],
+    locale: str,
     catalogue: Catalogue,
 ) -> dict[str, Evidence]:
     groups: list[list[Evidence]] = []
@@ -325,7 +411,9 @@ def _pack_scoped(
         passages = [item for (rid, _, _), item in extras.items() if rid == record_id]
         if item := primary.get(record_id):
             passages.insert(0, item)
-        if not any(item.kind == "article" for item in passages) and (page := _page_evidence(record_id, locale, catalogue)):
+        if not any(item.kind == "article" for item in passages) and (
+            page := _page_evidence(record_id, locale, catalogue)
+        ):
             passages.insert(0, page[1])
         if passages:
             groups.append(sorted(passages, key=lambda item: item.kind != "article"))
@@ -351,32 +439,69 @@ def _pack_context(candidates: list[Evidence]) -> dict[str, Evidence]:
     return packed
 
 
-def _section_evidence(record: Mapping[str, Any], localized: Mapping[str, Any], section: Mapping[str, Any], hit: dict[str, Any]) -> Evidence | None:
+def _section_evidence(
+    record: Mapping[str, Any], localized: Mapping[str, Any], section: Mapping[str, Any], hit: dict[str, Any]
+) -> Evidence | None:
     block = localized["blocks"].get(section["id"], {})
     canonical = (block.get("body") or "").strip()
     heading = block.get("heading") or section.get("heading") or ""
     if not canonical or (
-        section["type"] != "definition" and any(marker in str(heading).casefold() for marker in NON_EVIDENCE_HEADINGS)
+        section["type"] != "definition"
+        and any(marker in str(heading).casefold() for marker in NON_EVIDENCE_HEADINGS)
     ):
         return None
     kind = "article" if record["id"].startswith("article:") else "term"
-    url = f"/api/v1/articles/{record['id']}" if kind == "article" else f"/api/v1/terms/{record['source']['term_number']}"
+    url = (
+        f"/api/v1/articles/{record['id']}"
+        if kind == "article"
+        else f"/api/v1/terms/{record['source']['term_number']}"
+    )
     return _evidence(record, localized["title"], section, canonical, kind, url, hit, heading=heading)
 
 
-def _caption_evidence(record: Mapping[str, Any], localized: Mapping[str, Any], media: dict[str, Any], locale: str, hit: dict[str, Any]) -> Evidence | None:
-    canonical = next((media[f"{field}_{locale}"] for field in ("caption", "short_caption", "alt")
-                      if media.get(f"{field}_{locale}")), "")
+def _caption_evidence(
+    record: Mapping[str, Any],
+    localized: Mapping[str, Any],
+    media: dict[str, Any],
+    locale: str,
+    hit: dict[str, Any],
+) -> Evidence | None:
+    canonical = next(
+        (
+            media[f"{field}_{locale}"]
+            for field in ("caption", "short_caption", "alt")
+            if media.get(f"{field}_{locale}")
+        ),
+        "",
+    )
     if not canonical.strip():
         return None
     section = {"id": media["id"], "type": "caption", "media_ids": [media["id"]]}
-    return _evidence(record, localized["title"], section, canonical, "caption",
-                     f"/api/v1/media/{media['id']}", hit, heading=media.get(f"title_{locale}") or "",
-                     review_status=media["review"]["status"])
+    return _evidence(
+        record,
+        localized["title"],
+        section,
+        canonical,
+        "caption",
+        f"/api/v1/media/{media['id']}",
+        hit,
+        heading=media.get(f"title_{locale}") or "",
+        review_status=media["review"]["status"],
+    )
 
 
-def _evidence(record: Mapping[str, Any], title: str, section: Mapping[str, Any], canonical: str, kind: EvidenceKind, url: str,
-              hit: dict[str, Any], *, heading: str, review_status: str | None = None) -> Evidence | None:
+def _evidence(
+    record: Mapping[str, Any],
+    title: str,
+    section: Mapping[str, Any],
+    canonical: str,
+    kind: EvidenceKind,
+    url: str,
+    hit: dict[str, Any],
+    *,
+    heading: str,
+    review_status: str | None = None,
+) -> Evidence | None:
     exact = hit.get("evidence_text") or ""
     is_definition = section["type"] == "definition"
     normalized = " ".join(canonical.split())
@@ -398,7 +523,14 @@ def _evidence(record: Mapping[str, Any], title: str, section: Mapping[str, Any],
         fragment = "\n\n".join(kept)
         chunk_id = None
     return Evidence(
-        record, section, kind, title, heading, text=fragment, url=url,
+        record,
+        section,
+        kind,
+        title,
+        heading,
+        text=fragment,
+        url=url,
         canonical_definition=canonical if is_definition else None,
-        review_status=review_status or record["review"]["status"], chunk_id=chunk_id,
+        review_status=review_status or record["review"]["status"],
+        chunk_id=chunk_id,
     )

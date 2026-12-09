@@ -63,13 +63,24 @@ def check(*, skip_original_media: bool = False) -> AuditReport:
                 if old.get(field) and item.get(field) and old[field] != item[field]:
                     errors.append(f"media {item['id']}: inconsistent {field}")
     for identifier, item in media.items():
-        for field, hash_field, label in (("original_path", "sha256", "original"), ("ru_path", "ru_sha256", "RU")):
+        for field, hash_field, label in (
+            ("original_path", "sha256", "original"),
+            ("ru_path", "ru_sha256", "RU"),
+        ):
             if (skip_original_media and field == "original_path") or not item.get(field):
                 continue
             path = local_file(DATA, item[field])
             if path is None or checksum(path) != item.get(hash_field):
                 errors.append(f"media {identifier}: missing/changed {label} image")
-    return {"records": len(records), "unique_ids": len(ids), "unique_media": len(media), "image_files": sum(bool(item.get("original_path")) for item in media.values()), "translated_titles": sum(bool(record["locales"]["ru"]["title"]) for record in records), "errors": errors, "error_counts": dict(Counter(error.split(":")[-1].strip() for error in errors))}
+    return {
+        "records": len(records),
+        "unique_ids": len(ids),
+        "unique_media": len(media),
+        "image_files": sum(bool(item.get("original_path")) for item in media.values()),
+        "translated_titles": sum(bool(record["locales"]["ru"]["title"]) for record in records),
+        "errors": errors,
+        "error_counts": dict(Counter(error.split(":")[-1].strip() for error in errors)),
+    }
 
 
 def check_reviews(*, skip_original_media: bool = False) -> AuditReport:
@@ -125,7 +136,11 @@ def check_reviews(*, skip_original_media: bool = False) -> AuditReport:
                 errors.append(f"{record_id}: invalid media components for {item['id']}")
             for filename_field, hash_field in (("original_path", "sha256"), ("ru_path", "ru_sha256")):
                 expected = item.get(filename_field)
-                if not expected or expected in media_checked or (skip_original_media and filename_field == "original_path"):
+                if (
+                    not expected
+                    or expected in media_checked
+                    or (skip_original_media and filename_field == "original_path")
+                ):
                     continue
                 media_checked.add(expected)
                 path = local_file(DATA, expected)
@@ -133,18 +148,31 @@ def check_reviews(*, skip_original_media: bool = False) -> AuditReport:
                     errors.append(f"{record_id}: bad media {item['id']} {filename_field}")
     if missing:
         errors.append(f"reviews: {missing} untranslated fields")
-    return {"records": len(records), "types": dict(types), "media_files_checked": len(media_checked),
-            "untranslated_fields": missing, "errors": errors}
+    return {
+        "records": len(records),
+        "types": dict(types),
+        "media_files_checked": len(media_checked),
+        "untranslated_fields": missing,
+        "errors": errors,
+    }
 
 
 def main() -> None:
     """Run term or review checks and fail with the first errors if any exist."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--skip-original-media", action="store_true", help="Check a fresh Git checkout without downloaded originals")
+    parser.add_argument(
+        "--skip-original-media",
+        action="store_true",
+        help="Check a fresh Git checkout without downloaded originals",
+    )
     parser.add_argument("--reviews", action="store_true")
     args = parser.parse_args()
     report = (check_reviews if args.reviews else check)(skip_original_media=args.skip_original_media)
-    print(json.dumps({key: value for key, value in report.items() if key != "errors"}, ensure_ascii=False, indent=2))
+    print(
+        json.dumps(
+            {key: value for key, value in report.items() if key != "errors"}, ensure_ascii=False, indent=2
+        )
+    )
     if report["errors"]:
         print("first errors:", *report["errors"][:30], sep="\n")
         raise SystemExit(1)

@@ -72,7 +72,9 @@ def media_file_url(identifier: str, locale: str, digest: str | None) -> str:
     return f"{url}&v={digest}" if digest else url
 
 
-def inspect_media_files(root: Path, *, verify_hashes: bool = False, require_hashes: bool = False) -> dict[str, Any]:
+def inspect_media_files(
+    root: Path, *, verify_hashes: bool = False, require_hashes: bool = False
+) -> dict[str, Any]:
     """Check media references, hashing each deployed path at most once."""
     paths: dict[tuple[str, str], Path | None] = {}
     checksums: dict[tuple[str, str], str] = {}
@@ -101,7 +103,11 @@ def inspect_media_files(root: Path, *, verify_hashes: bool = False, require_hash
                 elif require_hashes:
                     invalid.append(item)
     return {
-        "expected_files": len(paths), "present_files": len(paths) - len(missing), "hashes_checked": len(checksums),
-        "missing_count": len(missing), "checksum_errors": len(invalid),
-        "missing": missing, "invalid": invalid,
+        "expected_files": len(paths),
+        "present_files": len(paths) - len(missing),
+        "hashes_checked": len(checksums),
+        "missing_count": len(missing),
+        "checksum_errors": len(invalid),
+        "missing": missing,
+        "invalid": invalid,
     }

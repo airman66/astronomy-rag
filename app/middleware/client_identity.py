@@ -15,7 +15,8 @@ def client_ip(request: Request) -> str:
         peer_ip = ipaddress.ip_address(peer)
         networks = [
             ipaddress.ip_network(value.strip(), strict=False)
-            for value in os.getenv("TRUSTED_PROXIES", "").split(",") if value.strip()
+            for value in os.getenv("TRUSTED_PROXIES", "").split(",")
+            if value.strip()
         ]
     except ValueError:
         return peer

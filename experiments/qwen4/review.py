@@ -25,10 +25,7 @@ def summarize_review(out: Path, manual_file: Path) -> dict[str, Any]:
     for label, item in grades.items():
         packet = packets[label]
         key = keys[label]
-        if (
-            digest(packet) != item["answer_sha256"]
-            or digest(packet) != key["answer_sha256"]
-        ):
+        if digest(packet) != item["answer_sha256"] or digest(packet) != key["answer_sha256"]:
             raise ValueError(f"{label}: stale review")
         grade = Grade.model_validate(item["grade"])
         if len(grade.facts) != len(packet["rubric"]["facts"]):

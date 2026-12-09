@@ -106,8 +106,10 @@ class CatalogRebuildTests(unittest.TestCase):
         self.term["metadata"]["categories"] = ["Star%Class", "Solar_System"]
         write_term(self.root, self.term)
         storage.rebuild_database()
+
         def total(category: str) -> int:
             return storage.list_records("term", page=1, page_size=10, locale="en", category=category)[1]
+
         self.assertEqual(total("Star%Class"), 1)
         self.assertEqual(total("Solar_System"), 1)
         self.assertEqual(total("StarXClass"), 0)
@@ -156,7 +158,9 @@ class SnapshotTests(unittest.TestCase):
             self.assertNotEqual(next_generation.corpus, version)
             record = next_generation.record("term:1")
             assert record is not None
-            self.assertEqual(record["locales"]["ru"].get("blocks", {}).get("definition", {}).get("body"), "Новая горячая.")
+            self.assertEqual(
+                record["locales"]["ru"].get("blocks", {}).get("definition", {}).get("body"), "Новая горячая."
+            )
 
     def test_unusable_replacement_fails_cleanly_on_the_next_read(self):
         replacement = self.root / "broken.db"

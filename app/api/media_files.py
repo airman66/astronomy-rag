@@ -93,7 +93,11 @@ def media_not_found(code: str, message: str, version: str | None) -> Response:
 
 
 def _file_response(
-    request: Request, path: Path, digest: str | None, version: str | None, error_code: str,
+    request: Request,
+    path: Path,
+    digest: str | None,
+    version: str | None,
+    error_code: str,
 ) -> Response:
     if version is not None and version != digest:
         return media_not_found(error_code, "Версия файла не найдена", version)
@@ -137,13 +141,21 @@ class _MutableMediaResponse(Response):
             else:
                 response = _file_response(self.request, snapshot, digest, self.version, self.error_code)
             # Keep the snapshot alive until FileResponse has sent the body itself.
-            extensions = {name: value for name, value in scope.get("extensions", {}).items()
-                          if name != "http.response.pathsend"}
+            extensions = {
+                name: value
+                for name, value in scope.get("extensions", {}).items()
+                if name != "http.response.pathsend"
+            }
             await response({**scope, "extensions": extensions}, receive, send)
 
 
 def media_response(
-    request: Request, path: Path, digest: str | None, version: str | None, *, error_code: str,
+    request: Request,
+    path: Path,
+    digest: str | None,
+    version: str | None,
+    *,
+    error_code: str,
 ) -> Response:
     """Return the media response for the current media files operation."""
     if RELEASE_DIR is not None:

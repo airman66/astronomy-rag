@@ -16,9 +16,16 @@ class EvalConfigTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.suite = self.root / "questions.json"
-        self.suite.write_text(json.dumps({"questions": [
-            {"id": "q", "question": "Sun", "locale": "en", "requested_mode": "general"},
-        ]}), encoding="utf-8")
+        self.suite.write_text(
+            json.dumps(
+                {
+                    "questions": [
+                        {"id": "q", "question": "Sun", "locale": "en", "requested_mode": "general"},
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
         self.enterContext(patch.object(retrieval, "evidence_for", return_value={}))
         self.enterContext(patch("builtins.print"))
 
@@ -41,8 +48,11 @@ class EvalConfigTests(unittest.TestCase):
         env_file.write_text(f"DATA_DIR={data}\n")
         with patch("os.getcwd", return_value=str(self.root)):
             with (
-                patch.object(sys, "argv", ["evaluate", "--retrieval-only", "--env-file", str(env_file),
-                                           "--suite", str(self.suite)]),
+                patch.object(
+                    sys,
+                    "argv",
+                    ["evaluate", "--retrieval-only", "--env-file", str(env_file), "--suite", str(self.suite)],
+                ),
                 patch.dict(os.environ, {}, clear=True),
             ):
                 asyncio.run(retrieval.main())
@@ -56,8 +66,20 @@ class EvalConfigTests(unittest.TestCase):
         env_file = self.root / "custom.env"
         env_file.write_text(f"DATA_DIR={cwd_data}\n")
         with (
-            patch.object(sys, "argv", ["evaluate", "--retrieval-only", "--env-file", str(env_file),
-                                       "--suite", str(self.suite), "--output", str(override)]),
+            patch.object(
+                sys,
+                "argv",
+                [
+                    "evaluate",
+                    "--retrieval-only",
+                    "--env-file",
+                    str(env_file),
+                    "--suite",
+                    str(self.suite),
+                    "--output",
+                    str(override),
+                ],
+            ),
             patch.dict(os.environ, {}, clear=True),
         ):
             asyncio.run(retrieval.main())
@@ -70,8 +92,11 @@ class EvalConfigTests(unittest.TestCase):
         env_file = self.root / "custom.env"
         env_file.write_text(f"DATA_DIR={self.root / 'file'}\n")
         with (
-            patch.object(sys, "argv", ["evaluate", "--retrieval-only", "--env-file", str(env_file),
-                                       "--suite", str(self.suite)]),
+            patch.object(
+                sys,
+                "argv",
+                ["evaluate", "--retrieval-only", "--env-file", str(env_file), "--suite", str(self.suite)],
+            ),
             patch.dict(os.environ, {"DATA_DIR": str(process_data)}, clear=True),
         ):
             asyncio.run(retrieval.main())

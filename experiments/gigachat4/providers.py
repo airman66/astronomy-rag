@@ -33,6 +33,7 @@ def make_transport(name: str, **kwargs: Any) -> LLMTransport:
 @dataclass(frozen=True)
 class Candidate:
     """Configuration and state for the candidate."""
+
     name: str
     max_tokens: int
     api_key: str = field(repr=False)
@@ -108,9 +109,7 @@ class Candidate:
             result = decode_response("openai_chat", body, MODELS[self.name])
             message: Mapping[str, Any] = body["choices"][0]["message"]
             usage = result.usage
-            details: dict[str, Any] = (
-                usage.get("completion_tokens_details") or {}
-            )
+            details: dict[str, Any] = usage.get("completion_tokens_details") or {}
             reasoning_visible = any(
                 isinstance(message.get(key), str) and bool(message[key])
                 for key in ("reasoning_content", "reasoning")
@@ -121,10 +120,7 @@ class Candidate:
                 "finish_reason": result.finish_reason,
                 "usage": usage,
                 "reasoning_observed": reasoning_visible
-                or (
-                    isinstance(details.get("reasoning_tokens"), int)
-                    and details["reasoning_tokens"] > 0
-                ),
+                or (isinstance(details.get("reasoning_tokens"), int) and details["reasoning_tokens"] > 0),
                 "content": message.get("content"),
             }
         except (LLMResponseError, AttributeError, IndexError, KeyError, TypeError, ValueError):

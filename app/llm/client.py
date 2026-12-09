@@ -179,8 +179,14 @@ class LLMClient:
         if http is not None:
             if profile is None:
                 raise LLMNotConfigured("Профиль LLM не задан для встроенного транспорта")
-            transport = http if isinstance(http, LLMTransport) else LLMTransport(
-                provider=profile.provider, api_type=profile.api_type, async_client=http,
+            transport = (
+                http
+                if isinstance(http, LLMTransport)
+                else LLMTransport(
+                    provider=profile.provider,
+                    api_type=profile.api_type,
+                    async_client=http,
+                )
             )
         return cls(profile, transport=transport, read_timeout=read_timeout)
 
@@ -314,7 +320,9 @@ class LLMClient:
         except ValueError:
             if not allow_fenced:
                 raise ResponseFormatError(
-                    "Модель вернула не JSON", usage=result.usage, diagnostics=_diag(provider),
+                    "Модель вернула не JSON",
+                    usage=result.usage,
+                    diagnostics=_diag(provider),
                 ) from None
             previous = result.usage
             try:
@@ -337,8 +345,12 @@ class LLMClient:
             except ValueError as exc:
                 raise ResponseFormatError(str(exc), usage=result.usage, diagnostics=_diag(provider)) from None
         return Completion(
-            data, result.model, result.usage, provider=provider.profile.provider,
-            api_type=provider.profile.api_type, previous_usage=previous,
+            data,
+            result.model,
+            result.usage,
+            provider=provider.profile.provider,
+            api_type=provider.profile.api_type,
+            previous_usage=previous,
         )
 
     def _budget(self) -> float:
@@ -359,7 +371,11 @@ class LLMClient:
         return SyncWireProvider(profile, transport=self._transport)
 
     async def _complete_once(
-        self, provider: WireProvider, system: str, user: str, limit: float,
+        self,
+        provider: WireProvider,
+        system: str,
+        user: str,
+        limit: float,
     ) -> Completion:
         result = await provider.complete(system, user, timeout=_remaining(limit))
         allow_fenced = provider.profile.retry_json
@@ -369,12 +385,16 @@ class LLMClient:
         except ValueError:
             if not allow_fenced:
                 raise ResponseFormatError(
-                    "Модель вернула не JSON", usage=result.usage, diagnostics=_diag(provider),
+                    "Модель вернула не JSON",
+                    usage=result.usage,
+                    diagnostics=_diag(provider),
                 ) from None
             previous = result.usage
             try:
                 retry = await provider.complete(
-                    f"{system}\n\n{JSON_RETRY_INSTRUCTION}", user, timeout=_remaining(limit),
+                    f"{system}\n\n{JSON_RETRY_INSTRUCTION}",
+                    user,
+                    timeout=_remaining(limit),
                 )
             except LLMUnavailable as exc:
                 exc.previous_usage = previous
@@ -394,8 +414,12 @@ class LLMClient:
             except ValueError as exc:
                 raise ResponseFormatError(str(exc), usage=result.usage, diagnostics=_diag(provider)) from None
         return Completion(
-            data, result.model, result.usage, provider=provider.profile.provider,
-            api_type=provider.profile.api_type, previous_usage=previous,
+            data,
+            result.model,
+            result.usage,
+            provider=provider.profile.provider,
+            api_type=provider.profile.api_type,
+            previous_usage=previous,
         )
 
 

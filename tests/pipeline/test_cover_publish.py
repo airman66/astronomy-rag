@@ -54,8 +54,12 @@ class CoverPublishTests(unittest.TestCase):
         staged = self.files / "staged.webp"
         staged.write_bytes(webp_bytes(2))
 
-        with patch.object(importers, "DATA", self.data), patch.object(importers, "FILES", self.files), \
-                patch.object(importers, "MANIFEST", self.manifest), patch.object(importers, "REPORTS", self.reports):
+        with (
+            patch.object(importers, "DATA", self.data),
+            patch.object(importers, "FILES", self.files),
+            patch.object(importers, "MANIFEST", self.manifest),
+            patch.object(importers, "REPORTS", self.reports),
+        ):
             prepared = importers.publish_cover(staged, self.files / "7.webp")
             updated = json.loads(self.manifest.read_text())["items"][0]
             self.assertEqual(updated["path"], old["path"])
@@ -80,9 +84,13 @@ class CoverPublishTests(unittest.TestCase):
                 raise OSError("simulated interruption")
             original_write(path, value)
 
-        with patch.object(importers, "DATA", self.data), patch.object(importers, "FILES", self.files), \
-                patch.object(importers, "MANIFEST", self.manifest), patch.object(importers, "REPORTS", self.reports), \
-                patch.object(importers, "write_json", side_effect=fail_on_manifest):
+        with (
+            patch.object(importers, "DATA", self.data),
+            patch.object(importers, "FILES", self.files),
+            patch.object(importers, "MANIFEST", self.manifest),
+            patch.object(importers, "REPORTS", self.reports),
+            patch.object(importers, "write_json", side_effect=fail_on_manifest),
+        ):
             prepared = importers.publish_cover(staged, self.files / "7.webp")
             with self.assertRaises(OSError):
                 importers.publish_manifest(manifest, items=[{**old, **importers.cover_metadata(prepared)}])
@@ -90,8 +98,12 @@ class CoverPublishTests(unittest.TestCase):
         self.assertEqual(json.loads(self.manifest.read_text())["items"], [old])
         self.assertEqual((self.data / old["path"]).read_bytes(), webp_bytes(1))
         retry = {**old, **importers.cover_metadata(prepared)}
-        with patch.object(importers, "DATA", self.data), patch.object(importers, "FILES", self.files), \
-                patch.object(importers, "MANIFEST", self.manifest), patch.object(importers, "REPORTS", self.reports):
+        with (
+            patch.object(importers, "DATA", self.data),
+            patch.object(importers, "FILES", self.files),
+            patch.object(importers, "MANIFEST", self.manifest),
+            patch.object(importers, "REPORTS", self.reports),
+        ):
             importers.publish_manifest(manifest, items=[retry])
         self.assertEqual(json.loads(self.manifest.read_text())["items"][0]["sha256"], retry["sha256"])
 
@@ -116,7 +128,9 @@ class CoverPublishTests(unittest.TestCase):
         old = self.install(7, webp_bytes(1))
         entry = {**old, "path": "media/illustrations/7-new.webp", "sha256": "1" * 64}
         importers.retire_previous(entry, old)
-        self.assertEqual(entry["previous"], {key: old[key] for key in ("path", "sha256", "bytes", "width", "height")})
+        self.assertEqual(
+            entry["previous"], {key: old[key] for key in ("path", "sha256", "bytes", "width", "height")}
+        )
         importers.retire_previous(entry, entry)
         self.assertEqual(entry["previous"]["sha256"], old["sha256"])
 
@@ -144,8 +158,11 @@ class CoverPublishTests(unittest.TestCase):
         old = self.install(7, webp_bytes(1))
         newer = self.install(7, webp_bytes(2))
         self.manifest.write_text(json.dumps({"schema_version": 1, "items": [newer]}))
-        with patch.object(importers, "DATA", self.data), patch.object(importers, "MANIFEST", self.manifest), \
-                patch.object(importers, "MANIFEST_LOCK", self.data / "manifest.lock"):
+        with (
+            patch.object(importers, "DATA", self.data),
+            patch.object(importers, "MANIFEST", self.manifest),
+            patch.object(importers, "MANIFEST_LOCK", self.data / "manifest.lock"),
+        ):
             stale: Manifest = {"schema_version": 1, "items": [old]}
             importers.publish_manifest(stale, items=[old])
         self.assertEqual(json.loads(self.manifest.read_text())["items"], [newer])

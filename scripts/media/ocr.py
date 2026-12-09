@@ -104,7 +104,10 @@ def main() -> None:
     report = data / "media" / "localization" / "image_ocr.json"
     previous = existing_path(report, data / "image_ocr.json")
     existing: dict[str, dict[str, Any]] = (
-        {str(row["path"]): cast(dict[str, Any], row) for row in cast(list[Any], json.loads(previous.read_text()))}
+        {
+            str(row["path"]): cast(dict[str, Any], row)
+            for row in cast(list[Any], json.loads(previous.read_text()))
+        }
         if previous.exists()
         else {}
     )

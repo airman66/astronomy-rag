@@ -68,7 +68,8 @@ async def run_batches[Key, Row](
 
         for offset in range(0, len(pending), concurrency):
             results = await asyncio.gather(
-                *(save(key) for key in pending[offset : offset + concurrency]), return_exceptions=True,
+                *(save(key) for key in pending[offset : offset + concurrency]),
+                return_exceptions=True,
             )
             for result in results:
                 if isinstance(result, BaseException):

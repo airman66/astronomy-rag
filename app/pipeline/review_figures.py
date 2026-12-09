@@ -27,25 +27,15 @@ def cropped_vector_art(pdf: Any, page: Any, filename: str) -> list[tuple[bytes, 
     """Return the cropped vector art for the current review figures operation."""
     rectangles: list[Any] = []
     if filename == "mini-review-exoplanets.pdf":
-        rectangles = [
-            pdf.Rect(box) for box in EXOPLANET_DIAGRAMS.get(page.number + 1, [])
-        ]
+        rectangles = [pdf.Rect(box) for box in EXOPLANET_DIAGRAMS.get(page.number + 1, [])]
     else:
         for box in page.cluster_drawings(x_tolerance=6, y_tolerance=6):
-            if (
-                box.width < 35
-                or box.height < 25
-                or box.get_area() >= 0.75 * page.rect.get_area()
-            ):
+            if box.width < 35 or box.height < 25 or box.get_area() >= 0.75 * page.rect.get_area():
                 continue
             if box.y1 < 65 or box.y0 > page.rect.y1 - 85:
                 continue
-            rectangles.append(
-                pdf.Rect(box.x0 - 8, box.y0 - 8, box.x1 + 8, box.y1 + 8) & page.rect
-            )
-    return [
-        (page.get_pixmap(clip=box, dpi=160).tobytes("png"), "png") for box in rectangles
-    ]
+            rectangles.append(pdf.Rect(box.x0 - 8, box.y0 - 8, box.x1 + 8, box.y1 + 8) & page.rect)
+    return [(page.get_pixmap(clip=box, dpi=160).tobytes("png"), "png") for box in rectangles]
 
 
 def embedded_images(pdf: Any, page: Any) -> list[tuple[bytes, str]]:
@@ -77,9 +67,7 @@ def attach_figures(pdf: Any, data: Path, record: dict[str, Any]) -> int:
     media: dict[str, MediaRow] = {m["id"]: m for m in record["media"]}
     sections: dict[str, Section] = {s["id"]: s for s in record["sections"]}
     for section in sections.values():
-        section["media_ids"] = [
-            i for i in section["media_ids"] if not i.startswith(prefix)
-        ]
+        section["media_ids"] = [i for i in section["media_ids"] if not i.startswith(prefix)]
     new = 0
     with pdf.open(original) as document:
         for page in document:
@@ -130,23 +118,12 @@ def attach_figures(pdf: Any, data: Path, record: dict[str, Any]) -> int:
                     new += 1
                 if identifier not in ids:
                     ids.append(identifier)
-                if (
-                    media[identifier].get("title_en")
-                    == "Illustration from the original PDF"
-                ):
+                if media[identifier].get("title_en") == "Illustration from the original PDF":
                     del media[identifier]["title_en"]
                     media[identifier].pop("title_ru", None)
-    record["sections"] = sorted(
-        sections.values(), key=lambda item: int(item["id"].removeprefix("page-"))
-    )
-    attached = {
-        identifier
-        for section in sections.values()
-        for identifier in section["media_ids"]
-    }
-    record["media"] = [
-        item for identifier, item in media.items() if identifier in attached
-    ]
+    record["sections"] = sorted(sections.values(), key=lambda item: int(item["id"].removeprefix("page-")))
+    attached = {identifier for section in sections.values() for identifier in section["media_ids"]}
+    record["media"] = [item for identifier, item in media.items() if identifier in attached]
     return new
 
 
@@ -163,9 +140,7 @@ def main() -> None:
             continue
         added = attach_figures(pdf, data, record)
         write_json(path, record)
-        print(
-            f"{record['id']}: {added} added, {len(record['media'])} total", flush=True
-        )
+        print(f"{record['id']}: {added} added, {len(record['media'])} total", flush=True)
 
 
 if __name__ == "__main__":

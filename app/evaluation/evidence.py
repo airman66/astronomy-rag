@@ -63,8 +63,7 @@ def covers(groups: Sequence[Sequence[str]], sources: Sequence[Mapping[str, Any]]
     selector among its alternatives.
     """
     return all(
-        any(matches_source(item, selector) for item in sources for selector in group)
-        for group in groups
+        any(matches_source(item, selector) for item in sources for selector in group) for group in groups
     )
 
 

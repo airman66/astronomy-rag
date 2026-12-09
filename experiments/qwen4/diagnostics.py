@@ -30,6 +30,7 @@ from experiments.qwen4.run import Candidate, transport_for
 @dataclass(frozen=True)
 class Recipe(Candidate):
     """Configuration and state for the recipe."""
+
     settings: dict[str, Any] = field(default_factory=dict)
 
     def configuration(self) -> dict[str, Any]:
@@ -61,9 +62,7 @@ def manifest(
         "version": 1,
         "inputs_sha256": checksum(out / "inputs.json"),
         "configuration": candidate.configuration(),
-        "sample": sorted(
-            (list(key) if isinstance(key, tuple) else key for key in sample), key=repr
-        ),
+        "sample": sorted((list(key) if isinstance(key, tuple) else key for key in sample), key=repr),
         "base_run_sha256": checksum(base_run) if base_run and base_run.exists() else None,
     }
 
@@ -148,9 +147,7 @@ def usage_tokens(row: Mapping[str, Any]) -> int:
     return int(raw_tokens) if isinstance(raw_tokens, int) else 0
 
 
-async def qwen(
-    out: Path, frozen: dict[str, Any], http: httpx.AsyncClient | LLMTransport
-) -> None:
+async def qwen(out: Path, frozen: dict[str, Any], http: httpx.AsyncClient | LLMTransport) -> None:
     """Return the Qwen for the current diagnostics operation."""
     sampling: dict[str, Any] = {"temperature": 0.7, "top_p": 0.8, "top_k": 20, "presence_penalty": 1.5}
     schema: dict[str, Any] = {
@@ -167,23 +164,15 @@ async def qwen(
         "instant-guide-schema": {**sampling, "response_format": schema},
     }
     astronomy: list[str] = sorted(
-        {
-            case["request"]
-            for case in frozen["cases"]
-            if case["id"].startswith("astronomy/")
-        }
+        {case["request"] for case in frozen["cases"] if case["id"].startswith("astronomy/")}
     )
     sample = random.Random(7412026).sample(astronomy, 24)
     stats: dict[str, dict[str, Any]] = {}
     for name, options in profiles.items():
-        candidate = Recipe(
-            "qwen-off", 8192, "alibaba", os.environ["OPENROUTER_API_KEY"], options
-        )
+        candidate = Recipe("qwen-off", 8192, "alibaba", os.environ["OPENROUTER_API_KEY"], options)
 
         async def call(key: str) -> dict[str, Any]:
-            return await generate(
-                frozen["system"], frozen["requests"][key], candidate, http, 100
-            )
+            return await generate(frozen["system"], frozen["requests"][key], candidate, http, 100)
 
         results = await run_verified(
             out,
@@ -191,39 +180,25 @@ async def qwen(
             out / f"qwen-json-recipe-{name}.jsonl",
             sample,
             lambda row: row["id"],
-            lambda rid: digest(
-                [frozen["system"], frozen["requests"][rid]["payload"]]
-            ),
+            lambda rid: digest([frozen["system"], frozen["requests"][rid]["payload"]]),
             call,
             6,
         )
         stats[name] = {
-            "outcomes": dict(
-                Counter(row.get("error") or "ok" for row in results.values())
-            ),
+            "outcomes": dict(Counter(row.get("error") or "ok" for row in results.values())),
             "provider": dict(
-                Counter(
-                    row["reported_provider"]
-                    for row in results.values()
-                    if row.get("reported_provider")
-                )
+                Counter(row["reported_provider"] for row in results.values() if row.get("reported_provider"))
             ),
-            "reasoning_observed": sum(
-                row.get("reasoning_observed") is True for row in results.values()
-            ),
+            "reasoning_observed": sum(row.get("reasoning_observed") is True for row in results.values()),
             "cost_usd_reported": round(sum(usage_cost(row) for row in results.values()), 8),
         }
     write_json(out / "qwen-json-recipes.json", stats)
 
 
-async def deepseek(
-    out: Path, frozen: dict[str, Any], http: httpx.AsyncClient | LLMTransport
-) -> None:
+async def deepseek(out: Path, frozen: dict[str, Any], http: httpx.AsyncClient | LLMTransport) -> None:
     """Return the deepseek for the current diagnostics operation."""
     base = out / "deepseek-max-answers.jsonl"
-    candidate = Candidate(
-        "deepseek-max", 32768, "alibaba", os.environ["DEEPSEEK_API_KEY"]
-    )
+    candidate = Candidate("deepseek-max", 32768, "alibaba", os.environ["DEEPSEEK_API_KEY"])
     base_config = read_json(out / "deepseek-max-configuration.json")["configuration"]
     if base_config["inputs_sha256"] != checksum(out / "inputs.json"):
         raise ValueError(
@@ -246,21 +221,15 @@ async def deepseek(
     if rows.keys() != intended:
         raise ValueError("Complete the DeepSeek max run before replaying truncations")
     for (rid, _replicate), row in rows.items():
-        if row.get("request_sha256") != digest(
-            [frozen["system"], frozen["requests"][rid]["payload"]]
-        ):
+        if row.get("request_sha256") != digest([frozen["system"], frozen["requests"][rid]["payload"]]):
             raise ValueError(
                 f"{base.name}: stale row {rid!r}; copy inputs.json and the baseline "
                 "into a fresh --out directory"
             )
-    sample = sorted(
-        key for key, row in rows.items() if row.get("finish_reason") == "length"
-    )
+    sample = sorted(key for key, row in rows.items() if row.get("finish_reason") == "length")
 
     async def call(key: tuple[str, int]) -> dict[str, Any]:
-        row = await generate(
-            frozen["system"], frozen["requests"][key[0]], candidate, http, 300
-        )
+        row = await generate(frozen["system"], frozen["requests"][key[0]], candidate, http, 300)
         return {**row, "replicate": key[1]}
 
     results = await run_verified(
@@ -278,9 +247,7 @@ async def deepseek(
         out / "deepseek-max-tail.json",
         {
             "sample": len(sample),
-            "outcomes": dict(
-                Counter(row.get("error") or "ok" for row in results.values())
-            ),
+            "outcomes": dict(Counter(row.get("error") or "ok" for row in results.values())),
             "completion_tokens": sum(usage_tokens(row) for row in results.values()),
         },
     )

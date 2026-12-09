@@ -38,7 +38,8 @@ def request_category(path: str) -> RequestCategory:
 
 
 async def request_limits(
-    request: Request, call_next: Callable[[Request], Awaitable[Response]],
+    request: Request,
+    call_next: Callable[[Request], Awaitable[Response]],
 ) -> Response:
     """Apply the shared limiter, returning 429 with ``Retry-After`` or failing closed."""
     path = request.url.path

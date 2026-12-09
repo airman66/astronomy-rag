@@ -14,8 +14,12 @@ from app.infra.files import checksum
 
 WORD = re.compile(r"[^\W_]+", re.UNICODE)
 STOPWORDS = {
-    "ru": set("а без бы в во вот все всё где да для до если есть еще ещё же за и из или их к как ка ко когда кто ли либо мне мой на над не нет ни но о об один от по под при про с со так такое такой там то тот у уже чем что чтобы это эта этот я как почему зачем какой какая какие расскажи объясни покажи".split()),
-    "en": set("a an and are as at be by can do does for from how i in is it its me of on or the this that to was what when where which who why with tell explain show".split()),
+    "ru": set(
+        "а без бы в во вот все всё где да для до если есть еще ещё же за и из или их к как ка ко когда кто ли либо мне мой на над не нет ни но о об один от по под при про с со так такое такой там то тот у уже чем что чтобы это эта этот я как почему зачем какой какая какие расскажи объясни покажи".split()
+    ),
+    "en": set(
+        "a an and are as at be by can do does for from how i in is it its me of on or the this that to was what when where which who why with tell explain show".split()
+    ),
 }
 
 Locale = Literal["en", "ru"]
@@ -156,7 +160,12 @@ class Catalogue(Protocol):
         ...
 
     def lexical(
-        self, query: str, locale: str, limit: int, *, record_id: str | None = None,
+        self,
+        query: str,
+        locale: str,
+        limit: int,
+        *,
+        record_id: str | None = None,
     ) -> list[CatalogueCandidate]:
         """Return the lexical for the current catalogue operation."""
         ...

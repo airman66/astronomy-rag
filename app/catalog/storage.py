@@ -91,8 +91,14 @@ def snapshot() -> Generator[reader.Reader, None, None]:
 def ensure_database(force_check: bool = False, *, allow_stale: bool = True) -> None:
     """Rebuild the DB when it is missing or the canonical JSON set changed (checked every 30 s)."""
     builder.ensure_database(
-        DB, READ_ONLY, _checked, DATA, recheck=RECHECK_SECONDS, rebuild=rebuild_database,
-        force_check=force_check, allow_stale=allow_stale,
+        DB,
+        READ_ONLY,
+        _checked,
+        DATA,
+        recheck=RECHECK_SECONDS,
+        rebuild=rebuild_database,
+        force_check=force_check,
+        allow_stale=allow_stale,
     )
 
 
@@ -102,7 +108,11 @@ def rebuild_database(current_fingerprint: str | None = None) -> None:
 
 
 def build_database(
-    root: Path, destination: Path, current_fingerprint: str | None = None, *, immutable: bool = False,
+    root: Path,
+    destination: Path,
+    current_fingerprint: str | None = None,
+    *,
+    immutable: bool = False,
 ) -> None:
     """Build the database."""
     builder.build_database(root, destination, current_fingerprint, immutable=immutable)
@@ -174,8 +184,14 @@ def list_records(
     """List the records."""
     with snapshot() as current:
         return current.list_records(
-            kind, page=page, page_size=page_size, locale=locale, query=query,
-            category=category, letter=letter, status=status,
+            kind,
+            page=page,
+            page_size=page_size,
+            locale=locale,
+            query=query,
+            category=category,
+            letter=letter,
+            status=status,
         )
 
 
@@ -195,14 +211,21 @@ def _expression(query: str, locale: str) -> str | None:
     return corpus.expression(query, locale)
 
 
-def lexical_search(query: str, locale: str, limit: int, *, record_id: str | None = None) -> list[CatalogueCandidate]:
+def lexical_search(
+    query: str, locale: str, limit: int, *, record_id: str | None = None
+) -> list[CatalogueCandidate]:
     """Return the lexical search for the current storage operation."""
     with snapshot() as current:
         return current.lexical(query, locale, limit, record_id=record_id)
 
 
 def lexical_search_snapshot(
-    query: str, locale: str, limit: int, *, record_id: str | None = None, include_exact: bool = False,
+    query: str,
+    locale: str,
+    limit: int,
+    *,
+    record_id: str | None = None,
+    include_exact: bool = False,
 ) -> tuple[list[CatalogueCandidate], str | None]:
     """Read the lexical hits and their corpus version in one SQLite snapshot."""
     expression = _expression(query, locale)

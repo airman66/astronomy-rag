@@ -51,17 +51,27 @@ def build_transport(profile: LLMProfile) -> LLMTransport:
 
 
 def _request(
-    profile: LLMProfile, system: str, user: str,
+    profile: LLMProfile,
+    system: str,
+    user: str,
 ) -> tuple[str, dict[str, Any], dict[str, str]]:
     """The endpoint, body and non-OAuth headers shared by both call styles."""
     body = build_payload(
-        profile.api_type, profile.model, system, user, profile.max_tokens, params=profile.params,
+        profile.api_type,
+        profile.model,
+        system,
+        user,
+        profile.max_tokens,
+        params=profile.params,
     )
     return profile.endpoint, body, dict(profile.headers)
 
 
 def _decode(
-    profile: LLMProfile, response: httpx.Response, *, allow_missing_finish: bool = False,
+    profile: LLMProfile,
+    response: httpx.Response,
+    *,
+    allow_missing_finish: bool = False,
 ) -> LLMResult:
     """Status mapping and response decoding shared by both call styles."""
     if not 200 <= response.status_code < 300:
@@ -119,7 +129,11 @@ class WireProvider(LLMProvider):
         return WireProvider(profile, self.transport)
 
     async def complete(
-        self, system: str, user: str, *, timeout: float | None = None,
+        self,
+        system: str,
+        user: str,
+        *,
+        timeout: float | None = None,
     ) -> LLMResult:
         """Send one protocol request and return the decoded result."""
         endpoint, body, headers = _request(self.profile, system, user)
@@ -158,7 +172,10 @@ class SyncWireProvider:
     """
 
     def __init__(
-        self, profile: LLMProfile, *, transport: LLMTransport | None = None,
+        self,
+        profile: LLMProfile,
+        *,
+        transport: LLMTransport | None = None,
     ) -> None:
         """Initialize the sync wire provider with its configured dependencies."""
         self.profile = profile

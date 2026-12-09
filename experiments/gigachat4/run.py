@@ -33,9 +33,7 @@ from experiments.gigachat4.providers import (
 EVAL = Path(__file__).resolve().parents[2] / "data/eval/assistant"
 QUESTIONS = EVAL / "astronomy_v1_questions.json"
 PROBE_SYSTEM = 'Return exactly the JSON format {"answer": 0}. Replace 0 with a number; omit all units.'
-PROBE_PAYLOAD = {
-    "question": "A 90-minute period repeats five times. How many seconds elapsed?"
-}
+PROBE_PAYLOAD = {"question": "A 90-minute period repeats five times. How many seconds elapsed?"}
 
 
 def input_provenance() -> dict[str, Any]:
@@ -62,19 +60,13 @@ async def freeze(out: Path) -> None:
     rows: list[dict[str, Any]] = []
     for case in read_json(QUESTIONS)["questions"]:
         mode: RequestMode = case.get("requested_mode", "auto")
-        context = (
-            {"record_id": case["context_record_id"]}
-            if "context_record_id" in case
-            else None
-        )
+        context = {"record_id": case["context_record_id"]} if "context_record_id" in case else None
         trace: dict[str, Any] = {}
         payload, evidence, scope = await prepare_answer(
             case["question"], mode, case["locale"], context, trace=trace
         )
         if mode != "general" and trace.get("search_mode") != "hybrid":
-            raise SystemExit(
-                f"{case['id']}: hybrid search not available; check BGE_URL"
-            )
+            raise SystemExit(f"{case['id']}: hybrid search not available; check BGE_URL")
         rows.append(
             {
                 "id": case["id"],
@@ -95,14 +87,10 @@ async def freeze(out: Path) -> None:
             print("freeze", len(rows), flush=True)
     if provenance != input_provenance():
         raise SystemExit("Corpus, index or question set changed during retrieval")
-    write_json(
-        path, {"configuration": provenance, "system": ANSWER_PROMPT, "inputs": rows}
-    )
+    write_json(path, {"configuration": provenance, "system": ANSWER_PROMPT, "inputs": rows})
 
 
-async def preflight(
-    candidate: Candidate, http: httpx.AsyncClient | LLMTransport
-) -> dict[str, Any]:
+async def preflight(candidate: Candidate, http: httpx.AsyncClient | LLMTransport) -> dict[str, Any]:
     """Return the preflight for the current run operation."""
     outcome = await candidate.call(http, PROBE_SYSTEM, PROBE_PAYLOAD)
     observed_model = outcome.get("reported_model")
@@ -120,24 +108,15 @@ async def preflight(
     except (TypeError, ValueError, KeyError):
         correct = False
     if not correct:
-        raise SystemExit(
-            f"{candidate.name}: preflight did not return the expected JSON"
-        )
+        raise SystemExit(f"{candidate.name}: preflight did not return the expected JSON")
     return {key: value for key, value in outcome.items() if key != "content"}
 
 
-async def run(
-    out: Path, names: list[str], max_tokens: int, timeout: int, concurrency: int
-) -> None:
+async def run(out: Path, names: list[str], max_tokens: int, timeout: int, concurrency: int) -> None:
     """Return the run for the current run operation."""
     inputs = read_json(out / "inputs.json")
-    if (
-        inputs["configuration"] != input_provenance()
-        or inputs["system"] != ANSWER_PROMPT
-    ):
-        raise SystemExit(
-            "Frozen inputs do not match the current catalogue, index or prompt"
-        )
+    if inputs["configuration"] != input_provenance() or inputs["system"] != ANSWER_PROMPT:
+        raise SystemExit("Frozen inputs do not match the current catalogue, index or prompt")
     inputs_sha = checksum(out / "inputs.json")
     snapshots = {row["id"]: row for row in inputs["inputs"]}
     candidates = {name: Candidate.from_env(name, max_tokens) for name in names}
@@ -160,9 +139,7 @@ async def run(
             }
             if path.exists():
                 if read_json(path)["configuration"] != configuration:
-                    raise SystemExit(
-                        f"{name}: existing responses use a different configuration"
-                    )
+                    raise SystemExit(f"{name}: existing responses use a different configuration")
             else:
                 proof = await preflight(candidate, http)
                 write_json(path, {"configuration": configuration, "preflight": proof})
@@ -186,9 +163,7 @@ async def run(
                 concurrency,
             )
 
-        await asyncio.gather(
-            *(run_candidate(candidate) for candidate in candidates.values())
-        )
+        await asyncio.gather(*(run_candidate(candidate) for candidate in candidates.values()))
 
 
 def main() -> None:
@@ -211,9 +186,7 @@ def main() -> None:
         if args.action == "freeze":
             await freeze(args.out)
         elif args.action == "run":
-            await run(
-                args.out, providers, args.max_tokens, args.timeout, args.concurrency
-            )
+            await run(args.out, providers, args.max_tokens, args.timeout, args.concurrency)
         else:
             async with AsyncExitStack() as stack:
                 for name in providers:
@@ -226,17 +199,11 @@ def main() -> None:
                     )
                     print(
                         name,
-                        await preflight(
-                            Candidate.from_env(name, args.max_tokens), http
-                        ),
+                        await preflight(Candidate.from_env(name, args.max_tokens), http),
                     )
 
     lock_names = (
-        sorted(providers)
-        if args.action == "run"
-        else [args.action]
-        if args.action == "freeze"
-        else []
+        sorted(providers) if args.action == "run" else [args.action] if args.action == "freeze" else []
     )
     with ExitStack() as locks:
         for name in lock_names:
@@ -244,9 +211,7 @@ def main() -> None:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
-                raise SystemExit(
-                    f"{name}: an experiment is already writing to {args.out}"
-                ) from None
+                raise SystemExit(f"{name}: an experiment is already writing to {args.out}") from None
         asyncio.run(execute())
 
 

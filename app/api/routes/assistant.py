@@ -42,13 +42,20 @@ router = APIRouter()
             "content": {
                 "application/json": {
                     "examples": {
-                        "missing_key": {"value": {
-                            "code": "assistant_unavailable", "message": "Ключ LLM не настроен", "details": None,
-                        }},
-                        "search_unavailable": {"value": {
-                            "code": "search_unavailable", "message": "Семантический поиск временно недоступен",
-                            "details": None,
-                        }},
+                        "missing_key": {
+                            "value": {
+                                "code": "assistant_unavailable",
+                                "message": "Ключ LLM не настроен",
+                                "details": None,
+                            }
+                        },
+                        "search_unavailable": {
+                            "value": {
+                                "code": "search_unavailable",
+                                "message": "Семантический поиск временно недоступен",
+                                "details": None,
+                            }
+                        },
                     }
                 }
             },

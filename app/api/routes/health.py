@@ -35,8 +35,10 @@ def readiness(request: Request, response: Response) -> ReadyResponse:
     if not semantic:
         response.status_code = 503
     return ReadyResponse(
-        status="ready" if semantic else "unavailable", catalogue="ready" if corpus else "unavailable",
-        semantic="ready" if semantic else "unavailable", hybrid_required=True,
+        status="ready" if semantic else "unavailable",
+        catalogue="ready" if corpus else "unavailable",
+        semantic="ready" if semantic else "unavailable",
+        hybrid_required=True,
     )
 
 

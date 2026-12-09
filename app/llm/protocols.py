@@ -10,6 +10,7 @@ from typing import Any, Protocol, cast, runtime_checkable
 @dataclass(frozen=True)
 class LLMResult:
     """Normalized model response with usage and protocol diagnostics."""
+
     text: str
     model: str
     usage: dict[str, Any] = field(default_factory=dict)
@@ -31,6 +32,7 @@ class LLMResponseError(Exception):
 @runtime_checkable
 class LLMProvider(Protocol):
     """The common request interface for a single wire provider."""
+
     async def complete(self, system: str, user: str) -> LLMResult:
         """Return the complete for the current llmprovider operation."""
         ...
@@ -126,7 +128,9 @@ def _ollama_payload(
     fields = _profile_fields(params)
     raw_options = fields.pop("options", None)
     # Native Ollama keeps generation settings under options; num_predict is the budget.
-    options: dict[str, Any] = dict(cast("dict[str, Any]", raw_options)) if isinstance(raw_options, dict) else {}
+    options: dict[str, Any] = (
+        dict(cast("dict[str, Any]", raw_options)) if isinstance(raw_options, dict) else {}
+    )
     options["num_predict"] = max_tokens
     return {
         **fields,

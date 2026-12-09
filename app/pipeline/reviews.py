@@ -52,9 +52,7 @@ def clean(text: str) -> str:
 
 def direct_text(tag: Tag) -> str:
     """Return the direct text for the current reviews operation."""
-    return clean(
-        " ".join(str(node) for node in tag.find_all(string=True, recursive=False))
-    )
+    return clean(" ".join(str(node) for node in tag.find_all(string=True, recursive=False)))
 
 
 def links(root: Tag, url: str) -> list[LinkText]:
@@ -71,15 +69,11 @@ def links(root: Tag, url: str) -> list[LinkText]:
         if not label and (image := anchor.find("img")):
             label = clean(str(image.get("alt", "")))
         if label:
-            result.setdefault(
-                target, {"url": target, "text": label, "text_ru": ""}
-            )
+            result.setdefault(target, {"url": target, "text": label, "text_ru": ""})
     return list(result.values())
 
 
-def section(
-    identifier: str, kind: str, heading: str, body: str, refs: list[Link]
-) -> Section:
+def section(identifier: str, kind: str, heading: str, body: str, refs: list[Link]) -> Section:
     """Return the section for the current reviews operation."""
     return {
         "id": identifier,
@@ -102,11 +96,7 @@ def html_sections(
         area_id = str(area["id"])
         if area_id == "other":
             break
-        headings = [
-            h
-            for h in area.find_all(HEADING)
-            if h.find_parent(class_="container", id=True) is area
-        ]
+        headings = [h for h in area.find_all(HEADING) if h.find_parent(class_="container", id=True) is area]
         if not headings:
             continue
         # Older topic pages omit closing h4 tags. Rebuild each heading's content
@@ -137,9 +127,7 @@ def html_sections(
                     for line_break in group.find_all("br"):
                         line_break.replace_with("\n")
                     visible_lines = group.get_text(" ", strip=False).splitlines()
-                    display.extend(
-                        clean(line).replace("\u200b", "") for line in visible_lines
-                    )
+                    display.extend(clean(line).replace("\u200b", "") for line in visible_lines)
             refs = links(fragment, url)
             if not display and not refs and not fragment.find("img"):
                 continue
@@ -183,9 +171,7 @@ def record(
     old_source = previous.get("source", {})
     old_locales = previous.get("locales", {})
     old_en, old_ru = old_locales.get("en", {}), old_locales.get("ru", {})
-    stale: dict[str, list[dict[str, str | None]]] = dict(
-        old_source.get("stale_translations", {})
-    )
+    stale: dict[str, list[dict[str, str | None]]] = dict(old_source.get("stale_translations", {}))
 
     def keep(path: str, en: str | None, ru: str | None) -> None:
         if ru:
@@ -195,9 +181,7 @@ def record(
                 history.append(old)
 
     changed = merge_sections(sections, previous, keep)
-    old_media: dict[str, MediaRow] = {
-        item["id"]: item for item in previous.get("media", [])
-    }
+    old_media: dict[str, MediaRow] = {item["id"]: item for item in previous.get("media", [])}
     for item in media:
         original = old_media.get(item["id"], {})
         if (
@@ -220,9 +204,7 @@ def record(
     }
     for item in sections:
         for blocks, suffix in ((blocks_en, ""), (blocks_ru, "_ru")):
-            blocks[item["id"]] = {
-                field: item[field + suffix] for field in ("heading", "body")
-            }
+            blocks[item["id"]] = {field: item[field + suffix] for field in ("heading", "body")}
     for lang, old_locale in (("en", old_en), ("ru", old_ru)):
         if "aliases" in old_locale:
             locales[lang]["aliases"] = old_locale["aliases"]
@@ -280,9 +262,7 @@ def write_record(
     write_json(path, record(slug, title, source, metadata, sections, media, previous))
 
 
-def capture(
-    path: Path, url: str, mirror: Path | None, mirror_name: str | None = None
-) -> bytes:
+def capture(path: Path, url: str, mirror: Path | None, mirror_name: str | None = None) -> bytes:
     """Return the capture for the current reviews operation."""
     if mirror:
         content = (mirror / (mirror_name or path.name)).read_bytes()
@@ -300,9 +280,7 @@ def discover_documents(
         path = urlsplit(item["url"]).path
         document = DOCUMENT_PATH.fullmatch(path)
         if document:
-            data = capture(
-                snapshots / f"{document[1]}.html", item["url"], mirror, document[1]
-            )
+            data = capture(snapshots / f"{document[1]}.html", item["url"], mirror, document[1])
             details = soup(data)
             heading = details.find("h2")
             if not heading or not heading.parent:
@@ -329,9 +307,7 @@ def discover_documents(
                     if isinstance(sibling, Tag) and sibling.name == "br":
                         break
                     author_names.append(
-                        sibling.get_text(" ", strip=True)
-                        if isinstance(sibling, Tag)
-                        else str(sibling)
+                        sibling.get_text(" ", strip=True) if isinstance(sibling, Tag) else str(sibling)
                     )
             credit = {"authors": clean("".join(author_names))} if author_names else {}
             found[pdf] = {
@@ -348,9 +324,7 @@ def discover_documents(
 def main() -> None:
     """Parse options and run the reviews command."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "mirror", type=Path, nargs="?", help="use pre-downloaded source snapshots"
-    )
+    parser.add_argument("mirror", type=Path, nargs="?", help="use pre-downloaded source snapshots")
     scope = parser.add_mutually_exclusive_group()
     scope.add_argument("--topics-only", action="store_true")
     scope.add_argument("--documents-only", action="store_true")
@@ -370,10 +344,7 @@ def main() -> None:
         for a in catalog_page.select("h3 a[href]")
         if (match := TOPIC_PATH.fullmatch(str(a["href"])))
     }
-    topics = {
-        topic: clean(link.get_text(" ", strip=True))
-        for topic, link in topic_links.items()
-    }
+    topics = {topic: clean(link.get_text(" ", strip=True)) for topic, link in topic_links.items()}
     if not topics:
         raise SystemExit("No review topics found in catalog")
 
@@ -406,36 +377,24 @@ def main() -> None:
             raise ValueError(f"Could not extract About section for {url}")
         metadata = {
             "term_numbers": term_numbers,
-            "document_ids": [
-                f"article:oae-document-{Path(urlsplit(pdf).path).stem.lower()}"
-                for pdf in docs
-            ],
+            "document_ids": [f"article:oae-document-{Path(urlsplit(pdf).path).stem.lower()}" for pdf in docs],
         }
         media = []
         if args.media:
             with ThreadPoolExecutor(max_workers=8) as pool:
                 media = review_media(data, sections, pool, glossary)
                 by_source: dict[str, Tag] = {
-                    str(image["src"]): image
-                    for images in inline_images.values()
-                    for image in images
+                    str(image["src"]): image for images in inline_images.values() for image in images
                 }
 
                 def mirror(image: Tag) -> MediaRow:
                     return inline_media(data, image, url)
 
-                mirrors: dict[str, MediaRow] = dict(
-                    zip(by_source, pool.map(mirror, by_source.values()))
-                )
+                mirrors: dict[str, MediaRow] = dict(zip(by_source, pool.map(mirror, by_source.values())))
             media.extend(mirrors.values())
             for item in sections:
-                media_ids = (
-                    mirrors[str(image["src"])]["id"]
-                    for image in inline_images.get(item["id"], [])
-                )
-                item["media_ids"] = list(
-                    dict.fromkeys([*item["media_ids"], *media_ids])
-                )
+                media_ids = (mirrors[str(image["src"])]["id"] for image in inline_images.get(item["id"], []))
+                item["media_ids"] = list(dict.fromkeys([*item["media_ids"], *media_ids]))
             card = topic_links[topic].find_parent(class_="row")
             image = card.find("img") if card else None
             if image and image.get("src"):
@@ -479,18 +438,14 @@ def main() -> None:
                 topic = topic_ids[0].removeprefix("article:oae-review-")
                 title = f"{topics[topic]}: Mini-Review"
             source = {
-                **provenance(
-                    details.get("record_url", pdf_url), content, "oae_review_document"
-                ),
+                **provenance(details.get("record_url", pdf_url), content, "oae_review_document"),
                 **details,
                 "pdf_path": current_snapshot(pdf).relative_to(data).as_posix(),
             }
             metadata = {
                 "topic_ids": topic_ids,
                 "page_count": len(pages),
-                "ocr_pages": [
-                    n for n, p in enumerate(pages, 1) if p["method"] == "ocr"
-                ],
+                "ocr_pages": [n for n, p in enumerate(pages, 1) if p["method"] == "ocr"],
             }
             refs = page_links(current_snapshot(pdf))
             sections = [
@@ -501,24 +456,18 @@ def main() -> None:
             if not sections:
                 raise ValueError(f"No extractable text in {filename}")
             prior_path = destination / f"{slug}.json"
-            prior: ReviewRecord = (
-                json.loads(prior_path.read_bytes()) if prior_path.exists() else {}
-            )
+            prior: ReviewRecord = json.loads(prior_path.read_bytes()) if prior_path.exists() else {}
             media: list[MediaRow] = []
             if prior.get("source", {}).get("sha256") == source["sha256"]:
                 for key in ("authors", "license", "license_url"):
                     if key not in source and key in prior["source"]:
                         source[key] = prior["source"][key]
                 media = prior.get("media", [])
-                previous_sections: dict[str, Section] = {
-                    item["id"]: item for item in prior["sections"]
-                }
+                previous_sections: dict[str, Section] = {item["id"]: item for item in prior["sections"]}
                 for item in sections:
                     previous: Section = previous_sections.get(item["id"], {})
                     item["media_ids"] = previous.get("media_ids", [])
-                    links_by_url: dict[str, Link] = {
-                        link["url"]: link for link in previous.get("links", [])
-                    }
+                    links_by_url: dict[str, Link] = {link["url"]: link for link in previous.get("links", [])}
                     for link in item["links"]:
                         links_by_url.setdefault(link["url"], link)
                     item["links"] = list(links_by_url.values())

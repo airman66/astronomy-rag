@@ -54,9 +54,7 @@ class VerificationPayloadTests(unittest.TestCase):
                 validate_verification(result, expected)
 
     def test_optional_target_title_is_included_as_null(self):
-        units = {
-            "full-id": {"context_record": "term:1", "kinds": ["heading"], "en": "Sky", "ru": "Небо"}
-        }
+        units = {"full-id": {"context_record": "term:1", "kinds": ["heading"], "en": "Sky", "ru": "Небо"}}
         records = {"term:1": {"locales": {"en": {"title": "Star"}}}}
         review = {"unit": "full-id", "corrected_ru": "Свод", "issues": []}
 

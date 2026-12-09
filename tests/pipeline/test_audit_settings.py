@@ -26,12 +26,24 @@ class AuditConfigTests(TestCase):
         command = [sys.executable, "-m", "scripts.translation_audit", "report", "--env-file", str(env_file)]
         for extra, overrides, data, corpus, model in (
             ([], {}, env_data, "review_translation_audit", "file-reviewer"),
-            ([], {"DATA_DIR": str(process_data), "AUDIT_REVIEW_MODEL": "process-reviewer"},
-             process_data, "review_translation_audit", "process-reviewer"),
-            (["--data-dir", str(cli_data), "--corpus", "terms", "--review-model", "cli-reviewer"],
-             {"DATA_DIR": str(process_data)}, cli_data, "translation_audit", "cli-reviewer"),
+            (
+                [],
+                {"DATA_DIR": str(process_data), "AUDIT_REVIEW_MODEL": "process-reviewer"},
+                process_data,
+                "review_translation_audit",
+                "process-reviewer",
+            ),
+            (
+                ["--data-dir", str(cli_data), "--corpus", "terms", "--review-model", "cli-reviewer"],
+                {"DATA_DIR": str(process_data)},
+                cli_data,
+                "translation_audit",
+                "cli-reviewer",
+            ),
         ):
             with self.subTest(data=data):
-                subprocess.run(command + extra, cwd=base, env=environment | overrides, check=True, capture_output=True)
+                subprocess.run(
+                    command + extra, cwd=base, env=environment | overrides, check=True, capture_output=True
+                )
                 output = data / "eval" / corpus / "report.json"
                 self.assertEqual(json.loads(output.read_text())["models"]["review"], model)

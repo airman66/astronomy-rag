@@ -62,7 +62,6 @@ class LLMProfile:
     proxy_mode: ProxyMode | None = None
 
 
-
 def with_profile(
     profile: LLMProfile,
     *,
@@ -85,7 +84,6 @@ def with_profile(
     )
 
 
-
 _PROTOCOL_PATHS = {
     "openai_responses": "/v1/responses",
     "openai_chat": "/v1/chat/completions",
@@ -94,7 +92,15 @@ _PROTOCOL_PATHS = {
 }
 _CUSTOM_API_TYPES = frozenset(_PROTOCOL_PATHS)
 _RESERVED_HEADERS = frozenset(
-    {"authorization", "x-api-key", "proxy-authorization", "cookie", "host", "content-length", "transfer-encoding"}
+    {
+        "authorization",
+        "x-api-key",
+        "proxy-authorization",
+        "cookie",
+        "host",
+        "content-length",
+        "transfer-encoding",
+    }
 )
 _RESERVED_PARAMS = frozenset(
     {
@@ -244,7 +250,7 @@ def _join_base(base: str, api_type: str) -> str:
     if path.endswith(("/v1", "/api")):
         version = "/v1" if path.endswith("/v1") else "/api"
         if protocol.startswith(version + "/"):
-            protocol = protocol[len(version):]
+            protocol = protocol[len(version) :]
     return urlunsplit((parsed.scheme, parsed.netloc, path + protocol, "", ""))
 
 

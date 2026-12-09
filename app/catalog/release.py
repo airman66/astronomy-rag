@@ -92,7 +92,9 @@ def release_manifest(root: Path, *, schema_version: int = RELEASE_SCHEMA_VERSION
     return manifest
 
 
-def verify_release(root: Path, *, expected_id: str | None = None, allow_unavailable_index: bool = False) -> bool:
+def verify_release(
+    root: Path, *, expected_id: str | None = None, allow_unavailable_index: bool = False
+) -> bool:
     """Verify release identity, catalogue integrity, and linked artifacts."""
     root = root.resolve(strict=True)
     content = (root / RELEASE_MANIFEST).read_bytes()
@@ -127,4 +129,6 @@ def verify_media_files(root: Path) -> None:
     if report["missing"]:
         raise ValueError(f"Published media file is missing: {report['missing'][0]['path']}")
     if report["invalid"]:
-        raise ValueError(f"Published media file has a missing or incorrect checksum: {report['invalid'][0]['path']}")
+        raise ValueError(
+            f"Published media file has a missing or incorrect checksum: {report['invalid'][0]['path']}"
+        )

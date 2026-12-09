@@ -32,6 +32,8 @@ def mark_request() -> float:
     """Record the current monotonic time as the last API request and return it."""
     globals()["LAST_REQUEST"] = time.monotonic()
     return time.monotonic()
+
+
 TITLE_OVERRIDES = {
     "Apollo": "Apollo program",
     "Andromeda": "Andromeda (constellation)",

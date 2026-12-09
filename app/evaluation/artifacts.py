@@ -22,9 +22,7 @@ def digest(payload: object) -> str:
     Two values that serialize identically produce the same digest regardless of
     mapping insertion order, so it identifies a frozen prompt or request body.
     """
-    encoded = json.dumps(
-        payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")
-    ).encode()
+    encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
     return hashlib.sha256(encoded).hexdigest()
 
 
@@ -71,9 +69,7 @@ def default_suite_root() -> Path:
 
 def frozen_digest(data: object) -> str:
     """Hash the sorted JSON encoding used by versioned benchmark checkpoints."""
-    return hashlib.sha256(
-        json.dumps(data, ensure_ascii=False, sort_keys=True).encode()
-    ).hexdigest()
+    return hashlib.sha256(json.dumps(data, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
 
 def read_json(path: Path) -> Any:

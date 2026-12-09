@@ -91,7 +91,8 @@ def load_records(settings: AuditSettings) -> dict[str, dict[str, Any]]:
 
 
 def manual_definition_edits(
-    records: dict[str, dict[str, Any]], settings: AuditSettings,
+    records: dict[str, dict[str, Any]],
+    settings: AuditSettings,
 ) -> Iterator[tuple[str, str, str, dict[str, Any]]]:
     """Return the manual definition edits for the current common operation."""
     ledger_path = settings.journal("manual_terms.json")
@@ -113,7 +114,8 @@ def manual_definition_edits(
 
 
 def manual_media_edits(
-    records: dict[str, dict[str, Any]], settings: AuditSettings,
+    records: dict[str, dict[str, Any]],
+    settings: AuditSettings,
 ) -> Iterator[tuple[str, str, str]]:
     """Return the manual media edits for the current common operation."""
     ledger_path = settings.review_ledger("manual_media.json")
@@ -137,7 +139,8 @@ def manual_media_edits(
 
 
 def manual_page_edits(
-    records: dict[str, dict[str, Any]], settings: AuditSettings,
+    records: dict[str, dict[str, Any]],
+    settings: AuditSettings,
 ) -> Iterator[tuple[str, str, str]]:
     """Match the reviewed pair in each section and its mirrored locale block."""
     ledger_path = settings.review_ledger("manual_pages.json")
@@ -150,7 +153,8 @@ def manual_page_edits(
             title_en = record["locales"]["en"]["title"]
             title_ru = record["locales"]["ru"]["title"]
             if (
-                title_en.strip() and title_ru.strip()
+                title_en.strip()
+                and title_ru.strip()
                 and hashlib.sha256(title_en.encode()).hexdigest() == review["en_sha256"]
                 and hashlib.sha256(title_ru.encode()).hexdigest() == review["ru_sha256"]
             ):
@@ -168,7 +172,8 @@ def manual_page_edits(
             body_en = section.get("body") or ""
             body_ru = section.get("body_ru") or ""
             if (
-                body_en.strip() and body_ru.strip()
+                body_en.strip()
+                and body_ru.strip()
                 and hashlib.sha256(body_en.encode()).hexdigest() == review.get("en_sha256")
                 and hashlib.sha256(body_ru.encode()).hexdigest() == review.get("ru_sha256")
             ):
@@ -191,7 +196,8 @@ def manual_page_edits(
             if any(
                 hashlib.sha256(
                     json.dumps([heading, labels], ensure_ascii=False, separators=(",", ":")).encode()
-                ).hexdigest() != review.get(f"heading_links_{lang}_sha256")
+                ).hexdigest()
+                != review.get(f"heading_links_{lang}_sha256")
                 for lang, heading, labels in headings_and_links
             ):
                 continue
@@ -218,7 +224,8 @@ def terms_by_number(records: dict[str, dict[str, Any]], settings: AuditSettings)
     """Return the terms by number for the current common operation."""
     terms = load_terms(settings) if settings.review_corpus else records
     return {
-        number: record for record in terms.values()
+        number: record
+        for record in terms.values()
         if (number := record["source"].get("term_number")) is not None
     }
 

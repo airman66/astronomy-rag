@@ -115,8 +115,7 @@ class Reader:
     def article_titles(self) -> list[tuple[str, str, str]]:
         """Return ``(id, title_en, title_ru)`` for every article in the snapshot."""
         return [
-            (row[0], row[1], row[2])
-            for row in self.db.execute("SELECT id, title_en, title_ru FROM articles")
+            (row[0], row[1], row[2]) for row in self.db.execute("SELECT id, title_en, title_ru FROM articles")
         ]
 
     def list_records(
@@ -191,13 +190,17 @@ class Reader:
                 if locale == "ru" and index < len(names_ru) and names_ru[index]:
                     entry["title"] = names_ru[index]
                 entry["count"] = cast(int, entry["count"]) + 1
-        return sorted(counts.values(), key=lambda item: (-cast(int, item["count"]), normalize(cast(str, item["title"]))))
+        return sorted(
+            counts.values(), key=lambda item: (-cast(int, item["count"]), normalize(cast(str, item["title"])))
+        )
 
     def exact_terms(self, query: str, locale: str) -> list[CatalogueCandidate]:
         """Return terms whose title or alias equals the normalized query."""
         return _exact_terms(self.db, query, locale)
 
-    def lexical(self, query: str, locale: str, limit: int, *, record_id: str | None = None) -> list[CatalogueCandidate]:
+    def lexical(
+        self, query: str, locale: str, limit: int, *, record_id: str | None = None
+    ) -> list[CatalogueCandidate]:
         """Return FTS hits for ``query`` within the snapshot, optionally scoped to one record."""
         expression = catalogue_expression(query, locale)
         if not expression:
@@ -206,7 +209,9 @@ class Reader:
 
 
 def open_for_reads(
-    path: Path, read_only: bool, ensure: Callable[[], None] | None = None,
+    path: Path,
+    read_only: bool,
+    ensure: Callable[[], None] | None = None,
 ) -> Reader:
     """Open the snapshot a request should read, refreshing a writable catalogue first.
 
@@ -309,22 +314,28 @@ def _exact_terms(db: sqlite3.Connection, query: str, locale: str) -> list[Catalo
         if name != row[f"title_{locale}_norm"] and name not in row["aliases_norm"].split(" | "):
             continue
         number = row["number"]
-        matches.append({
-            "record_id": f"term:{number}",
-            "section_id": "title",
-            "kind": "term",
-            "title": title,
-            "excerpt": "",
-            "url": f"/api/v1/terms/{number}",
-            "review_status": row["review_status"],
-            "score": 1.0,
-            "exact_title": True,
-        })
+        matches.append(
+            {
+                "record_id": f"term:{number}",
+                "section_id": "title",
+                "kind": "term",
+                "title": title,
+                "excerpt": "",
+                "url": f"/api/v1/terms/{number}",
+                "review_status": row["review_status"],
+                "score": 1.0,
+                "exact_title": True,
+            }
+        )
     return matches
 
 
 def _lexical_matches(
-    db: sqlite3.Connection, expression: str, locale: str, limit: int, record_id: str | None,
+    db: sqlite3.Connection,
+    expression: str,
+    locale: str,
+    limit: int,
+    record_id: str | None,
 ) -> list[CatalogueCandidate]:
     rows = db.execute(
         "SELECT record_id,section_id,locale,kind,title,body,url,review_status,"
@@ -345,5 +356,3 @@ def _lexical_matches(
         )
         for row in rows
     ]
-
-

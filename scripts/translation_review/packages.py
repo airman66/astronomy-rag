@@ -28,7 +28,12 @@ from scripts.translation_review.settings import AuditSettings
 
 
 def export_verify(
-    units: dict[str, dict[str, Any]], records: dict[str, dict[str, Any]], out: Path, chunk: int, *, settings: AuditSettings,
+    units: dict[str, dict[str, Any]],
+    records: dict[str, dict[str, Any]],
+    out: Path,
+    chunk: int,
+    *,
+    settings: AuditSettings,
 ) -> list[Path]:
     """Export the current unverified proposals in the online request format."""
     reviews = latest(read_jsonl(settings.journal("review.jsonl")), REVIEW_VERSIONS)
@@ -39,7 +44,8 @@ def export_verify(
         if unit_id in units and row["verdict"] == "fix"
     ]
     pending = [
-        item for item in items
+        item
+        for item in items
         if not independent(decisions.get((item["id"], item["proposal_sha256"]), {}), reviews[item["id"]])
     ]
     out.mkdir(parents=True, exist_ok=True)
@@ -47,8 +53,11 @@ def export_verify(
     for index in range(0, len(pending), chunk):
         path = out / f"verify-{index // chunk + 1:02d}.json"
         path.write_text(
-            json.dumps({"instructions": VERIFY_SYSTEM, "items": pending[index:index + chunk]},
-                       ensure_ascii=False, indent=1),
+            json.dumps(
+                {"instructions": VERIFY_SYSTEM, "items": pending[index : index + chunk]},
+                ensure_ascii=False,
+                indent=1,
+            ),
             encoding="utf-8",
             newline=NL,
         )
@@ -58,7 +67,9 @@ def export_verify(
 
 
 def _expected(
-    request: Path, units: dict[str, dict[str, Any]], records: dict[str, dict[str, Any]],
+    request: Path,
+    units: dict[str, dict[str, Any]],
+    records: dict[str, dict[str, Any]],
     reviews: dict[str, dict[str, Any]],
 ) -> dict[str, str]:
     items = json.loads(request.read_text(encoding="utf-8"))["items"]
@@ -67,17 +78,27 @@ def _expected(
         unit_id: str = item["id"]
         row = reviews.get(unit_id)
         if (
-            row is None or row["verdict"] != "fix" or unit_id not in units or unit_id in expected
+            row is None
+            or row["verdict"] != "fix"
+            or unit_id not in units
+            or unit_id in expected
             or verification_item(row, units, records) != item
         ):
-            raise ValueError(f"{request.name}: stale or invalid proposal {unit_id}; export the current proposals")
+            raise ValueError(
+                f"{request.name}: stale or invalid proposal {unit_id}; export the current proposals"
+            )
         expected[unit_id] = item["proposal_sha256"]
     return expected
 
 
 def import_verify(
-    units: dict[str, dict[str, Any]], records: dict[str, dict[str, Any]], files: list[Path],
-    model: str, *, requests: list[Path], settings: AuditSettings,
+    units: dict[str, dict[str, Any]],
+    records: dict[str, dict[str, Any]],
+    files: list[Path],
+    model: str,
+    *,
+    requests: list[Path],
+    settings: AuditSettings,
 ) -> int:
     """Import complete verifier responses paired with their original request files."""
     if not model.strip() or not files or len(files) != len(requests):
@@ -108,10 +129,19 @@ def import_verify(
 
 
 def export_review(
-    units: dict[str, dict[str, Any]], records: dict[str, dict[str, Any]], out: Path, max_chars: int, *, settings: AuditSettings,
+    units: dict[str, dict[str, Any]],
+    records: dict[str, dict[str, Any]],
+    out: Path,
+    max_chars: int,
+    *,
+    settings: AuditSettings,
 ) -> list[Path]:
     """Units without a review as self-contained packages in the reviewer's input format."""
-    done = {row["unit"] for row in read_jsonl(settings.journal("review.jsonl")) if row.get("prompt_version") in REVIEW_VERSIONS}
+    done = {
+        row["unit"]
+        for row in read_jsonl(settings.journal("review.jsonl"))
+        if row.get("prompt_version") in REVIEW_VERSIONS
+    }
     batches = review_batches(units, records, done, max_chars)
     out.mkdir(parents=True, exist_ok=True)
     packages: list[list[dict[str, Any]]] = []
@@ -143,7 +173,9 @@ def export_review(
     return paths
 
 
-def import_review(units: dict[str, dict[str, Any]], files: list[Path], model: str, *, settings: AuditSettings) -> int:
+def import_review(
+    units: dict[str, dict[str, Any]], files: list[Path], model: str, *, settings: AuditSettings
+) -> int:
     """Import the review."""
     by_prefix = {unit_id[:16]: unit for unit_id, unit in units.items()}
     rows: list[dict[str, Any]] = []

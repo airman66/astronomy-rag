@@ -18,7 +18,9 @@ OPEN_ARTICLE = re.compile(r"\b(?:this article|эт[аоуй]\s+стать\w*)\b"
 ARTICLE_TOPIC = re.compile(r"\b(?:articles?\s+(?:on|about)|стать\w*\s+(?:о|об|про))\s+", re.IGNORECASE)
 GENERIC_ARTICLE = re.compile(r"(?:(?:the |an? )?article|(?:по |из )?стать\w*)", re.IGNORECASE)
 TITLE_CUE = re.compile(rf"{TITLE_PREFIX}|\b(?:according to|согласно)\s+", re.IGNORECASE)
-TITLE_END = re.compile(r"^\s*(?:$|[,.!?;]|(?:and|и|compare|explain|summari[sz]e|сравни\w*|объясни\w*)\b)", re.IGNORECASE)
+TITLE_END = re.compile(
+    r"^\s*(?:$|[,.!?;]|(?:and|и|compare|explain|summari[sz]e|сравни\w*|объясни\w*)\b)", re.IGNORECASE
+)
 
 ARTICLE_ONLY = re.compile(
     r"\b(?:(?:only|exclusively)\s+(?:(?:use|cite|from)\s+)?(?:(?:the|an?|this|that)\s+)?"
@@ -70,6 +72,7 @@ GLOSSARY_EXCEPTION = re.compile(
 @dataclass(frozen=True)
 class ArticleScope:
     """Explicit article IDs and any unresolved reference in a question."""
+
     record_ids: tuple[str, ...] = ()
     unresolved: bool = False
 
@@ -83,19 +86,23 @@ def allows_glossary(question: str) -> bool:
     plain = QUOTES.sub(" ", question)
     if GLOSSARY_FORBIDDEN.search(plain):
         return False
-    return bool(GLOSSARY_EXCEPTION.search(plain) or any(
-        GLOSSARY_DIRECTIVE.match(plain[condition.end():])
-        and (not condition["relative"] or ARTICLE_REQUEST.search(plain, 0, condition.start()))
-        for condition in FALLBACK_CONDITION.finditer(plain)
-    ))
+    return bool(
+        GLOSSARY_EXCEPTION.search(plain)
+        or any(
+            GLOSSARY_DIRECTIVE.match(plain[condition.end() :])
+            and (not condition["relative"] or ARTICLE_REQUEST.search(plain, 0, condition.start()))
+            for condition in FALLBACK_CONDITION.finditer(plain)
+        )
+    )
 
 
 def requires_article(question: str, *, requested_article: bool) -> bool:
     """Decide whether the requested answer needs article evidence."""
     plain = QUOTES.sub(" ", question)
-    return bool(ARTICLE_ONLY.search(plain) or (
-        (requested_article or ARTICLE_REQUEST.search(plain)) and GLOSSARY_FORBIDDEN.search(plain)
-    ))
+    return bool(
+        ARTICLE_ONLY.search(plain)
+        or ((requested_article or ARTICLE_REQUEST.search(plain)) and GLOSSARY_FORBIDDEN.search(plain))
+    )
 
 
 def _title_key(text: str) -> tuple[str, bool]:
@@ -121,7 +128,9 @@ def explicit_articles(question: str, page: str | None, snapshot: Catalogue | Non
     explicit_ids = set(ids)
     unresolved = False
     quoted = list(QUOTED_TITLE.finditer(question))
-    cues = [match for match in TITLE_CUE.finditer(question) if not ARTICLE_TOPIC.match(question, match.start())]
+    cues = [
+        match for match in TITLE_CUE.finditer(question) if not ARTICLE_TOPIC.match(question, match.start())
+    ]
     if quoted or cues:
         titles: dict[tuple[str, bool], set[str]] = {}
         for record_id, en, ru in snapshot.article_titles():
@@ -136,16 +145,16 @@ def explicit_articles(question: str, page: str | None, snapshot: Catalogue | Non
             else:
                 unresolved = True
         for cue in cues:
-            tail = question[cue.end():]
+            tail = question[cue.end() :]
             if not tail or QUOTES.match(tail):
                 continue
             words = list(storage.WORD.finditer(tail))
             # Prefer the longest catalogue title at the start of the cited phrase.
             mini_review = _title_key(cue["kind"] or "")[1]
             for word in reversed(words[:40]):
-                if not TITLE_END.match(tail[word.end():]):
+                if not TITLE_END.match(tail[word.end() :]):
                     continue
-                key = _title_key(tail[:word.end()])
+                key = _title_key(tail[: word.end()])
                 if mini_review:
                     key = (key[0], True)
                 if matches := titles.get(key):
@@ -167,12 +176,18 @@ def explicit_articles(question: str, page: str | None, snapshot: Catalogue | Non
 
 
 def proposed_article(
-    question: str, reference: str, titles: list[tuple[str, str]], *, require_match: bool,
+    question: str,
+    reference: str,
+    titles: list[tuple[str, str]],
+    *,
+    require_match: bool,
 ) -> ArticleScope | None:
     """Accept a model-extracted title only if it is a non-topical span in the question."""
     if GENERIC_ARTICLE.fullmatch(reference) or ARTICLE_TOPIC.search(reference):
         return None
-    pattern = re.compile(r"(?<!\w)" + r"\s+".join(map(re.escape, reference.split())) + r"(?!\w)", re.IGNORECASE)
+    pattern = re.compile(
+        r"(?<!\w)" + r"\s+".join(map(re.escape, reference.split())) + r"(?!\w)", re.IGNORECASE
+    )
     topic_starts = {match.end() for match in ARTICLE_TOPIC.finditer(question)}
     occurrences = list(pattern.finditer(question))
     if any(match.start() in topic_starts for match in occurrences):

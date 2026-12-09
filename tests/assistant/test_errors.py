@@ -26,9 +26,19 @@ class AssistantErrorTests(AssistantApiCase):
         self.assertEqual(response.json()["code"], "assistant_error")
 
     def test_grounded_mode_with_missing_definition_does_not_generate_a_general_answer(self):
-        complete = AsyncMock(return_value=Completion({
-            "mode": "term", "coverage": "complete", "article_fallback": "default", "article_reference": None, "definition_id": "e6", "blocks": [],
-        }, "test-model"))
+        complete = AsyncMock(
+            return_value=Completion(
+                {
+                    "mode": "term",
+                    "coverage": "complete",
+                    "article_fallback": "default",
+                    "article_reference": None,
+                    "definition_id": "e6",
+                    "blocks": [],
+                },
+                "test-model",
+            )
+        )
         self.app.state.llm_client = Mock(complete=complete)
         response = self.client.post(ANSWER_PATH, json={"question": "Что такое чёрная дыра?"})
         self.assertEqual(response.status_code, 200, response.text)
@@ -46,8 +56,11 @@ class AssistantErrorTests(AssistantApiCase):
 
     def test_invalid_deadline_is_reported_before_acquiring_a_slot(self):
         for value in ("nan", "0", "150", "invalid"):
-            with self.subTest(value=value), patch.dict(os.environ, {"ASSISTANT_DEADLINE": value}), \
-                    patch.object(self.limiter, "acquire_call") as acquire:
+            with (
+                self.subTest(value=value),
+                patch.dict(os.environ, {"ASSISTANT_DEADLINE": value}),
+                patch.object(self.limiter, "acquire_call") as acquire,
+            ):
                 response = self.client.post(ANSWER_PATH, json={"question": "Что такое звезда?"})
                 self.assertEqual(response.status_code, 503, response.text)
                 self.assertEqual(response.json()["code"], "assistant_unavailable")
@@ -66,12 +79,19 @@ class AssistantErrorTests(AssistantApiCase):
             {"DEEPSEEK_API_KEY": ""},
             {"DEEPSEEK_API_KEY": "key", "DEEPSEEK_PROXY_URL": "not a url"},
             {"DEEPSEEK_API_KEY": "key", "DEEPSEEK_PROXY_URL": "http://☃.example:3128"},
-            {"ASSISTANT_PROVIDER": "custom", "CUSTOM_MODEL": "fixture",
-             "CUSTOM_API_TYPE": "openai_chat", "CUSTOM_ENDPOINT": "http://☃.example/v1"},
+            {
+                "ASSISTANT_PROVIDER": "custom",
+                "CUSTOM_MODEL": "fixture",
+                "CUSTOM_API_TYPE": "openai_chat",
+                "CUSTOM_ENDPOINT": "http://☃.example/v1",
+            },
         ):
             self.app.state.llm_client = ProviderClient()
-            with self.subTest(values=values), patch.dict(os.environ, {"ASSISTANT_PROVIDER": "deepseek", **values}, clear=True), \
-                    patch.object(self.limiter, "acquire_call") as acquire:
+            with (
+                self.subTest(values=values),
+                patch.dict(os.environ, {"ASSISTANT_PROVIDER": "deepseek", **values}, clear=True),
+                patch.object(self.limiter, "acquire_call") as acquire,
+            ):
                 response = self.client.post(ANSWER_PATH, json={"question": "Что такое звезда?"})
                 self.assertEqual(response.status_code, 503, response.text)
                 self.assertEqual(response.json()["code"], "assistant_unavailable")
@@ -87,7 +107,9 @@ class AssistantErrorTests(AssistantApiCase):
             "CUSTOM_PARAMS_JSON": '{"temperature": 1e309}',
         }
         with patch.dict(os.environ, env, clear=True), patch.object(self.limiter, "acquire_call") as acquire:
-            response = self.client.post(ANSWER_PATH, json={"question": "Что такое звезда?", "mode": "general"})
+            response = self.client.post(
+                ANSWER_PATH, json={"question": "Что такое звезда?", "mode": "general"}
+            )
         self.assertEqual(response.status_code, 503, response.text)
         self.assertEqual(response.json()["code"], "assistant_unavailable")
         self.assertIn("CUSTOM_PARAMS_JSON", response.json()["message"])
@@ -97,7 +119,9 @@ class AssistantErrorTests(AssistantApiCase):
         self.app.state.llm_client = ProviderClient()
         env = {"ASSISTANT_PROVIDER": "deepseek", "DEEPSEEK_API_KEY": "невалидный ключ"}
         with patch.dict(os.environ, env, clear=True), patch.object(self.limiter, "acquire_call") as acquire:
-            response = self.client.post(ANSWER_PATH, json={"question": "Что такое звезда?", "mode": "general"})
+            response = self.client.post(
+                ANSWER_PATH, json={"question": "Что такое звезда?", "mode": "general"}
+            )
         self.assertEqual(response.status_code, 503, response.text)
         self.assertEqual(response.json()["code"], "assistant_unavailable")
         self.assertIn("DEEPSEEK_API_KEY", response.json()["message"])
@@ -105,14 +129,25 @@ class AssistantErrorTests(AssistantApiCase):
         acquire.assert_not_called()
 
     def test_mock_validate_autoattribute_is_not_used(self):
-        model = Mock(complete=AsyncMock(return_value=Completion({
-            "mode": "general", "coverage": "complete", "article_fallback": "default",
-            "article_reference": None, "definition_id": None,
-            "blocks": [{"text": "Гравитация удерживает планету на орбите.", "evidence_ids": []}],
-        }, "test-model")))
+        model = Mock(
+            complete=AsyncMock(
+                return_value=Completion(
+                    {
+                        "mode": "general",
+                        "coverage": "complete",
+                        "article_fallback": "default",
+                        "article_reference": None,
+                        "definition_id": None,
+                        "blocks": [{"text": "Гравитация удерживает планету на орбите.", "evidence_ids": []}],
+                    },
+                    "test-model",
+                )
+            )
+        )
         model.validate.side_effect = AssertionError("Mock lifecycle hook must not run")
         self.app.state.llm_client = model
         response = self.client.post(
-            ANSWER_PATH, json={"question": "Почему у планет есть орбиты?", "mode": "general"},
+            ANSWER_PATH,
+            json={"question": "Почему у планет есть орбиты?", "mode": "general"},
         )
         self.assertEqual(response.status_code, 200, response.text)

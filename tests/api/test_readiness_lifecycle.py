@@ -53,7 +53,10 @@ class RuntimeIsolationTests(unittest.TestCase):
             completed.set()
             return payload
 
-        with patch.object(bge.Client, "post", side_effect=respond), patch("app.runtime.readiness.STOP_TIMEOUT", 0.01):
+        with (
+            patch.object(bge.Client, "post", side_effect=respond),
+            patch("app.runtime.readiness.STOP_TIMEOUT", 0.01),
+        ):
             runtime.start()
             self.assertTrue(entered.wait(2))
             runtime.close()

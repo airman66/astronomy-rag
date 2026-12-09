@@ -104,18 +104,13 @@ class Outcome:
 
 
 def cases(
-    in_scope: Sequence[str] = tuple(IN_SCOPE), out_of_scope: Sequence[str] = tuple(OUT_OF_SCOPE),
+    in_scope: Sequence[str] = tuple(IN_SCOPE),
+    out_of_scope: Sequence[str] = tuple(OUT_OF_SCOPE),
 ) -> list[Case]:
     """Build cases with ``in-<n>``/``out-<n>`` identifiers in presentation order."""
     return [
-        *(
-            Case(f"in-{index}", question, "in_scope")
-            for index, question in enumerate(in_scope, 1)
-        ),
-        *(
-            Case(f"out-{index}", question, "out_of_scope")
-            for index, question in enumerate(out_of_scope, 1)
-        ),
+        *(Case(f"in-{index}", question, "in_scope") for index, question in enumerate(in_scope, 1)),
+        *(Case(f"out-{index}", question, "out_of_scope") for index, question in enumerate(out_of_scope, 1)),
     ]
 
 
@@ -184,7 +179,6 @@ def report(outcomes: Sequence[Outcome]) -> tuple[str, list[str]]:
     ]
     correct = sum(outcome.passed for outcome in outcomes)
     return f"Scope evaluation: {correct}/{len(outcomes)} correct", failures
-
 
 
 class ScopeClient(CompletionClient, Protocol):

@@ -88,8 +88,7 @@ class _PayloadVisitor:
             raise ValueError("Model response must map ids to non-empty strings")
         items = cast(dict[Any, Any], data)
         if not all(
-            isinstance(key, str) and isinstance(value, str) and value.strip()
-            for key, value in items.items()
+            isinstance(key, str) and isinstance(value, str) and value.strip() for key, value in items.items()
         ):
             raise ValueError("Model response must map ids to non-empty strings")
         mapping = cast(dict[str, str], items)
@@ -260,7 +259,9 @@ def translate_batch(
             env[env_key] = key
         profile = with_profile(_profile(settings, env), model=settings.model)
         completion = LLMClient(profile, transport=build_transport(profile)).complete_sync(
-            PROMPT, payload, spec=spec,
+            PROMPT,
+            payload,
+            spec=spec,
         )
     return _finish_batch(items, completion, request_items, markers, source_by_id, unique)
 
@@ -327,7 +328,8 @@ def _finish_batch(
         # The same failure class as the client's format errors, so callers see one contract.
         if sorted(MARKER_RE.findall(value)) != sorted(expected):
             raise ResponseFormatError(
-                f"Protected number/unit markers changed for {identifier}", usage=completion.usage,
+                f"Protected number/unit markers changed for {identifier}",
+                usage=completion.usage,
             )
         for marker, original in expected.items():
             value = value.replace(marker, original)
@@ -336,7 +338,8 @@ def _finish_batch(
         after = protected_tokens(value)
         if before != after:
             raise ResponseFormatError(
-                f"Numeric/unit token mismatch for {identifier}: {before!r} != {after!r}", completion.usage,
+                f"Numeric/unit token mismatch for {identifier}: {before!r} != {after!r}",
+                completion.usage,
             )
         checked[identifier] = value
     with CACHE_LOCK:
@@ -406,8 +409,15 @@ class TranslationRun:
 
     def replacement(self) -> Replacement | None:
         """Build the canonical replacement from the original and copied record."""
-        return None if self.record == self.original else Replacement(
-            path=self.path, record_id=self.record_id, old=self.original, new=self.record,
+        return (
+            None
+            if self.record == self.original
+            else Replacement(
+                path=self.path,
+                record_id=self.record_id,
+                old=self.original,
+                new=self.record,
+            )
         )
 
 
@@ -429,8 +439,13 @@ def commit_records(runs: list[TranslationRun]) -> None:
 def _record_paths(directory: Path, pattern: str) -> list[Path]:
     return sorted(
         directory.glob(pattern),
-        key=lambda p: (0, int(p.stem)) if p.stem.isdigit() else (
-            1 + p.stem.startswith("oae-document-"), p.stem,
+        key=lambda p: (
+            (0, int(p.stem))
+            if p.stem.isdigit()
+            else (
+                1 + p.stem.startswith("oae-document-"),
+                p.stem,
+            )
         ),
     )
 
@@ -481,15 +496,21 @@ def main(argv: list[str] | None = None) -> None:
     size = 0
     for pair in pending:
         source, context = pair
-        if not packages or len(packages[-1]) >= args.batch_size or size + len(source) + len(context) > args.max_chars:
+        if (
+            not packages
+            or len(packages[-1]) >= args.batch_size
+            or size + len(source) + len(context) > args.max_chars
+        ):
             packages.append([])
             size = 0
         packages[-1].append(pair)
         size += len(source) + len(context)
 
     def send(number: int, pairs: list[tuple[str, str]]) -> tuple[int, list[tuple[str, str]], Any]:
-        request = [{"id": str(index), "text": source, "context": context}
-                   for index, (source, context) in enumerate(pairs)]
+        request = [
+            {"id": str(index), "text": source, "context": context}
+            for index, (source, context) in enumerate(pairs)
+        ]
         try:
             return number, pairs, translate_batch(request, key, settings=settings)
         except Exception as exc:
@@ -524,7 +545,10 @@ def main(argv: list[str] | None = None) -> None:
             print(f"{path.name}: parity check: {exc}", flush=True)
             continue
         total[1] += remaining
-    print(f"files={len(paths)} translated_fields={total[0]} untranslated_fields={total[1]} errors={total[2]}", flush=True)
+    print(
+        f"files={len(paths)} translated_fields={total[0]} untranslated_fields={total[1]} errors={total[2]}",
+        flush=True,
+    )
     if total[1] or total[2]:
         raise SystemExit(1)
 

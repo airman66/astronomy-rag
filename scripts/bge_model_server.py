@@ -129,13 +129,21 @@ Reranker = tuple[Tokenizer, RerankModel]
 
 def verified_snapshot(model: str, revision: str, filename: str, sha: str) -> Path:
     """Return the local snapshot directory whose weight file matches ``sha``."""
-    patterns = [filename, "config.json", "tokenizer*.json", "sentencepiece.bpe.model", "special_tokens_map.json"]
+    patterns = [
+        filename,
+        "config.json",
+        "tokenizer*.json",
+        "sentencepiece.bpe.model",
+        "special_tokens_map.json",
+    ]
     cached: Path | None
     try:
         cached = Path(str(snapshot_download(model, revision=revision, local_files_only=True)))
     except LocalEntryNotFoundError:
         cached = None
-    if cached is not None and all((cached / name).is_file() for name in (filename, "config.json", "tokenizer.json")):
+    if cached is not None and all(
+        (cached / name).is_file() for name in (filename, "config.json", "tokenizer.json")
+    ):
         directory = cached
     else:
         directory = Path(str(snapshot_download(model, revision=revision, allow_patterns=patterns)))
@@ -147,8 +155,10 @@ def verified_snapshot(model: str, revision: str, filename: str, sha: str) -> Pat
 def load_encoder() -> Encoder:
     """Download (or reuse) the pinned encoder and load it in float32 inference mode."""
     directory = verified_snapshot(
-        str(ENCODING["model"]), str(ENCODING["revision"]),
-        "pytorch_model.bin", str(ENCODING["weights_sha256"]),
+        str(ENCODING["model"]),
+        str(ENCODING["revision"]),
+        "pytorch_model.bin",
+        str(ENCODING["weights_sha256"]),
     )
     # Transformers is untyped on the model image; the narrow protocols above describe
     # exactly the calls made here, so the import objects are cast at this boundary.
@@ -158,7 +168,10 @@ def load_encoder() -> Encoder:
     model = cast(
         "EncoderModel",
         auto_model.from_pretrained(
-            directory, dtype=cast("Any", torch).float32, use_safetensors=False, weights_only=True,
+            directory,
+            dtype=cast("Any", torch).float32,
+            use_safetensors=False,
+            weights_only=True,
         ).eval(),
     )
     if model.config.hidden_size != ENCODING["dimension"]:
@@ -175,7 +188,9 @@ def load_reranker() -> Reranker:
     model = cast(
         "RerankModel",
         auto_classifier.from_pretrained(
-            directory, dtype=cast("Any", torch).float32, use_safetensors=True,
+            directory,
+            dtype=cast("Any", torch).float32,
+            use_safetensors=True,
         ).eval(),
     )
     return tokenizer, model
@@ -188,7 +203,10 @@ async def lifespan(application: FastAPI) -> AsyncGenerator[None, None]:
     # thread-pool attributes are read through one casted handle.
     torch_runtime = cast("Any", torch)
     transformers_runtime = cast("Any", transformers)
-    if torch_runtime.__version__.partition("+")[0] != ENCODING["torch"] or transformers_runtime.__version__ != ENCODING["transformers"]:
+    if (
+        torch_runtime.__version__.partition("+")[0] != ENCODING["torch"]
+        or transformers_runtime.__version__ != ENCODING["transformers"]
+    ):
         raise RuntimeError("Unexpected BGE runtime versions")
     torch_runtime.set_num_threads(min(8, len(os.sched_getaffinity(0))))
     torch_runtime.set_num_interop_threads(1)
@@ -208,7 +226,9 @@ async def lifespan(application: FastAPI) -> AsyncGenerator[None, None]:
 
     Thread(target=initialize, args=("encoder", load_encoder), name="load-bge-encoder", daemon=True).start()
     if RERANKER_ENABLED:
-        Thread(target=initialize, args=("reranker", load_reranker), name="load-bge-reranker", daemon=True).start()
+        Thread(
+            target=initialize, args=("reranker", load_reranker), name="load-bge-reranker", daemon=True
+        ).start()
     try:
         yield
     finally:
@@ -249,7 +269,11 @@ def embeddings(request: EmbeddingRequest) -> dict[str, Any]:
         try:
             tokenizer, model = encoder
             inputs = tokenizer(
-                request.texts, padding=True, truncation=True, max_length=int(ENCODING["max_tokens"]), return_tensors="pt",
+                request.texts,
+                padding=True,
+                truncation=True,
+                max_length=int(ENCODING["max_tokens"]),
+                return_tensors="pt",
             )
             cls = model(**inputs).last_hidden_state[:, 0]
             functional = cast("Any", torch).nn.functional
@@ -272,10 +296,14 @@ def rerank(request: RerankRequest) -> dict[str, Any]:
         tokenizer, model = reranker
         scores: list[float] = []
         for offset in range(0, len(request.passages), 4):
-            passages = request.passages[offset:offset + 4]
+            passages = request.passages[offset : offset + 4]
             inputs = tokenizer(
-                [request.query] * len(passages), passages, padding=True,
-                truncation=True, max_length=512, return_tensors="pt",
+                [request.query] * len(passages),
+                passages,
+                padding=True,
+                truncation=True,
+                max_length=512,
+                return_tensors="pt",
             )
             scores.extend(model(**inputs).logits.flatten().tolist())
         return {"model": RERANKER, "revision": RERANKER_REVISION, "scores": scores}

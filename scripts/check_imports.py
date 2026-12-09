@@ -89,7 +89,7 @@ def violations(root: Path) -> list[str]:
             if blocked:
                 messages.append(f"{location(edge)}: forbidden import {module} → {edge.imported}")
             if edge.imported in active:
-                cycle = active[active.index(edge.imported):] + [edge.imported]
+                cycle = active[active.index(edge.imported) :] + [edge.imported]
                 messages.append(f"{location(edge)}: import cycle {' → '.join(cycle)}")
             elif edge.imported not in visited:
                 visit(edge.imported)

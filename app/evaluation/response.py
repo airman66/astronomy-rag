@@ -8,7 +8,9 @@ from app.evaluation.evidence import covers, valid_sources
 
 
 def evaluate_response(
-    case: Mapping[str, Any], result: Mapping[str, Any], evidence: Sequence[Mapping[str, Any]],
+    case: Mapping[str, Any],
+    result: Mapping[str, Any],
+    evidence: Sequence[Mapping[str, Any]],
 ) -> dict[str, Any]:
     """Score one rendered answer against the case's expected modes, facts and sources.
 
@@ -27,12 +29,18 @@ def evaluate_response(
             and covers(groups, [sources[i] for i in block["source_indices"] if 0 <= i < len(sources)])
             for block in blocks
         )
-    forbidden = [pattern for pattern in case.get("forbidden", []) if re.search(pattern, result["answer"], re.I)]
+    forbidden = [
+        pattern for pattern in case.get("forbidden", []) if re.search(pattern, result["answer"], re.I)
+    ]
     checks = {
         "mode_correct": result["mode"] in case["expected_modes"],
         "coverage_correct": result["coverage"] in case.get("expected_coverages", ["complete"]),
         "source_valid": valid_sources(result, evidence),
         "required_sources": covers(case.get("evidence", []), sources),
     }
-    return {**checks, "facts": facts, "forbidden_hits": forbidden,
-            "passed": all(checks.values()) and all(facts.values()) and not forbidden}
+    return {
+        **checks,
+        "facts": facts,
+        "forbidden_hits": forbidden,
+        "passed": all(checks.values()) and all(facts.values()) and not forbidden,
+    }

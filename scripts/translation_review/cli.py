@@ -66,8 +66,13 @@ def main() -> None:
     parser.add_argument("--verify-model")
     parser.add_argument("--chunk", type=int, default=80)
     parser.add_argument("--files", type=Path, nargs="*", default=[])
-    parser.add_argument("--requests", type=Path, nargs="*", default=[],
-                        help="Exported verify packages paired with --files responses")
+    parser.add_argument(
+        "--requests",
+        type=Path,
+        nargs="*",
+        default=[],
+        help="Exported verify packages paired with --files responses",
+    )
     parser.add_argument("--model", default="gpt-6-astra (Codex CLI)")
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--max-chars", type=int, default=9000)
@@ -77,7 +82,10 @@ def main() -> None:
     args = parser.parse_args()
     load_env(args.env_file)
     settings = AuditSettings.from_env(
-        args.data_dir, corpus=args.corpus, review_model=args.review_model, verify_model=args.verify_model,
+        args.data_dir,
+        corpus=args.corpus,
+        review_model=args.review_model,
+        verify_model=args.verify_model,
     )
     out = args.out or settings.output / "packages"
     units_path = settings.journal("units.json")

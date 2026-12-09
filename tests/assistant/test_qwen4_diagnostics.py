@@ -19,9 +19,7 @@ from experiments.qwen4.run import Candidate
 
 
 def request_of(frozen: dict):
-    return lambda rid: digest(
-        [frozen["system"], frozen["requests"][rid]["payload"]]
-    )
+    return lambda rid: digest([frozen["system"], frozen["requests"][rid]["payload"]])
 
 
 class DiagnosticsProvenanceTests(unittest.IsolatedAsyncioTestCase):
@@ -139,10 +137,7 @@ class DiagnosticsProvenanceTests(unittest.IsolatedAsyncioTestCase):
 
     def test_changed_configuration_is_rejected(self):
         self.verify()
-        self.path.write_text(
-            json.dumps({"id": "q", "request_sha256": request_of(self.frozen)("q")})
-            + "\n"
-        )
+        self.path.write_text(json.dumps({"id": "q", "request_sha256": request_of(self.frozen)("q")}) + "\n")
 
         other = Candidate("qwen-off", 4096, "alibaba", "fake-key")
 
@@ -151,9 +146,7 @@ class DiagnosticsProvenanceTests(unittest.IsolatedAsyncioTestCase):
 
     def test_stale_request_hash_is_rejected(self):
         self.verify()
-        self.path.write_text(
-            json.dumps({"id": "q", "request_sha256": "deadbeef"}) + "\n"
-        )
+        self.path.write_text(json.dumps({"id": "q", "request_sha256": "deadbeef"}) + "\n")
         with self.assertRaisesRegex(ValueError, "different request hash"):
             self.verify()
 
@@ -183,14 +176,10 @@ class DeepSeekBaseResumeTests(unittest.IsolatedAsyncioTestCase):
             base_row = {
                 "id": "q",
                 "replicate": 0,
-                "request_sha256": digest(
-                    [frozen["system"], frozen["requests"]["q"]["payload"]]
-                ),
+                "request_sha256": digest([frozen["system"], frozen["requests"]["q"]["payload"]]),
                 "finish_reason": "length",
             }
-            (out / "deepseek-max-answers.jsonl").write_text(
-                json.dumps(base_row) + "\n"
-            )
+            (out / "deepseek-max-answers.jsonl").write_text(json.dumps(base_row) + "\n")
 
             calls = []
 
@@ -204,8 +193,9 @@ class DeepSeekBaseResumeTests(unittest.IsolatedAsyncioTestCase):
                 }
 
             async with httpx.AsyncClient() as http:
-                with patch.dict(os.environ, {"DEEPSEEK_API_KEY": "test-key"}), patch(
-                    "experiments.qwen4.diagnostics.generate", fake_generate
+                with (
+                    patch.dict(os.environ, {"DEEPSEEK_API_KEY": "test-key"}),
+                    patch("experiments.qwen4.diagnostics.generate", fake_generate),
                 ):
                     await deepseek(out, frozen, http)
 

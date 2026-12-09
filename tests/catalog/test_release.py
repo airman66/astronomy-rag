@@ -32,8 +32,10 @@ class ReleaseTests(TestCase):
         self.assertFalse((first / "models").exists())
         verify_release(first)
         with closing(sqlite3.connect(first / "glossary.db")) as db:
-            self.assertEqual(db.execute("SELECT value FROM meta WHERE key='corpus_sha256'").fetchone(),
-                             (corpus_digest(self.source),))
+            self.assertEqual(
+                db.execute("SELECT value FROM meta WHERE key='corpus_sha256'").fetchone(),
+                (corpus_digest(self.source),),
+            )
         self.assertTrue((first / "processed/terms/1.json").exists())
 
         write_term(self.source, make_term(1, "Sun", "Солнце", "Our star.", "Наша звезда."))
@@ -87,7 +89,8 @@ class ReleaseTests(TestCase):
         term = make_term(1, "Sun", "Солнце", "A star.", "Звезда.")
         media = {"id": "media:sun", "kind": "media", "review": {"status": "draft"}}
         for locale_dir, field, digest_key in (
-            ("original", "original_path", "sha256"), ("ru", "ru_path", "ru_sha256"),
+            ("original", "original_path", "sha256"),
+            ("ru", "ru_path", "ru_sha256"),
         ):
             path = self.source / "media" / locale_dir / "sun.png"
             path.parent.mkdir(parents=True)
@@ -149,9 +152,20 @@ class ReleaseTests(TestCase):
         cover.write_bytes(b"original cover")
         manifest = self.source / "illustrations" / "manifest.json"
         manifest.parent.mkdir()
-        manifest.write_text(json.dumps({"items": [{
-            "term_number": 1, "status": "approved", "path": relative_path.as_posix(), "sha256": checksum(cover),
-        }]}))
+        manifest.write_text(
+            json.dumps(
+                {
+                    "items": [
+                        {
+                            "term_number": 1,
+                            "status": "approved",
+                            "path": relative_path.as_posix(),
+                            "sha256": checksum(cover),
+                        }
+                    ]
+                }
+            )
+        )
         return relative_path
 
     def test_broken_cover_does_not_replace_a_valid_release(self):
@@ -185,7 +199,8 @@ class ReleaseTests(TestCase):
         article = make_term(1, "Review", "Обзор", "A review.", "Обзор.")
         article["id"] = "article:oae-document-review"
         article["source"].update(
-            type="oae_review_document", pdf_path=original.as_posix(),
+            type="oae_review_document",
+            pdf_path=original.as_posix(),
         )
         for path, content in files.items():
             (self.source / path).parent.mkdir(parents=True)

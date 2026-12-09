@@ -24,12 +24,15 @@ class ReviewMediaTests(unittest.TestCase):
         media_url = "https://astro4edu.org/resources/media/ABC/"
         diagram_url = "https://astro4edu.org/resources/diagram/DEF/"
         sections = [
-            {"links": [
-                {"url": media_url},
-                {"url": "https://astro4edu.org/oae-reviews/"},
-                {"url": diagram_url},
-                {"url": media_url},
-            ], "media_ids": []},
+            {
+                "links": [
+                    {"url": media_url},
+                    {"url": "https://astro4edu.org/oae-reviews/"},
+                    {"url": diagram_url},
+                    {"url": media_url},
+                ],
+                "media_ids": [],
+            },
             {"links": [{"url": diagram_url}, {"url": media_url}], "media_ids": []},
         ]
 
@@ -49,8 +52,7 @@ class ReviewMediaTests(unittest.TestCase):
         self.assertEqual(read.call_count, 2)
 
     def test_no_resource_links_leave_existing_media_untouched(self):
-        sections = [{"links": [{"url": "https://astro4edu.org/oae-reviews/"}],
-                     "media_ids": ["existing"]}]
+        sections = [{"links": [{"url": "https://astro4edu.org/oae-reviews/"}], "media_ids": ["existing"]}]
         with ThreadPoolExecutor(max_workers=1) as pool:
             media = review_media.review_media(Path("."), sections, pool, {})
         self.assertEqual(media, [])

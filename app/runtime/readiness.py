@@ -19,8 +19,12 @@ class SemanticReadiness:
     """Run a bounded background probe with an instance-owned index and BGE client."""
 
     def __init__(
-        self, *, index_allowed: bool = True, root: Path | None = None,
-        corpus_reader: Callable[[], str | None] | None = None, encoder: bge.Client | None = None,
+        self,
+        *,
+        index_allowed: bool = True,
+        root: Path | None = None,
+        corpus_reader: Callable[[], str | None] | None = None,
+        encoder: bge.Client | None = None,
     ) -> None:
         """Bind the catalogue, artifacts and HTTP client once for this lifetime."""
         self._index_allowed = index_allowed
@@ -50,7 +54,10 @@ class SemanticReadiness:
         if not self._index_allowed or self._thread is not None or self._stop.is_set():
             return
         self._thread = threading.Thread(
-            target=self._check, args=(self._stop,), name="semantic-readiness", daemon=True,
+            target=self._check,
+            args=(self._stop,),
+            name="semantic-readiness",
+            daemon=True,
         )
         self._thread.start()
 
@@ -81,7 +88,10 @@ class SemanticReadiness:
         return self
 
     def __exit__(
-        self, exc_type: type[BaseException] | None, exc: BaseException | None, tb: TracebackType | None,
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
     ) -> None:
         """Stop the managed monitor."""
         self.close()

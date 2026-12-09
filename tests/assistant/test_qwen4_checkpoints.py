@@ -68,9 +68,7 @@ class CheckpointLockTests(unittest.TestCase):
         self.folder = tempfile.TemporaryDirectory()
         self.out = Path(self.folder.name)
         (self.out / "inputs.json").write_text(json.dumps(INPUTS))
-        self.environment = mock.patch.dict(
-            os.environ, {"OPENROUTER_API_KEY": "fake-test-key"}
-        )
+        self.environment = mock.patch.dict(os.environ, {"OPENROUTER_API_KEY": "fake-test-key"})
         self.environment.start()
 
     def tearDown(self) -> None:
@@ -92,9 +90,10 @@ class CheckpointLockTests(unittest.TestCase):
             return await fake_preflight(candidate, http)
 
         async def scenario() -> str:
-            with mock.patch.object(
-                run_module, "preflight", held_preflight
-            ), mock.patch.object(run_module, "generate", fake_generate):
+            with (
+                mock.patch.object(run_module, "preflight", held_preflight),
+                mock.patch.object(run_module, "generate", fake_generate),
+            ):
                 winner = asyncio.create_task(run_module.run(arguments(self.out, 8192)))
                 await asyncio.wait_for(entered.wait(), timeout=10)
                 stream = io.StringIO()
@@ -112,8 +111,10 @@ class CheckpointLockTests(unittest.TestCase):
         marker = json.loads((self.out / "qwen-off-configuration.json").read_text())
         self.assertEqual(marker["configuration"]["request"]["max_tokens"], 8192)
         self.assertEqual(
-            [json.loads(line)["id"] for line in
-             (self.out / "qwen-off-answers.jsonl").read_text().splitlines()],
+            [
+                json.loads(line)["id"]
+                for line in (self.out / "qwen-off-answers.jsonl").read_text().splitlines()
+            ],
             ["request-1"],
         )
 
@@ -134,11 +135,11 @@ class CheckpointLockTests(unittest.TestCase):
 
         async def scenario() -> str:
             stream = io.StringIO()
-            with mock.patch.object(
-                run_module, "preflight", counting_preflight
-            ), mock.patch.object(
-                run_module, "generate", fake_generate
-            ), contextlib.redirect_stdout(stream):
+            with (
+                mock.patch.object(run_module, "preflight", counting_preflight),
+                mock.patch.object(run_module, "generate", fake_generate),
+                contextlib.redirect_stdout(stream),
+            ):
                 with self.assertRaises(SystemExit):
                     await run_module.run(arguments(self.out, 8192))
             return stream.getvalue()
@@ -165,9 +166,7 @@ class CheckpointLockTests(unittest.TestCase):
                         {"id": "ab/q1", "request": "request-1", "replicate": 0},
                         {"id": "ab/q1", "request": "request-1", "replicate": 1},
                     ],
-                    "requests": {
-                        "request-1": INPUTS["requests"]["request-1"]
-                    },
+                    "requests": {"request-1": INPUTS["requests"]["request-1"]},
                 }
             )
         )
@@ -203,24 +202,21 @@ class CheckpointLockTests(unittest.TestCase):
                 "llm_ms": 1.0,
             },
         ]
-        (self.out / "qwen-off-answers.jsonl").write_text(
-            "".join(json.dumps(row) + "\n" for row in base)
-        )
+        (self.out / "qwen-off-answers.jsonl").write_text("".join(json.dumps(row) + "\n" for row in base))
         args = arguments(self.out, 8192)
         args.replay = "connection"
 
         async def scenario() -> None:
-            with mock.patch.object(
-                run_module, "preflight", fake_preflight
-            ), mock.patch.object(run_module, "generate", fake_generate):
+            with (
+                mock.patch.object(run_module, "preflight", fake_preflight),
+                mock.patch.object(run_module, "generate", fake_generate),
+            ):
                 await run_module.run(args)
 
         asyncio.run(scenario())
         retries = [
             json.loads(line)
-            for line in (self.out / "qwen-off-connection-retries.jsonl")
-            .read_text()
-            .splitlines()
+            for line in (self.out / "qwen-off-connection-retries.jsonl").read_text().splitlines()
         ]
         self.assertEqual([(row["id"], row["replicate"]) for row in retries], [("request-1", 1)])
 

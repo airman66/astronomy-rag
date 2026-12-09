@@ -76,7 +76,9 @@ def term_detail(term_number: TermNumber) -> RecordDetail | JSONResponse:
         **RATE_LIMITED,
     },
 )
-def term_illustration(request: Request, term_number: TermNumber, v: str | None = Query(None, max_length=64)) -> Response:
+def term_illustration(
+    request: Request, term_number: TermNumber, v: str | None = Query(None, max_length=64)
+) -> Response:
     """Файл обложки термина. Если обложка недоступна, возвращает 404 `illustration_not_found`."""
     item = storage.get_illustration(term_number)
     if not item:

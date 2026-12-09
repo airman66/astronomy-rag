@@ -14,7 +14,11 @@ from app.infra.json_types import object_mapping
 
 
 def request(
-    base: str, path: str, data: dict[str, str] | None = None, *, cookie: str = "",
+    base: str,
+    path: str,
+    data: dict[str, str] | None = None,
+    *,
+    cookie: str = "",
 ) -> tuple[int, Message, bytes]:
     """Return HTTP status, headers and body for success and error responses."""
     body = json.dumps(data).encode() if data is not None else None
@@ -122,6 +126,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("base")
     parser.add_argument("--peer", help="Second API process sharing the same Redis")
-    parser.add_argument("--session-secret", default="", help="Dedicated fixture secret for local provider checks")
+    parser.add_argument(
+        "--session-secret", default="", help="Dedicated fixture secret for local provider checks"
+    )
     args = parser.parse_args()
     run(args.base.rstrip("/"), (args.peer or args.base).rstrip("/"), session_secret=args.session_secret)

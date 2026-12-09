@@ -64,6 +64,7 @@ class LLMSSLError(LLMTransportError):
 @dataclass(frozen=True)
 class ProxySelection:
     """The proxy routing decision for one configured provider."""
+
     mode: ProxyMode
     url: str | None = field(default=None, repr=False)
 
@@ -207,8 +208,7 @@ class LLMTransport:
     def __repr__(self) -> str:
         """Describe the transport without exposing proxy or provider credentials."""
         return (
-            f"LLMTransport(provider={self.provider!r}, api_type={self.api_type!r}, "
-            f"proxy={self.proxy.mode!r})"
+            f"LLMTransport(provider={self.provider!r}, api_type={self.api_type!r}, proxy={self.proxy.mode!r})"
         )
 
     async def __aenter__(self) -> "LLMTransport":
@@ -242,9 +242,7 @@ class LLMTransport:
         started = time.perf_counter()
         try:
             if data is None:
-                response = await client.post(
-                    url, headers=headers, json=json, timeout=request_timeout
-                )
+                response = await client.post(url, headers=headers, json=json, timeout=request_timeout)
             else:
                 response = await client.post(
                     url, headers=headers, json=json, data=data, timeout=request_timeout
@@ -272,13 +270,9 @@ class LLMTransport:
         started = time.perf_counter()
         try:
             if data is None:
-                response = client.post(
-                    url, headers=headers, json=json, timeout=request_timeout
-                )
+                response = client.post(url, headers=headers, json=json, timeout=request_timeout)
             else:
-                response = client.post(
-                    url, headers=headers, json=json, data=data, timeout=request_timeout
-                )
+                response = client.post(url, headers=headers, json=json, data=data, timeout=request_timeout)
         except (httpx.HTTPError, ssl.SSLError) as exc:
             self._raise_network_error(exc, started)
         self._log(started, response.status_code, None)
@@ -366,7 +360,8 @@ class LLMTransport:
         if key == "proxy" and self.proxy.url is not None:
             kwargs["proxy"] = (
                 httpx.Proxy(self.proxy.url, ssl_context=self._proxy_ssl_context)
-                if self._proxy_ssl_context is not None else self.proxy.url
+                if self._proxy_ssl_context is not None
+                else self.proxy.url
             )
         return kwargs
 
@@ -391,7 +386,11 @@ class LLMTransport:
             retry_after = exc.response.headers.get("Retry-After")
         self._log(started, status, error_class)
         error_type = LLMSSLError if error_class == "SSLError" else LLMTransportError
-        message = f"LLM request failed: HTTP {status}" if status is not None else f"LLM request failed: {error_class}"
+        message = (
+            f"LLM request failed: HTTP {status}"
+            if status is not None
+            else f"LLM request failed: {error_class}"
+        )
         raise error_type(
             message,
             provider=self.provider,

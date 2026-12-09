@@ -38,7 +38,8 @@ class AssistantRetrievalTests(unittest.TestCase):
                     fragments = retrieval.evidence_for("Как светят звёзды?", "ru")
                 self.assertEqual(list(fragments), [f"e{i}" for i in range(1, expected + 1)])
                 self.assertLessEqual(
-                    sum(len(item.text) + len(item.title) + len(item.heading) for item in fragments.values()), 8500,
+                    sum(len(item.text) + len(item.title) + len(item.heading) for item in fragments.values()),
+                    8500,
                 )
 
     def test_article_context_keeps_a_glossary_fragment_when_article_passages_fill_the_budget(self):
@@ -48,19 +49,25 @@ class AssistantRetrievalTests(unittest.TestCase):
         article_id = "article:sample"
         pages = [f"page-{i}" for i in range(1, 4)]
         article = {
-            "id": article_id, "review": {"status": "reviewed"},
+            "id": article_id,
+            "review": {"status": "reviewed"},
             "sections": [{"id": page, "type": "article_body"} for page in pages],
-            "locales": {"ru": {"title": "Статья", "blocks": {
-                page: {"body": "текст " * 425} for page in pages
-            }}},
+            "locales": {
+                "ru": {"title": "Статья", "blocks": {page: {"body": "текст " * 425} for page in pages}}
+            },
         }
         article_hits = [{"record_id": article_id, "section_id": page} for page in pages]
         hits = [*article_hits, {"record_id": "term:1", "section_id": "definition"}]
         with (
             patch.object(retrieval, "search_with_mode", return_value=(hits, "hybrid")),
-            patch.object(retrieval, "_hydrate", side_effect=lambda _catalogue, record_id: {
-                article_id: article, "term:1": term,
-            }[record_id]),
+            patch.object(
+                retrieval,
+                "_hydrate",
+                side_effect=lambda _catalogue, record_id: {
+                    article_id: article,
+                    "term:1": term,
+                }[record_id],
+            ),
             patch.object(retrieval, "_within_record", return_value=article_hits),
         ):
             fragments = retrieval.evidence_for("Есть статья о звезде?", "ru", prefer_article=True)
@@ -76,8 +83,12 @@ class AssistantRetrievalTests(unittest.TestCase):
         ):
             record["sections"].append({"id": key, "type": "source_block", "heading": heading})
             record["locales"]["ru"].setdefault("blocks", {})[key] = {"heading": heading, "body": body}
-        hit = {"record_id": "term:1", "section_id": "spectra", "chunk_id": "late",
-               "evidence_text": "Поздний найденный фрагмент."}
+        hit = {
+            "record_id": "term:1",
+            "section_id": "spectra",
+            "chunk_id": "late",
+            "evidence_text": "Поздний найденный фрагмент.",
+        }
         activities = {"record_id": "term:1", "section_id": "activities"}
         with (
             patch.object(retrieval, "search_with_mode", return_value=([activities, hit], "hybrid")),
@@ -117,6 +128,7 @@ class AssistantRetrievalTests(unittest.TestCase):
         assert record is not None
         record["illustration"] = {"url": "/api/v1/terms/1/illustration"}
         section = {"id": "media:example", "type": "caption", "media_ids": ["media:example"]}
+
         def refuse_illustration(_catalogue, _number):
             raise AssertionError("caption uses source media")
 
@@ -136,7 +148,12 @@ class AssistantRetrievalTests(unittest.TestCase):
 
     def test_invalid_or_missing_page_hint_is_not_used_as_evidence(self):
         with patch.object(retrieval, "search_with_mode", return_value=([], "lexical")):
-            for invalid in ("term:999999999999999999999", "article:../../secret", "term:xyz", "article:missing"):
+            for invalid in (
+                "term:999999999999999999999",
+                "article:../../secret",
+                "term:xyz",
+                "article:missing",
+            ):
                 with self.subTest(hint=invalid):
                     self.assertEqual(retrieval.evidence_for("this", "en", context_record_id=invalid), {})
 
@@ -161,11 +178,15 @@ class SingleSnapshotTests(unittest.TestCase):
         self.terminals.clear()
         article_id = "article:sample"
         article = {
-            "id": article_id, "review": {"status": "reviewed"},
+            "id": article_id,
+            "review": {"status": "reviewed"},
             "sections": [{"id": "page-1", "type": "article_body"}],
             "locales": {"ru": {"title": "Статья", "blocks": {"page-1": {"body": "текст"}}}},
         }
-        hits = [{"record_id": article_id, "section_id": "page-1"}, {"record_id": "term:1", "section_id": "definition"}]
+        hits = [
+            {"record_id": article_id, "section_id": "page-1"},
+            {"record_id": "term:1", "section_id": "definition"},
+        ]
         seen: list[tuple[str, object]] = []
 
         def hydrate(catalogue, record_id):
@@ -202,7 +223,9 @@ class SingleSnapshotTests(unittest.TestCase):
 
         storage.ensure_database(True)
         replacement = temporary_dir(self)
-        write_term(replacement, make_term(1, "Changed star", "Другая звезда", "Changed text.", "Другой текст."))
+        write_term(
+            replacement, make_term(1, "Changed star", "Другая звезда", "Changed text.", "Другой текст.")
+        )
         next_db = replacement / "glossary.db"
         storage.build_database(replacement, next_db)
 

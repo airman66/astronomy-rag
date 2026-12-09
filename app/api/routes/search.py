@@ -16,9 +16,17 @@ router = APIRouter()
 SEARCH_POOL = 200
 
 
-@router.get("/search", response_model=SearchResponse, responses={**RATE_LIMITED, 503: {
-    "model": ErrorResponse, "description": "Семантический поиск временно недоступен",
-}})
+@router.get(
+    "/search",
+    response_model=SearchResponse,
+    responses={
+        **RATE_LIMITED,
+        503: {
+            "model": ErrorResponse,
+            "description": "Семантический поиск временно недоступен",
+        },
+    },
+)
 def search(
     q: str = Query(min_length=1, max_length=200),
     locale: Literal["ru", "en"] = "ru",

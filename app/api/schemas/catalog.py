@@ -113,7 +113,6 @@ class MediaDetail(BaseModel):
     component_ids: list[str] = Field(default_factory=list)
     review: ReviewInfo
 
-
     @computed_field
     @property
     def file_url_en(self) -> str | None:

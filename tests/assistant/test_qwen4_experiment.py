@@ -72,9 +72,7 @@ class ModelMatrixTests(unittest.IsolatedAsyncioTestCase):
                     "allow_fallbacks": False,
                 },
             )
-            self.assertEqual(
-                json.loads(data["messages"][1]["content"]), {"question": "Q?"}
-            )
+            self.assertEqual(json.loads(data["messages"][1]["content"]), {"question": "Q?"})
             return httpx.Response(
                 200,
                 json={
@@ -114,9 +112,7 @@ class ModelMatrixTests(unittest.IsolatedAsyncioTestCase):
             case = cases_for("legacy", path)[0]
         self.assertEqual(set(case), {"id", "locale", "question", "requested_mode"})
         self.assertEqual(request_key(case), request_key({**case, "id": "article/same"}))
-        self.assertNotEqual(
-            request_key(case), request_key({**case, "requested_mode": "article"})
-        )
+        self.assertNotEqual(request_key(case), request_key({**case, "requested_mode": "article"}))
 
     def test_paired_statistics_exclude_unmatched_attempts(self):
         self.assertEqual(
@@ -155,9 +151,7 @@ class ModelMatrixTests(unittest.IsolatedAsyncioTestCase):
         rubric_sha = checksum(EVAL / "astronomy_v1_rubric.json")
         question_sha = checksum(SUITES["astronomy"])
         self.assertNotEqual(rubric_sha, question_sha)
-        provenance = {
-            "questions": {suite: checksum(path) for suite, path in SUITES.items()}
-        }
+        provenance = {"questions": {suite: checksum(path) for suite, path in SUITES.items()}}
         rules, hashes = load_rules(provenance, None, rubric_sha, None)
         self.assertEqual(hashes["astronomy"], rubric_sha)
         self.assertEqual(hashes["astronomy"], ASTRONOMY_RUBRIC_SHA256)
@@ -174,12 +168,8 @@ class ModelMatrixTests(unittest.IsolatedAsyncioTestCase):
             }
         }
         self.assertFalse(passes(insufficient))
-        self.assertTrue(
-            passes({**insufficient, "checks": {**insufficient["checks"], "coverage": True}})
-        )
-        self.assertFalse(
-            passes({"checks": {"diagnostic_mode": True, "diagnostic_coverage": False}})
-        )
+        self.assertTrue(passes({**insufficient, "checks": {**insufficient["checks"], "coverage": True}}))
+        self.assertFalse(passes({"checks": {"diagnostic_mode": True, "diagnostic_coverage": False}}))
 
     def test_legacy_v1_requires_exact_frozen_inputs_and_holdout_rubric(self):
         good = HISTORICAL_V1
@@ -260,8 +250,20 @@ class ModelMatrixTests(unittest.IsolatedAsyncioTestCase):
             reused = reuse_astronomy(path, production, question_sha, base)
             self.assertEqual(reused, {key: snapshot})
             for broken in (
-                {**old, "configuration": {"production": {**production, "index_sha256": "x"}, "questions": {"astronomy": question_sha}}},
-                {**old, "configuration": {"production": {"mechanical_schema_version": SCHEMA_VERSION}, "questions": {"astronomy": question_sha}}},
+                {
+                    **old,
+                    "configuration": {
+                        "production": {**production, "index_sha256": "x"},
+                        "questions": {"astronomy": question_sha},
+                    },
+                },
+                {
+                    **old,
+                    "configuration": {
+                        "production": {"mechanical_schema_version": SCHEMA_VERSION},
+                        "questions": {"astronomy": question_sha},
+                    },
+                },
                 {**old, "configuration": {"production": production, "questions": {"astronomy": "other"}}},
                 {**old, "system": "different"},
                 {**old, "cases": [], "requests": {}},
@@ -313,9 +315,7 @@ class RetryTransportTests(unittest.IsolatedAsyncioTestCase):
                 200,
                 json={
                     "model": "qwen/qwen4-35b-a3b",
-                    "choices": [
-                        {"finish_reason": "stop", "message": {"content": '{"answer": 4}'}}
-                    ],
+                    "choices": [{"finish_reason": "stop", "message": {"content": '{"answer": 4}'}}],
                 },
             )
 

@@ -32,6 +32,7 @@ log = logging.getLogger("glossary.vector")
 @dataclass(frozen=True)
 class VectorIndex:
     """A verified FAISS index paired with its chunks and corpus identity."""
+
     generation: IndexGeneration
     index: faiss.IndexFlatIP
     mapping: list[dict[str, Any]]
@@ -55,7 +56,11 @@ class _VectorIndexBindings(Protocol):
     def reconstruct(self, key: int) -> NDArray[np.float32]: ...
 
     def search(
-        self, query: NDArray[np.float32], k: int, *, params: faiss.SearchParameters,
+        self,
+        query: NDArray[np.float32],
+        k: int,
+        *,
+        params: faiss.SearchParameters,
     ) -> tuple[NDArray[np.float32], NDArray[np.int64]]: ...
 
 
@@ -91,7 +96,11 @@ def load() -> VectorIndex | None:
         if _loaded is not None and _loaded.generation == generation:
             return _loaded
         failed = _failure
-        if failed is not None and failed[0] == generation and time.monotonic() - failed[1] < RETRY_AFTER_FAILURE:
+        if (
+            failed is not None
+            and failed[0] == generation
+            and time.monotonic() - failed[1] < RETRY_AFTER_FAILURE
+        ):
             raise ValueError(failed[2])
         try:
             candidate = _read_index(root, generation)
@@ -111,7 +120,9 @@ def _read_index(root: Path, generation: IndexGeneration) -> VectorIndex:
     index, mapping, chunks, manifest, _ = load_artifacts(root, require_current_encoding=True)
     if generation != _generation(root):
         raise ValueError("Index artifacts changed during loading")
-    return VectorIndex(generation, index, mapping, cast(dict[str, SearchChunk], chunks), manifest["corpus_sha256"])
+    return VectorIndex(
+        generation, index, mapping, cast(dict[str, SearchChunk], chunks), manifest["corpus_sha256"]
+    )
 
 
 class VectorReadiness:
@@ -140,7 +151,10 @@ class VectorReadiness:
         return self
 
     def __exit__(
-        self, exc_type: type[BaseException] | None, exc: BaseException | None, tb: TracebackType | None,
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
     ) -> None:
         """Close the readiness scope."""
         self.close()
@@ -169,7 +183,11 @@ class VectorReadiness:
         if cached is not None and cached.generation == generation:
             return cached
         failed = self._failure
-        if failed is not None and failed[0] == generation and time.monotonic() - failed[1] < RETRY_AFTER_FAILURE:
+        if (
+            failed is not None
+            and failed[0] == generation
+            and time.monotonic() - failed[1] < RETRY_AFTER_FAILURE
+        ):
             raise bge.SemanticUnavailable(failed[2])
         try:
             candidate = _read_index(root, generation)
@@ -227,7 +245,9 @@ class VectorReadiness:
 
 
 _default = VectorReadiness()
-_active: ContextVar[tuple[VectorReadiness, bge.Client] | None] = ContextVar("active_vector_runtime", default=None)
+_active: ContextVar[tuple[VectorReadiness, bge.Client] | None] = ContextVar(
+    "active_vector_runtime", default=None
+)
 
 
 @contextmanager
@@ -271,20 +291,33 @@ def compatible_index(corpus: str | None, *, allow_index_load: bool = True) -> Ve
 
 
 def search(
-    query: str, locale: str, limit: int = 20, min_score: float = -1.0,
-    *, timeout: float = bge.QUERY_TIMEOUT, corpus_sha: str | None = None, allow_index_load: bool = True,
+    query: str,
+    locale: str,
+    limit: int = 20,
+    min_score: float = -1.0,
+    *,
+    timeout: float = bge.QUERY_TIMEOUT,
+    corpus_sha: str | None = None,
+    allow_index_load: bool = True,
     encoder: bge.Client | None = None,
 ) -> list[dict[str, Any]]:
     """Embed a query and rank matching chunks within the requested locale."""
     loaded, query_vector = encode_query(
-        query, corpus_sha if corpus_sha is not None else storage.corpus_version(),
-        timeout=timeout, allow_index_load=allow_index_load, encoder=encoder,
+        query,
+        corpus_sha if corpus_sha is not None else storage.corpus_version(),
+        timeout=timeout,
+        allow_index_load=allow_index_load,
+        encoder=encoder,
     )
     return rank(loaded, query_vector, locale, limit, min_score)
 
 
 def encode_query(
-    query: str, corpus: str | None, *, timeout: float = bge.QUERY_TIMEOUT, allow_index_load: bool = True,
+    query: str,
+    corpus: str | None,
+    *,
+    timeout: float = bge.QUERY_TIMEOUT,
+    allow_index_load: bool = True,
     encoder: bge.Client | None = None,
 ) -> tuple[VectorIndex, NDArray[np.float32]]:
     """Return a query embedding and the same verified index generation."""
@@ -300,25 +333,46 @@ def encode_query(
 
 
 def rank(
-    loaded: VectorIndex, query_vector: NDArray[np.float32], locale: str, limit: int, threshold: float,
-    *, record_id: str | None = None,
+    loaded: VectorIndex,
+    query_vector: NDArray[np.float32],
+    locale: str,
+    limit: int,
+    threshold: float,
+    *,
+    record_id: str | None = None,
 ) -> list[dict[str, Any]]:
     """Score a query vector against chunks in the optional record scope."""
     return rank_chunks(
-        loaded.index, loaded.mapping, loaded.chunks, query_vector, locale, limit, threshold, record_id=record_id,
+        loaded.index,
+        loaded.mapping,
+        loaded.chunks,
+        query_vector,
+        locale,
+        limit,
+        threshold,
+        record_id=record_id,
     )
 
 
 def _searched(
-    flat: faiss.IndexFlatIP, query_vector: NDArray[np.float32], k: int, params: faiss.SearchParameters,
+    flat: faiss.IndexFlatIP,
+    query_vector: NDArray[np.float32],
+    k: int,
+    params: faiss.SearchParameters,
 ) -> tuple[NDArray[np.float32], NDArray[np.int64]]:
     return cast(_VectorIndexBindings, flat).search(query_vector, k, params=params)
 
 
 def rank_chunks(
-    index: faiss.IndexFlatIP, mapping: list[dict[str, Any]], chunks: dict[str, SearchChunk],
-    query_vector: NDArray[np.float32], locale: str, limit: int, threshold: float,
-    *, record_id: str | None = None,
+    index: faiss.IndexFlatIP,
+    mapping: list[dict[str, Any]],
+    chunks: dict[str, SearchChunk],
+    query_vector: NDArray[np.float32],
+    locale: str,
+    limit: int,
+    threshold: float,
+    *,
+    record_id: str | None = None,
 ) -> list[dict[str, Any]]:
     """Apply locale and article filters before the FAISS top K."""
     if limit <= 0 or index.ntotal == 0:
@@ -344,16 +398,18 @@ def rank_chunks(
         media_id, source_id = chunk.get("media_id"), chunk.get("source_record_id")
         if media_id and source_id:
             record_id, section_id = source_id, media_id
-        result.append({
-            "record_id": record_id,
-            "section_id": section_id,
-            "kind": chunk["kind"],
-            "title": chunk["title"],
-            "excerpt": chunk["text"][:400],
-            "chunk_id": chunk["id"],
-            "evidence_text": chunk["text"],
-            "url": chunk["url"],
-            "review_status": chunk["review_status"],
-            "score": float(score),
-        })
+        result.append(
+            {
+                "record_id": record_id,
+                "section_id": section_id,
+                "kind": chunk["kind"],
+                "title": chunk["title"],
+                "excerpt": chunk["text"][:400],
+                "chunk_id": chunk["id"],
+                "evidence_text": chunk["text"],
+                "url": chunk["url"],
+                "review_status": chunk["review_status"],
+                "score": float(score),
+            }
+        )
     return result

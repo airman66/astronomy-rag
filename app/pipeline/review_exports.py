@@ -36,7 +36,7 @@ def image_html(pdf: Any, data: Path, item: dict[str, Any]) -> str:
     caption = escape(item.get("caption_ru") or item.get("short_caption_ru") or item.get("alt_ru") or "")
     return (
         f'<p class="picture"><img src="{source}" alt="{alt}" width="{image_width:.1f}pt">'
-        f'<br><small>{caption}</small></p>'
+        f"<br><small>{caption}</small></p>"
     )
 
 
@@ -64,8 +64,8 @@ def export_record(
     body = [
         f"<h1>{escape(title)}</h1>",
         f"<p>{escape(attribution)}</p>",
-        f'<p><small>{web_link(source["pdf_url"], "Оригинал Astro4Edu")}'
-        f' · Статус перевода: {escape(record["review"]["status"])}</small></p>',
+        f"<p><small>{web_link(source['pdf_url'], 'Оригинал Astro4Edu')}"
+        f" · Статус перевода: {escape(record['review']['status'])}</small></p>",
     ]
     images = {item["id"]: item for item in record["media"]}
     image_cache: dict[tuple[str, str, str], str] = {}
@@ -99,12 +99,13 @@ def export_record(
             if key not in image_cache:
                 image_cache[key] = image_html(pdf, data, item)
             body.append(image_cache[key])
-        links = {
-            link["url"]: link.get("text_ru") or link["url"]
-            for link in section.get("links", [])
-        }
+        links = {link["url"]: link.get("text_ru") or link["url"] for link in section.get("links", [])}
         if links:
-            body.append("<p><small>" + " · ".join(web_link(url, label) for url, label in links.items()) + "</small></p>")
+            body.append(
+                "<p><small>"
+                + " · ".join(web_link(url, label) for url, label in links.items())
+                + "</small></p>"
+            )
     paper = pdf.paper_rect("a4")
     area = paper + (52, 48, -52, -48)
     outline: dict[str, list[Any]] = {}
@@ -116,6 +117,7 @@ def export_record(
     story = pdf.Story(html="".join(body), user_css=CSS, archive=archive)
     destination.mkdir(parents=True, exist_ok=True)
     path = destination / (record["id"].removeprefix("article:") + ".pdf")
+
     def page_layout(_index: int, _filled: str) -> Any:
         return (paper, area, None)
 

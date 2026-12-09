@@ -71,13 +71,17 @@ class LocalizationRegistrationTests(unittest.TestCase):
         self.assertEqual(entries[0]["record_ids"], ["term:1", "term:2"])
         self.assertIsNone(json.loads(self.record_one.read_text())["media"][0]["ru_path"])
         pending = json.loads((self.data / transactions.INTENT_FILE).read_text())
-        self.assertEqual([entry["record_id"] for entry in pending["entries"]], ["localization journal", "term:1", "term:2"])
+        self.assertEqual(
+            [entry["record_id"] for entry in pending["entries"]], ["localization journal", "term:1", "term:2"]
+        )
 
     def test_retry_completes_once_and_keeps_journal(self):
         with self.fail_before_links(), self.assertRaises(OSError):
             self.register()
         first = json.loads(self.journal.read_text())
-        self.assertEqual([item["media_id"] for item in json.loads(self.journal.read_text())["items"]], ["diagram:ABC"])
+        self.assertEqual(
+            [item["media_id"] for item in json.loads(self.journal.read_text())["items"]], ["diagram:ABC"]
+        )
         operation = pending_operation(self.data)
         self.assertEqual(self.register()["journal"], 1)
         for path in (self.record_one, self.record_two):

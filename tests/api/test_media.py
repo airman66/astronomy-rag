@@ -44,7 +44,6 @@ class SourceMediaTests(ApiCase):
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.content, self.image.read_bytes())
 
-
     def record_media_digest(self) -> str:
         path = self.root / "processed/terms/1.json"
         record = json.loads(path.read_text())

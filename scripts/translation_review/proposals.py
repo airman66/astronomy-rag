@@ -35,7 +35,8 @@ def verification_item(
 
 
 def latest_decisions(
-    rows: list[dict[str, Any]], versions: set[str],
+    rows: list[dict[str, Any]],
+    versions: set[str],
 ) -> dict[tuple[str, str], dict[str, Any]]:
     """Index decisions carrying a compatible version and an explicit proposal ID."""
     result: dict[tuple[str, str], dict[str, Any]] = {}
@@ -60,7 +61,8 @@ def independent(decision: dict[str, Any], review: dict[str, Any]) -> bool:
 
 
 def validate_verification(
-    results: object, expected: dict[str, str],
+    results: object,
+    expected: dict[str, str],
 ) -> dict[str, dict[str, Any]]:
     """Accept exactly one verified decision for every requested proposal."""
     decisions: dict[str, dict[str, Any]] = {}

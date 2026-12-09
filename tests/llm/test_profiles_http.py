@@ -33,13 +33,16 @@ class ProviderFixture(BaseHTTPRequestHandler):
                 }
             case "/anthropic_messages":
                 body = {
-                    "content": [{"type": "text", "text": ANSWER}], "stop_reason": "end_turn",
+                    "content": [{"type": "text", "text": ANSWER}],
+                    "stop_reason": "end_turn",
                     "usage": {"input_tokens": 2, "output_tokens": 3},
                 }
             case "/ollama_chat":
                 body = {
-                    "message": {"content": ANSWER}, "done_reason": "stop",
-                    "prompt_eval_count": 2, "eval_count": 3,
+                    "message": {"content": ANSWER},
+                    "done_reason": "stop",
+                    "prompt_eval_count": 2,
+                    "eval_count": 3,
                 }
             case "/openai_chat":
                 body = {
@@ -80,15 +83,22 @@ class ProviderProfilesHTTPTests(IsolatedAsyncioTestCase):
             ("openrouter", {"OPENROUTER_API_KEY": "fixture-key", "OPENROUTER_MODEL": "fixture"}),
             ("gigachat", {"GIGACHAT_API_KEY": "fixture-key", "GIGACHAT_MODEL": "fixture"}),
             ("ollama", {"OLLAMA_API_KEY": "fixture-key", "OLLAMA_API_TYPE": "ollama_chat"}),
-            ("custom", {
-                "CUSTOM_MODEL": "fixture", "CUSTOM_API_TYPE": "anthropic_messages",
-                "CUSTOM_ENDPOINT": self.base, "CUSTOM_AUTH_TYPE": "none",
-            }),
+            (
+                "custom",
+                {
+                    "CUSTOM_MODEL": "fixture",
+                    "CUSTOM_API_TYPE": "anthropic_messages",
+                    "CUSTOM_ENDPOINT": self.base,
+                    "CUSTOM_AUTH_TYPE": "none",
+                },
+            ),
         ):
             with self.subTest(provider=provider):
                 profile = profile_from_env({"ASSISTANT_PROVIDER": provider, **settings})
                 path = "gigachat" if provider == "gigachat" else profile.api_type
-                client = LLMClient(replace(profile, endpoint=f"{self.base}/{path}", oauth_url=f"{self.base}/oauth"))
+                client = LLMClient(
+                    replace(profile, endpoint=f"{self.base}/{path}", oauth_url=f"{self.base}/oauth")
+                )
                 try:
                     completion = await client.complete("Fixture system", {"question": "Fixture question"})
                 finally:

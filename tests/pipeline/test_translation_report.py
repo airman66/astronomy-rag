@@ -54,7 +54,10 @@ class TranslationAuditReportTests(unittest.TestCase):
     def test_manual_verdicts_match_reviewed_source_and_translation(self):
         manual = {
             (record_id, path)
-            for edits in (manual_media_edits(self.records, SETTINGS), manual_page_edits(self.records, SETTINGS))
+            for edits in (
+                manual_media_edits(self.records, SETTINGS),
+                manual_page_edits(self.records, SETTINGS),
+            )
             for record_id, path, _ in edits
         }
         reported = {

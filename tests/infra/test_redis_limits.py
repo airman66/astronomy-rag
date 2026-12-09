@@ -18,7 +18,9 @@ class RedisLimitContractTests(unittest.TestCase):
     def test_redis_connection_has_finite_timeouts(self):
         self.redis_factory.assert_called_once_with(
             "redis://localhost:6379/0",
-            decode_responses=True, socket_connect_timeout=2, socket_timeout=2,
+            decode_responses=True,
+            socket_connect_timeout=2,
+            socket_timeout=2,
         )
 
     def test_assistant_checks_identity_and_ip_in_one_eval(self):

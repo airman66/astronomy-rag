@@ -17,9 +17,16 @@ class ScopedTranslationCacheTests(unittest.TestCase):
         self.enterContext(patch.object(translate, "CACHE", self.cache))
         self.enterContext(patch.object(translate, "write_json"))
         self.sleeps: list[float] = []
-        self.enterContext(patch.object(translate, "TRANSLATION_SPEC", translate.TranslationSettings(
-            base_delay=0.0, max_delay=0.0,
-        )))
+        self.enterContext(
+            patch.object(
+                translate,
+                "TRANSLATION_SPEC",
+                translate.TranslationSettings(
+                    base_delay=0.0,
+                    max_delay=0.0,
+                ),
+            )
+        )
 
     def test_same_source_in_different_fields_is_translated_separately(self):
         calls: list[httpx.Request] = []
@@ -32,10 +39,24 @@ class ScopedTranslationCacheTests(unittest.TestCase):
             bodies.append(body)
             rows: list[dict[str, Any]] = json.loads(body["messages"][1]["content"])["items"]
             requests_seen.extend(rows)
-            return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps({
-                row["id"]: "Светило" if "stars" in row["context"] else "Звезда"
-                for row in rows
-            }, ensure_ascii=False)}}]})
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {
+                            "message": {
+                                "content": json.dumps(
+                                    {
+                                        row["id"]: "Светило" if "stars" in row["context"] else "Звезда"
+                                        for row in rows
+                                    },
+                                    ensure_ascii=False,
+                                )
+                            }
+                        }
+                    ]
+                },
+            )
 
         with httpx.Client(transport=httpx.MockTransport(handler)) as http:
             transport = LLMTransport(provider="deepseek", api_type="openai_chat", sync_client=http)

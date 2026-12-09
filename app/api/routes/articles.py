@@ -30,7 +30,9 @@ def articles(
     return ListResponse.model_validate({"items": items, "total": total, "page": page, "page_size": page_size})
 
 
-@router.get("/{article_id}", response_model=RecordDetail, responses={404: {"model": ErrorResponse}, **RATE_LIMITED})
+@router.get(
+    "/{article_id}", response_model=RecordDetail, responses={404: {"model": ErrorResponse}, **RATE_LIMITED}
+)
 def article_detail(article_id: str) -> RecordDetail | JSONResponse:
     """Return the article detail for the current articles operation."""
     record = storage.get_article(article_id)
