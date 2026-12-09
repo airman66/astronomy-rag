@@ -171,7 +171,7 @@ class VectorReadiness:
         if confirmation is None:
             return None
         checked, loaded = confirmation
-        if time.monotonic() - checked >= PROBE_INTERVAL + bge.QUERY_TIMEOUT:
+        if time.monotonic() - checked >= PROBE_INTERVAL + bge.query_timeout():
             return None
         return loaded if loaded.generation == _generation(self._root()) else None
 
@@ -301,7 +301,7 @@ def search(
     limit: int = 20,
     min_score: float = -1.0,
     *,
-    timeout: float = bge.QUERY_TIMEOUT,
+    timeout: float | None = None,
     corpus_sha: str | None = None,
     allow_index_load: bool = True,
     encoder: bge.Client | None = None,
@@ -321,7 +321,7 @@ def encode_query(
     query: str,
     corpus: str | None,
     *,
-    timeout: float = bge.QUERY_TIMEOUT,
+    timeout: float | None = None,
     allow_index_load: bool = True,
     encoder: bge.Client | None = None,
 ) -> tuple[VectorIndex, NDArray[np.float32]]:

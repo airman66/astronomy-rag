@@ -13,10 +13,17 @@ from numpy.typing import NDArray
 from app.catalog.embedding import ENCODING, RERANKER, RERANKER_REVISION
 from app.infra.metrics import count
 
-QUERY_TIMEOUT = float(os.getenv("EMBEDDING_TIMEOUT") or "15")
-RERANK_TIMEOUT = float(os.getenv("BGE_RERANK_TIMEOUT") or "8")
-RERANK_ENABLED = os.getenv("BGE_RERANK") == "1"
 POOL_SIZE = 8
+
+
+def query_timeout() -> float:
+    """Resolve the embedding deadline after the caller has loaded its environment."""
+    return float(os.getenv("EMBEDDING_TIMEOUT") or "15")
+
+
+def rerank_enabled() -> bool:
+    """Read whether this run has enabled the optional reranker."""
+    return os.getenv("BGE_RERANK") == "1"
 
 
 class SemanticUnavailable(ValueError):
@@ -132,7 +139,7 @@ def _number(value: object) -> float:
     return float(value)
 
 
-def encode(texts: list[str], *, timeout: float = QUERY_TIMEOUT) -> NDArray[np.float32]:
+def encode(texts: list[str], *, timeout: float | None = None) -> NDArray[np.float32]:
     """Encode texts through the process-wide client and validate the pinned contract."""
     return encode_with(None, texts, timeout=timeout)
 
@@ -141,12 +148,13 @@ def encode_with(
     encoder: Client | None,
     texts: list[str],
     *,
-    timeout: float = QUERY_TIMEOUT,
+    timeout: float | None = None,
 ) -> NDArray[np.float32]:
     """Encode texts through ``encoder`` or the process-wide client, validating the pinned contract."""
     started = time.perf_counter()
     count("astronomy_embedding_requests_total")
     try:
+        timeout = query_timeout() if timeout is None else timeout
         payload = (
             encoder.post("embeddings", {"texts": texts}, timeout)
             if encoder is not None
@@ -180,15 +188,16 @@ def rerank_with(
     passages: list[str],
 ) -> list[float] | None:
     """Score passages through ``encoder`` or the process-wide client, or return None if unavailable."""
-    if not RERANK_ENABLED or len(passages) < 2:
+    if not rerank_enabled() or len(passages) < 2:
         return None
     started = time.perf_counter()
     count("astronomy_rerank_requests_total")
     try:
+        timeout = float(os.getenv("BGE_RERANK_TIMEOUT") or "8")
         payload = (
-            encoder.post("rerank", {"query": query, "passages": passages}, RERANK_TIMEOUT)
+            encoder.post("rerank", {"query": query, "passages": passages}, timeout)
             if encoder is not None
-            else _post("rerank", {"query": query, "passages": passages}, RERANK_TIMEOUT)
+            else _post("rerank", {"query": query, "passages": passages}, timeout)
         )
         scores = [_number(score) for score in payload["scores"]]
         if (

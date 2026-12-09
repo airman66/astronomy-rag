@@ -113,7 +113,7 @@ def _scoped_rank(lexical: list[dict[str, Any]], semantic: list[dict[str, Any]]) 
 
 def rerank_candidates(query: str, hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Rescore the leading candidates when the optional reranker is enabled."""
-    if not bge.RERANK_ENABLED:
+    if not bge.rerank_enabled():
         return hits
     head = hits[:RERANK_POOL]
     passages = [f"{hit['title']}\n{hit.get('evidence_text') or hit['excerpt']}" for hit in head]

@@ -117,7 +117,7 @@ class ReadinessTests(ApiCase):
             self.assertEqual(self.client.get("/api/v1/search", params={"q": "звезда"}).status_code, 200)
             answer = self.client.post(ANSWER_PATH, json={"question": "Что такое звезда?", "locale": "ru"})
             self.assertEqual(answer.status_code, 200, answer.text)
-            clock.monotonic.return_value += vector.PROBE_INTERVAL + bge.QUERY_TIMEOUT
+            clock.monotonic.return_value += vector.PROBE_INTERVAL + bge.query_timeout()
             check_once(self.probe)
             self.assertEqual(self.client.get("/ready").status_code, 503)
             self.assertEqual(self.client.get("/api/v1/search", params={"q": "звезда"}).status_code, 503)

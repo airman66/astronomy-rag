@@ -5,11 +5,14 @@ import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 from unittest.mock import patch
 
-from app.catalog import bge
-from app.catalog.embedding import ENCODING
+from app.catalog import bge, search
+from app.catalog.embedding import ENCODING, RERANKER, RERANKER_REVISION
+from app.infra.config import load_env
 
 
 def unit_vector() -> list[float]:
@@ -120,4 +123,26 @@ class BgeClientTests(unittest.TestCase):
         self.assertEqual(PostHandler.requests, before + 1)
 
     def test_rerank_is_unavailable_by_default(self):
-        self.assertIsNone(bge.rerank("star", ["a", "b"]))
+        with patch.dict("os.environ", {}, clear=True):
+            self.assertIsNone(bge.rerank("star", ["a", "b"]))
+
+    def test_environment_loaded_after_import_controls_both_requests(self):
+        hits = [{"title": "a", "excerpt": "A"}, {"title": "b", "excerpt": "B"}]
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "eval.env"
+            path.write_text("EMBEDDING_TIMEOUT=42\nBGE_RERANK=1\nBGE_RERANK_TIMEOUT=60\n")
+            with (
+                patch.dict("os.environ", {}, clear=True),
+                patch.object(
+                    bge,
+                    "_post",
+                    side_effect=[
+                        {"encoding": ENCODING, "vectors": [unit_vector()]},
+                        {"model": RERANKER, "revision": RERANKER_REVISION, "scores": [0.1, 0.9]},
+                    ],
+                ) as post,
+            ):
+                load_env(path)
+                bge.encode(["star"])
+                self.assertEqual(search.rerank_candidates("star", hits), list(reversed(hits)))
+        self.assertEqual([call.args[2] for call in post.call_args_list], [42.0, 60.0])

@@ -78,7 +78,7 @@ class VectorContractTests(unittest.TestCase):
         ):
             result = vector.search("Что такое Солнце?", "ru", 2)
         self.assertEqual(result[0]["record_id"], "term:1")
-        post.assert_called_once_with("embeddings", {"texts": ["Что такое Солнце?"]}, bge.QUERY_TIMEOUT)
+        post.assert_called_once_with("embeddings", {"texts": ["Что такое Солнце?"]}, bge.query_timeout())
 
     def test_checked_generation_is_rejected_if_replaced_with_legacy_manifest(self):
         vector.load()

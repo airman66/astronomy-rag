@@ -5,34 +5,36 @@ after validation is its manifest entry switched to the new version. The previous
 file, and every published release that references it, stay untouched.
 """
 
-import fcntl
 import hashlib
 import json
 import os
 import re
-import shutil
 import subprocess
 import tempfile
-from collections.abc import Generator, Iterable
+from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, cast
 from uuid import uuid4
 
-from app.catalog.media import local_file
+from app.catalog.media import cover_file, cover_versions, local_file, previous_covers
 from app.infra.files import checksum
 from scripts.covers.manifest import (
     DATA,
     FILES,
     MANIFEST,
     REPORTS,
+    STAGING_DIRECTORY,
     Manifest,
+    check_cover,
+    has_staged_link,
     image_size,
     load_manifest,
+    manifest_lock,
     selection_input,
+    verify_cover,
     write_json,
 )
 from scripts.covers.sources import (
@@ -43,8 +45,6 @@ from scripts.covers.sources import (
     normalized,
 )
 from scripts.media.ocr import ocr_latin
-
-MANIFEST_LOCK = MANIFEST.with_name(f".{MANIFEST.name}.lock")
 
 REJECTED_MATCHES = {
     13,
@@ -165,12 +165,20 @@ def prepare_cover(source: str, number: int) -> PreparedCover:
         if latin:
             raise ValueError(f"latin_text:{latin}")
         content = converted.read_bytes()
+    return store_candidate(number, content, width, height)
+
+
+def store_candidate(number: int, content: bytes, width: int, height: int) -> PreparedCover:
+    """Keep candidate bytes outside the published file inventory until selection."""
     digest = hashlib.sha256(content).hexdigest()
-    target = versioned_cover_path(number, digest)
-    if not target.exists():
-        # A digest path is published once; a repeated import adds nothing.
-        write_once(target, content, digest)
-    verify_version(target, digest)
+    with manifest_lock(MANIFEST):
+        target = versioned_cover_path(number, digest)
+        if not target.exists():
+            target = FILES / STAGING_DIRECTORY / target.name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if not target.exists():
+                write_once(target, content, digest)
+        verify_version(target, digest)
     return PreparedCover(target, digest, len(content), width, height)
 
 
@@ -207,7 +215,7 @@ def cover_metadata(prepared: PreparedCover) -> dict[str, Any]:
     stamp = datetime.now(timezone.utc).isoformat()
     return {
         "status": "generated",
-        "path": _cover_recorded_path(prepared.path),
+        "path": _cover_recorded_path(FILES / prepared.path.name),
         "width": prepared.width,
         "height": prepared.height,
         "bytes": prepared.bytes,
@@ -229,24 +237,6 @@ def file_metadata(target: Path, width: int, height: int) -> dict[str, Any]:
     }
 
 
-def manifest_lock_path() -> Path:
-    """Return the lock file that serializes manifest publications."""
-    return MANIFEST_LOCK
-
-
-@contextmanager
-def manifest_lock() -> Generator[None]:
-    """Serialize manifest publications so two importers cannot interleave writes."""
-    path = manifest_lock_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        try:
-            yield
-        finally:
-            fcntl.flock(lock, fcntl.LOCK_UN)
-
-
 def publish_manifest(
     manifest: Manifest,
     *,
@@ -254,30 +244,71 @@ def publish_manifest(
     report: dict[str, Any] | None = None,
     report_path: Path | None = None,
 ) -> None:
-    """Validate covers, reject orphan versions, then write the manifest and its report."""
-    errors: list[str] = []
-    ready: set[Path] = set()
+    """Validate the merged covers before writing the manifest and its report."""
     planned = list(items)
-    for item in planned:
-        if not plan_cover_ready(item, DATA, ready=ready, errors=errors):
-            continue
-    require_referenced_versions(ready)
-    if errors:
-        raise ValueError(f"Unvalidated cover manifest: {errors[0]}")
-    current: dict[str, Any] | None = None
     target = dict(manifest)
-    with manifest_lock():
-        if MANIFEST.is_file():
-            current = cast(dict[str, Any], json.loads(MANIFEST.read_text(encoding="utf-8")))
-        if current is not None:
-            stamp_previous(current, manifest.get("updated_at"))
+    with manifest_lock(MANIFEST):
+        current = json_object(MANIFEST) if MANIFEST.is_file() else None
+        recover_staging((current or {}).get("items", []))
         target["items"] = merge_manifest_items(planned, current)
+        staged_files: dict[Path, Path] = {}
+        for item in target["items"]:
+            try:
+                if item["status"] in ("generated", "approved"):
+                    staged_file = validate_candidate(item)
+                    if staged_file is not None:
+                        staged, destination = staged_file
+                        staged_files[staged] = destination
+                for previous in previous_covers(item):
+                    verify_cover(DATA, previous, active=False)
+            except ValueError as exc:
+                raise ValueError(f"Unvalidated cover manifest: term {item['term_number']}: {exc}") from exc
         target["updated_at"] = datetime.now(timezone.utc).isoformat()
+        for staged, destination in staged_files.items():
+            if not destination.exists():
+                os.link(staged, destination)
         write_json(MANIFEST, target)
+        for staged in staged_files:
+            staged.unlink(missing_ok=True)
         if report is not None and report_path is not None:
             write_json(report_path, report)
     manifest["items"] = target["items"]
     manifest["updated_at"] = target["updated_at"]
+
+
+def recover_staging(items: list[dict[str, Any]]) -> None:
+    """Reconcile pending hard links with the last published manifest under its lock."""
+    published = {cover_file(DATA, version.get("path")) for item in items for version in cover_versions(item)}
+    for staged in (FILES / STAGING_DIRECTORY).glob("*.webp"):
+        destination = FILES / staged.name
+        if not has_staged_link(destination):
+            continue
+        if destination.resolve() in published:
+            staged.unlink()
+        else:
+            destination.unlink()
+
+
+def candidate_location(item: dict[str, Any]) -> tuple[Path, Path] | None:
+    """Locate a staged candidate for a canonical digest path."""
+    digest = item.get("sha256")
+    if not isinstance(digest, str) or re.fullmatch(r"[a-f0-9]{64}", digest) is None:
+        return None
+    destination = versioned_cover_path(int(item["term_number"]), digest)
+    if item.get("path") != _cover_recorded_path(destination):
+        return None
+    staged = FILES / STAGING_DIRECTORY / destination.name
+    return (staged, destination) if staged.is_file() else None
+
+
+def validate_candidate(item: dict[str, Any]) -> tuple[Path, Path] | None:
+    """Validate the selected file and return its staging path if still present."""
+    candidate = candidate_location(item)
+    if candidate is None or candidate[1].exists():
+        verify_cover(DATA, item, active=True)
+    else:
+        check_cover(candidate[0], item, active=True)
+    return candidate
 
 
 def merge_manifest_items(
@@ -293,32 +324,45 @@ def merge_manifest_items(
     if current is None:
         return [planned_by_number[number] for number in sorted(planned_by_number)]
     merged: list[dict[str, Any]] = []
-    seen: set[int] = set()
     for entry in current.get("items", []):
         number = int(entry["term_number"])
-        seen.add(number)
         replacement = planned_by_number.get(number)
         if replacement is None:
             merged.append(entry)
             continue
-        if replacement.get("sha256") == entry.get("sha256") or is_newer(replacement, entry):
-            merged.append(replacement)
+        if replacement["status"] in ("generated", "approved") and (
+            entry["status"] not in ("generated", "approved") or is_newer(replacement, entry)
+        ):
+            updated = {
+                **entry,
+                **{key: value for key, value in replacement.items() if key not in TERM_FIELDS},
+            }
+            retain_covers(updated, entry)
+            merged.append(updated)
         else:
             merged.append(entry)
-    merged.extend(item for number, item in sorted(planned_by_number.items()) if number not in seen)
     return merged
 
 
-def stamp_previous(current: dict[str, Any], published_at: object) -> None:
-    """Give entries without their own timestamp the manifest's publication time."""
-    if not isinstance(published_at, str):
-        return
-    for entry in current.get("items", []):
-        if not entry.get("generated_at") and not entry.get("replaced_at"):
-            entry["generated_at"] = published_at
+def retain_covers(updated: dict[str, Any], current: dict[str, Any]) -> None:
+    """Carry the previously published cover and its history into a replacement."""
+    history = list(previous_covers(current))
+    if current["status"] in ("generated", "approved"):
+        history.insert(0, {key: value for key, value in current.items() if key != "previous"})
+    seen = {updated["path"]}
+    retained: list[dict[str, Any]] = []
+    for version in history:
+        if version["path"] not in seen:
+            retained.append(version)
+            seen.add(version["path"])
+    if retained:
+        updated["previous"] = retained
+    else:
+        updated.pop("previous", None)
 
 
 STAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}")
+TERM_FIELDS = {"term_id", "term_number", "title_en", "title_ru", "categories"}
 
 
 def is_newer(planned: dict[str, Any], current: dict[str, Any]) -> bool:
@@ -326,10 +370,11 @@ def is_newer(planned: dict[str, Any], current: dict[str, Any]) -> bool:
     stamp = str(planned.get("generated_at") or planned.get("replaced_at") or "")
     known = str(current.get("generated_at") or current.get("replaced_at") or "")
     stamp_match, known_match = STAMP.match(stamp), STAMP.match(known)
-    if stamp_match and known_match:
-        return (stamp_match.group(), stamp) > (known_match.group(), known)
-    # Without comparable stamps the on-disk entry wins, so a stale run cannot roll it back.
-    return False
+    if stamp_match is None:
+        return False
+    if known_match is None:
+        return True
+    return (stamp_match.group(), stamp) > (known_match.group(), known)
 
 
 def verify_version(path: Path, digest: str) -> None:
@@ -338,83 +383,11 @@ def verify_version(path: Path, digest: str) -> None:
         raise ValueError(f"cover_version_mismatch:{path.name}")
 
 
-def plan_cover_ready(
-    item: dict[str, Any],
-    data_root: Path,
-    *,
-    ready: set[Path] | None = None,
-    errors: list[str] | None = None,
-) -> bool:
-    """Check that one planned entry points at a verified cover version."""
-    number = int(item["term_number"])
-    errors = [] if errors is None else errors
-    path = local_cover(data_root, item.get("path"))
-    if path is None:
-        errors.append(f"term {number}: file missing {item.get('path')}")
-        return False
-    if checksum(path) != item.get("sha256"):
-        errors.append(f"term {number}: checksum mismatch")
-        return False
-    _, width, height = image_size(path)
-    if (width, height) != (item.get("width"), item.get("height")):
-        errors.append(f"term {number}: size differs from manifest")
-        return False
-    if ready is not None:
-        ready.add(path.resolve())
-    return True
-
-
-def local_cover(data_root: Path, recorded: str | None) -> Path | None:
-    """Resolve a manifest cover path below ``media/illustrations`` only."""
-    if not recorded:
-        return None
-    allowed = (data_root / "media" / "illustrations").resolve()
-    candidate = Path(recorded)
-    if ".." in candidate.parts:
-        return None
-    options = [data_root / candidate]
-    if candidate.parts[:1] != ("data",):
-        options.append(data_root.parent / candidate)
-    for option in options:
-        resolved = option.resolve()
-        if resolved.is_relative_to(allowed) and resolved.is_file():
-            return resolved
-    return None
-
-
-def require_referenced_versions(ready: set[Path]) -> None:
-    """Refuse to forget a retired version that an active manifest entry still records."""
-    if not MANIFEST.is_file():
-        return
-    current: object = json.loads(MANIFEST.read_text(encoding="utf-8"))
-    if not isinstance(current, dict):
-        return
-    entries: object = cast(dict[str, Any], current).get("items")
-    if not isinstance(entries, list):
-        return
-    for entry in cast(list[Any], entries):
-        if not isinstance(entry, dict):
-            continue
-        fields = cast(dict[str, Any], entry)
-        previous = fields.get("previous")
-        if not isinstance(previous, dict):
-            continue
-        retired = local_cover(DATA, cast(dict[str, Any], previous).get("path"))
-        if retired is not None and retired.resolve() not in ready:
-            raise ValueError(f"previous cover version is no longer referenced: {retired.name}")
-
-
 def publish_cover(prepared: Path, target: Path) -> PreparedCover:
-    """Copy a staged cover under an immutable digest path; never touch the term file."""
+    """Stage an already converted cover for publication."""
     content = prepared.read_bytes()
-    digest = hashlib.sha256(content).hexdigest()
-    stored = versioned_cover_path(int(target.stem), digest)
-    stored.parent.mkdir(parents=True, exist_ok=True)
-    if not stored.exists():
-        write_once(stored, content, digest)
-    verify_version(stored, digest)
-    _, width, height = image_size(stored)
-    return PreparedCover(stored, digest, len(content), width, height)
+    _, width, height = image_size(prepared)
+    return store_candidate(int(target.stem), content, width, height)
 
 
 def import_one(item: dict[str, Any], candidate: dict[str, Any], *, curated: bool = False) -> tuple[int, str]:
@@ -429,7 +402,7 @@ def import_one(item: dict[str, Any], candidate: dict[str, Any], *, curated: bool
         not curated
         and item.get("source_type") == "wikimedia"
         and item.get("status") in ("generated", "approved")
-        and local_cover(DATA, item.get("path")) is not None
+        and cover_file(DATA, item.get("path")) is not None
     ):
         return number, "existing"
     try:
@@ -464,37 +437,9 @@ def import_one(item: dict[str, Any], candidate: dict[str, Any], *, curated: bool
         return number, str(exc)[:160]
 
 
-def retire_previous(entry: dict[str, Any], before: dict[str, Any] | None) -> None:
-    """Keep the replaced cover version recorded so a rollback can still read it."""
-    previous = dict(entry["previous"]) if isinstance(entry.get("previous"), dict) else None
-    if before and before.get("path") and before.get("sha256"):
-        current = {key: before.get(key) for key in ("path", "sha256", "bytes", "width", "height")}
-        if current.get("path") != entry.get("path") and (
-            previous is None or previous.get("path") != current.get("path")
-        ):
-            previous = {key: value for key, value in current.items() if value is not None}
-    if previous:
-        entry["previous"] = previous
-    else:
-        entry.pop("previous", None)
-
-
-def staged_manifest(
-    manifest: Manifest,
-    before: dict[int, dict[str, Any]],
-    changed: set[int],
-) -> None:
-    """Record retired versions before their manifest entry is switched."""
-    for item in manifest["items"]:
-        number = int(item["term_number"])
-        if number in changed:
-            retire_previous(item, before.get(number))
-
-
 def import_all(workers: int) -> None:
     """Import the all."""
     manifest = load_manifest()
-    before = {int(item["term_number"]): item for item in manifest["items"]}
     candidates = json.loads(selection_input(CACHE.name).read_text(encoding="utf-8"))["items"]
     pending: list[dict[str, Any]] = [
         item
@@ -518,11 +463,6 @@ def import_all(workers: int) -> None:
             if not (isinstance(value, dict) and cast(dict[str, Any], value).get("metadata"))
         ],
     }
-    staged_manifest(
-        manifest,
-        before,
-        {n for n, status in results if status == "imported"},
-    )
     publish_manifest(
         manifest,
         items=manifest["items"],
@@ -651,16 +591,18 @@ def import_related() -> None:
             continue
         recorded_source = donor.get("source")
         source = cast(dict[str, Any], recorded_source) if isinstance(recorded_source, dict) else {}
-        donor_path = DATA / str(donor.get("path") or "")
-        if not donor_path.is_file() or not source.get("file_page") or not source.get("license"):
+        if not source.get("file_page") or not source.get("license"):
             skipped.append(number)
             continue
-        FILES.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=FILES) as directory:
-            staged = Path(directory) / f"{number}.webp"
-            shutil.copyfile(donor_path, staged)
-            image_size(staged)
-            prepared = publish_cover(staged, FILES / f"{number}.webp")
+        with manifest_lock(MANIFEST):
+            candidate = candidate_location(donor)
+            donor_path = cover_file(DATA, donor.get("path")) or (candidate[0] if candidate else None)
+            if donor_path is None:
+                skipped.append(number)
+                continue
+            _, width, height = image_size(donor_path)
+            content = donor_path.read_bytes()
+        prepared = store_candidate(number, content, width, height)
         item.update(
             {
                 **cover_metadata(prepared),
@@ -691,7 +633,6 @@ def import_curated() -> None:
     """Import manually selected Commons files for ambiguous or missing matches."""
     mapping = json_object(selection_input("curated_wikimedia.json"))
     manifest = load_manifest()
-    before = {int(item["term_number"]): item for item in manifest["items"]}
     by_number = {int(item["term_number"]): item for item in manifest["items"]}
     results: list[tuple[int, str]] = []
     for raw_number, file_title in mapping.items():
@@ -716,6 +657,5 @@ def import_curated() -> None:
                 curated=True,
             )
         )
-    staged_manifest(manifest, before, {n for n, status in results if status == "imported"})
     publish_manifest(manifest, items=manifest["items"])
     print(json.dumps({"results": sorted(results)}, ensure_ascii=False))

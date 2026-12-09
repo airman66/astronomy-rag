@@ -7,12 +7,18 @@ python -m scripts.illustrations verify --complete # check that every term has a 
 from __future__ import annotations
 
 import argparse
+import fcntl
 import json
+import os
+import stat
 import struct
+from collections.abc import Generator
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, NotRequired, TypedDict
 
+from app.catalog.media import cover_file, previous_covers
 from app.infra.config import ROOT, data_directory
 from app.infra.files import checksum, existing_path
 from app.infra.files import write_json as write_json_atomic
@@ -24,6 +30,7 @@ MANIFEST = DIRECTORY / "manifest.json"
 SELECTION = DIRECTORY / "selection"
 REPORTS = DIRECTORY / "reports"
 FILES = DATA / "media" / "illustrations"
+STAGING_DIRECTORY = ".staged-covers"
 SCHEMA_VERSION = 1
 
 
@@ -63,6 +70,16 @@ def load_manifest(*, allow_missing: bool = False) -> Manifest:
     return manifest
 
 
+@contextmanager
+def manifest_lock(path: Path) -> Generator[None]:
+    """Serialize writers to the given cover manifest."""
+    lock_path = path.with_name(f".{path.name}.lock")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_path.open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
 def image_size(path: Path) -> tuple[str, int, int]:
     """Format and dimensions from the file header (PNG, JPEG, WebP) without extra libraries."""
     with path.open("rb") as source:
@@ -98,8 +115,46 @@ def image_size(path: Path) -> tuple[str, int, int]:
     raise ValueError("unsupported image format")
 
 
+def verify_cover(root: Path, cover: dict[str, Any], *, active: bool) -> Path:
+    """Check the file, digest and dimensions of a recorded cover version."""
+    path = cover_file(root, cover.get("path"))
+    if path is None:
+        raise ValueError(f"file missing {cover.get('path')}")
+    check_cover(path, cover, active=active)
+    return path
+
+
+def check_cover(path: Path, cover: dict[str, Any], *, active: bool) -> None:
+    """Validate a resolved cover, including one still awaiting publication."""
+    if checksum(path) != cover.get("sha256"):
+        raise ValueError(f"checksum mismatch for {cover['path']}")
+    width, height = cover.get("width"), cover.get("height")
+    if active or (width is not None and height is not None):
+        try:
+            _, actual_width, actual_height = image_size(path)
+        except struct.error as exc:
+            raise ValueError(f"invalid image header for {cover['path']}") from exc
+        if (actual_width, actual_height) != (width, height):
+            raise ValueError(f"size differs from manifest for {cover['path']}")
+
+
+def has_staged_link(path: Path, *, identity: os.stat_result | None = None) -> bool:
+    """Recognize a file installed by an interrupted manifest write."""
+    staged = path.parent / STAGING_DIRECTORY / path.name
+    try:
+        published = path.stat() if identity is None else identity
+        return os.path.samestat(published, staged.stat())
+    except FileNotFoundError:
+        return False
+
+
 def build_manifest() -> Manifest:
-    """Merge canonical records with prior manifest entries and write the result."""
+    """Merge canonical records with prior manifest entries under the publication lock."""
+    with manifest_lock(MANIFEST):
+        return _build_manifest()
+
+
+def _build_manifest() -> Manifest:
     manifest = load_manifest(allow_missing=True)
     existing: dict[int, dict[str, Any]] = {int(item["term_number"]): item for item in manifest["items"]}
     items: list[dict[str, Any]] = []
@@ -115,23 +170,24 @@ def build_manifest() -> Manifest:
         }
         item = existing.get(number, {})
         merged = {
+            "kind": "conceptual",
+            "alt_ru": "",
+            "alt_en": "",
+            "caption_ru": "",
+            "status": "pending",
+            "path": None,
+            "width": None,
+            "height": None,
+            "bytes": None,
+            "sha256": None,
+            "generator": "",
+            "source_type": None,
+            "source": None,
+            "generated_at": None,
+            "last_error": None,
+            "review": {"status": "unreviewed", "reviewer": None, "notes": None},
+            **item,
             **base,
-            "kind": item.get("kind", "conceptual"),
-            "alt_ru": item.get("alt_ru", ""),
-            "alt_en": item.get("alt_en", ""),
-            "caption_ru": item.get("caption_ru", ""),
-            "status": item.get("status", "pending"),
-            "path": item.get("path"),
-            "width": item.get("width"),
-            "height": item.get("height"),
-            "bytes": item.get("bytes"),
-            "sha256": item.get("sha256"),
-            "generator": item.get("generator", ""),
-            "source_type": item.get("source_type"),
-            "source": item.get("source"),
-            "generated_at": item.get("generated_at"),
-            "last_error": item.get("last_error"),
-            "review": item.get("review", {"status": "unreviewed", "reviewer": None, "notes": None}),
         }
         items.append(merged)
     manifest = empty_manifest()
@@ -143,8 +199,19 @@ def build_manifest() -> Manifest:
 
 
 def verify(complete: bool = False) -> int:
-    """Return the verify for the current manifest operation."""
-    manifest = load_manifest(allow_missing=True)
+    """Verify one snapshot, retrying if a publication changed its file inventory."""
+    while True:
+        manifest = load_manifest(allow_missing=True)
+        summary, problems, orphans = _verify(manifest, complete)
+        if not orphans or load_manifest(allow_missing=True) == manifest:
+            break
+    print(json.dumps({**summary, "problems": len(problems)}, ensure_ascii=False), flush=True)
+    for problem in problems[:40]:
+        print(" -", problem)
+    return 1 if problems else 0
+
+
+def _verify(manifest: Manifest, complete: bool) -> tuple[dict[str, Any], list[str], list[str]]:
     records = {int(p.stem) for p in TERMS.glob("*.json")}
     problems: list[str] = []
     if complete and not records:
@@ -160,20 +227,17 @@ def verify(complete: bool = False) -> int:
     referenced: set[Path] = set()
     for item in manifest["items"]:
         counts[item["status"]] = counts.get(item["status"], 0) + 1
+        number = item["term_number"]
+        try:
+            for previous in previous_covers(item):
+                referenced.add(verify_cover(DATA, previous, active=False))
+        except ValueError as exc:
+            problems.append(f"term {number}: previous cover: {exc}")
         if item["status"] in ("generated", "approved"):
-            path = DATA / (item.get("path") or "")
-            referenced.add(path.resolve())
-            if not path.is_file():
-                problems.append(f"term {item['term_number']}: file missing {item.get('path')}")
-                continue
-            if checksum(path) != item.get("sha256"):
-                problems.append(f"term {item['term_number']}: checksum mismatch")
             try:
-                _, width, height = image_size(path)
-                if (width, height) != (item.get("width"), item.get("height")):
-                    problems.append(f"term {item['term_number']}: size differs from manifest")
+                referenced.add(verify_cover(DATA, item, active=True))
             except ValueError as exc:
-                problems.append(f"term {item['term_number']}: {exc}")
+                problems.append(f"term {number}: {exc}")
             if not item.get("alt_ru"):
                 problems.append(f"term {item['term_number']}: missing alt_ru")
             if item.get("source_type") in ("wikimedia", "astro4edu", "related"):
@@ -188,23 +252,25 @@ def verify(complete: bool = False) -> int:
                     problems.append(f"term {item['term_number']}: missing source attribution")
         elif complete:
             problems.append(f"term {item['term_number']}: no cover")
-    orphans = (
-        [p.name for p in FILES.glob("*") if p.is_file() and p.resolve() not in referenced]
-        if FILES.exists()
-        else []
-    )
+    orphans = _orphaned_covers(referenced)
     if orphans:
         problems.append(f"files without manifest entry: {orphans[:10]}")
-    print(
-        json.dumps(
-            {"terms": len(numbers), "records": len(records), "statuses": counts, "problems": len(problems)},
-            ensure_ascii=False,
-        ),
-        flush=True,
-    )
-    for problem in problems[:40]:
-        print(" -", problem)
-    return 1 if problems else 0
+    return {"terms": len(numbers), "records": len(records), "statuses": counts}, problems, orphans
+
+
+def _orphaned_covers(referenced: set[Path]) -> list[str]:
+    result: list[str] = []
+    for path in FILES.glob("*"):
+        if path.resolve() in referenced:
+            continue
+        try:
+            identity = path.stat()
+        except FileNotFoundError:
+            continue
+        # Compare the inode we observed even if recovery has since unlinked the path.
+        if stat.S_ISREG(identity.st_mode) and not has_staged_link(path, identity=identity):
+            result.append(path.name)
+    return result
 
 
 def main() -> int:

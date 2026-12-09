@@ -171,7 +171,7 @@ async def _freeze(out: Path, holdout: Path | None, previous: Path | None, concur
         "encoder": ENCODING["model"],
         "encoder_revision": ENCODING["revision"],
         "encoder_dimension": ENCODING["dimension"],
-        "rerank_enabled": bge.RERANK_ENABLED,
+        "rerank_enabled": bge.rerank_enabled(),
     }
     provenance = {
         "production": production,

@@ -1,15 +1,34 @@
 """Resolve paths recorded in raw media metadata and illustration manifests."""
 
 import json
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from app.catalog.corpus import record_files
 from app.infra.files import checksum
+from app.infra.json_types import object_mapping
 
 IMAGE_SUFFIXES = frozenset((".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg"))
 REVIEW_SOURCE_PDFS = Path("raw/reviews")
 REVIEW_TRANSLATED_PDFS = Path("media/ru/review-pdf")
+
+
+def previous_covers(item: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    """Read the retained cover versions, including an older single-version entry."""
+    previous: object = item.get("previous")
+    if previous is None:
+        return
+    entries = cast(list[object], previous) if isinstance(previous, list) else [previous]
+    for entry in entries:
+        yield object_mapping(entry)
+
+
+def cover_versions(item: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    """Yield every file referenced by a cover entry."""
+    if item["status"] in ("generated", "approved"):
+        yield item
+    yield from previous_covers(item)
 
 
 def local_file(data_root: Path, filename: str | None) -> Path | None:
@@ -35,6 +54,14 @@ def local_file(data_root: Path, filename: str | None) -> Path | None:
         if relocated.is_relative_to(root) and relocated.is_file():
             return relocated
     return None
+
+
+def cover_file(root: Path, filename: str | None) -> Path | None:
+    """Resolve a cover below the illustration directory."""
+    path = local_file(root, filename)
+    return (
+        path if path is not None and path.is_relative_to((root / "media/illustrations").resolve()) else None
+    )
 
 
 def review_pdf(root: Path, record: dict[str, Any], locale: str) -> Path | None:

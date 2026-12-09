@@ -12,6 +12,7 @@ from typing import Any, cast
 from app.catalog import release as release_store
 from app.catalog import storage
 from app.catalog.index import INDEX_FILES
+from app.catalog.media import cover_file, cover_versions
 from app.catalog.release import RELEASE_MANIFEST
 from app.infra.config import data_directory
 from app.infra.files import checksum, write_json
@@ -40,14 +41,11 @@ def publish(source: Path, releases: Path) -> Path:
         raise ValueError("Release pointer must be a symlink")
     with tempfile.TemporaryDirectory(prefix=".build-", dir=releases) as directory:
         stage = Path(directory) / "release"
-        for relative in ("processed/terms", "processed/articles", "media", "raw/reviews"):
+        for relative in ("processed/terms", "processed/articles", "raw/reviews"):
             original = source / relative
             if original.is_dir():
                 shutil.copytree(original, stage / relative)
-        illustrations = source / "illustrations" / "manifest.json"
-        if illustrations.is_file():
-            (stage / "illustrations").mkdir()
-            shutil.copy2(illustrations, stage / "illustrations" / illustrations.name)
+        copy_media(source, stage)
         (stage / "index").mkdir()
         for name in INDEX_FILES:
             shutil.copy2(source / "index" / name, stage / "index" / name)
@@ -75,6 +73,32 @@ def publish(source: Path, releases: Path) -> Path:
         finally:
             link.unlink(missing_ok=True)
     return release
+
+
+def copy_media(source: Path, stage: Path) -> None:
+    """Copy the media and only the covers referenced by one manifest snapshot."""
+    relative = Path("illustrations/manifest.json")
+    manifest = source / relative
+    media = source / "media"
+    if media.is_dir():
+
+        def exclude_covers(directory: str, _entries: list[str]) -> set[str]:
+            return {"illustrations"} if Path(directory) == media else set()
+
+        shutil.copytree(media, stage / "media", ignore=exclude_covers)
+    if not manifest.is_file():
+        return
+    snapshot = manifest.read_bytes()
+    (stage / relative).parent.mkdir(parents=True, exist_ok=True)
+    (stage / relative).write_bytes(snapshot)
+    for item in json.loads(snapshot).get("items", []):
+        for version in cover_versions(item):
+            path = cover_file(source, version.get("path"))
+            if path is None:
+                raise ValueError(f"Published cover for term {item['term_number']} is missing")
+            destination = stage / path.relative_to(source.resolve())
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(path, destination)
 
 
 def main() -> None:

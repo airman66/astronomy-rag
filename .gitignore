@@ -23,3 +23,4 @@ data/releases/
 .canonical-intent.json
 
 .manifest.json.lock
+.staged-covers/

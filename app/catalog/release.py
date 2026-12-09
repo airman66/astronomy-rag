@@ -10,7 +10,7 @@ from typing import Any
 from app.catalog import storage
 from app.catalog.corpus import corpus_digest
 from app.catalog.index import ARTIFACT_HASH_FIELDS, INDEX_FILES, check_chunk_manifest, read_manifest
-from app.catalog.media import inspect_media_files, local_file, review_pdf
+from app.catalog.media import cover_file, cover_versions, inspect_media_files, review_pdf
 from app.infra.files import checksum
 
 RELEASE_MANIFEST = "release-manifest.json"
@@ -25,12 +25,12 @@ def _illustrations_digest(root: Path) -> str | None:
         return None
 
     for item in json.loads(content).get("items", []):
-        if item["status"] in ("generated", "approved"):
-            path = local_file(root, item.get("path"))
+        for cover in cover_versions(item):
+            path = cover_file(root, cover.get("path"))
             number = item["term_number"]
             if path is None:
                 raise ValueError(f"Published cover for term {number} is missing")
-            if checksum(path) != item.get("sha256"):
+            if checksum(path) != cover.get("sha256"):
                 raise ValueError(f"Published cover for term {number} has a checksum mismatch")
     return hashlib.sha256(content).hexdigest()
 
