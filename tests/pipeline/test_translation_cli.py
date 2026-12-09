@@ -5,6 +5,7 @@ import subprocess
 import sys
 import threading
 import unittest
+from copy import deepcopy
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -110,3 +111,41 @@ class TranslationCliTests(unittest.TestCase):
         self.assertEqual(path.read_bytes(), before)
         self.assertFalse(self.data.exists())
         self.assertEqual(self.requests, [])
+
+    def test_resumes_pending_record_before_planning_batches(self):
+        term = make_term(1, "Star", "", "A star.", "")
+        write_term(self.data, term)
+        recovered = deepcopy(term)
+        recovered["locales"]["ru"]["title"] = "Ручной перевод"
+        intent = self.data / ".canonical-intent.json"
+        intent.write_text(
+            json.dumps(
+                {
+                    "version": 1,
+                    "id": "interrupted",
+                    "entries": [
+                        {
+                            "path": "processed/terms/1.json",
+                            "record_id": "term:1",
+                            "old": term,
+                            "new": recovered,
+                            "indent": 2,
+                        }
+                    ],
+                }
+            )
+        )
+
+        result = self.translate()
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(intent.exists())
+        updated = json.loads((self.data / "processed/terms/1.json").read_text())
+        self.assertEqual(updated["locales"]["ru"]["title"], "Ручной перевод")
+        self.assertEqual(updated["sections"][0]["body_ru"], "Светило.")
+        requested = [
+            item["text"]
+            for request in self.requests
+            for item in json.loads(request["messages"][1]["content"])["items"]
+        ]
+        self.assertEqual(requested, ["A star.", "A star."])

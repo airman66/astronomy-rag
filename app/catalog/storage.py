@@ -23,10 +23,8 @@ from app.catalog import builder, corpus, reader
 from app.catalog.corpus import CatalogueCandidate, CatalogueRow, Record
 from app.catalog.reader import SCHEMA_VERSION
 from app.corpus.records import IllustrationView
+from app.infra.config import release_directory
 
-DATA = Path(os.getenv("DATA_DIR", "data"))
-DB = Path(os.getenv("CATALOG_DB_PATH") or DATA / "glossary.db")
-READ_ONLY = os.getenv("CATALOG_READ_ONLY") == "1"
 RECHECK_SECONDS = 30.0
 _checked: dict[str, float] = {}
 log = logging.getLogger("glossary.storage")
@@ -58,6 +56,10 @@ class CatalogueConfig:
         )
 
 
+_initial_catalogue = CatalogueConfig.from_environment(release_directory(strict=False))
+DATA = _initial_catalogue.data
+DB = _initial_catalogue.database
+READ_ONLY = _initial_catalogue.read_only
 _catalogue_config: ContextVar[CatalogueConfig | None] = ContextVar("catalogue_config", default=None)
 
 
@@ -68,7 +70,7 @@ def bound_catalogue() -> CatalogueConfig | None:
 
 def catalogue() -> CatalogueConfig:
     """Return the active catalogue configuration, falling back to the local workspace."""
-    return bound_catalogue() or CatalogueConfig(DATA, DB, READ_ONLY)
+    return bound_catalogue() or CatalogueConfig(DATA, DB, READ_ONLY, _initial_catalogue.release)
 
 
 @contextmanager
@@ -254,10 +256,6 @@ def categories(locale: str) -> list[dict[str, Any]]:
         return current.categories(locale)
 
 
-def _expression(query: str, locale: str) -> str | None:
-    return corpus.expression(query, locale)
-
-
 def lexical_search(
     query: str, locale: str, limit: int, *, record_id: str | None = None
 ) -> list[CatalogueCandidate]:
@@ -275,10 +273,9 @@ def lexical_search_snapshot(
     include_exact: bool = False,
 ) -> tuple[list[CatalogueCandidate], str | None]:
     """Read the lexical hits and their corpus version in one SQLite snapshot."""
-    expression = _expression(query, locale)
     with snapshot() as current:
         version = current.corpus
-        matches = current.lexical(query, locale, limit, record_id=record_id) if expression else []
+        matches = current.lexical(query, locale, limit, record_id=record_id)
         if include_exact:
             matches = [*current.exact_terms(query, locale), *matches]
     return matches, version

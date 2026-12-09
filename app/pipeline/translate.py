@@ -2,10 +2,9 @@
 
 Every record is edited in a copy: missing RU containers are created, cached
 translations and model answers are applied, the copy is validated, and only a
-valid copy is planned for a canonical commit. The HTTP calls happen outside the
-commit lock; the lock is taken once for the planned writes and re-checks that
-the records did not change meanwhile, so an interrupted or conflicting batch
-leaves the bytes on disk untouched.
+valid copy is planned for a canonical commit. The command recovers pending
+writes before taking its first snapshot. HTTP calls happen outside the lock,
+and each batch re-checks its snapshots before writing.
 
 The LLM layer is :mod:`app.llm`: a profile selects the endpoint, and this
 module owns the translation prompt, budget, JSON contract and retry policy.
@@ -42,7 +41,7 @@ from app.llm.profiles import (
 )
 from app.llm.transport import LLMTransport
 from app.llm.wire import build_transport as build_profile_transport
-from app.pipeline.transactions import Replacement, canonical_commit
+from app.pipeline.transactions import CanonicalCommit, Replacement, canonical_commit
 from app.pipeline.translation_fields import (
     apply_translation,
     ensure_field,
@@ -442,27 +441,28 @@ def _translate_records(
     client: LLMClient,
 ) -> None:
     total = [0, 0, 0]
-    paths = _record_paths(directory, args.glob)
     runs: dict[Path, TranslationRun] = {}
     pending: dict[tuple[str, str], list[Path]] = {}
     cache_hits: list[TranslationRun] = []
-    for path in paths:
-        try:
-            run = TranslationRun(path, json.loads(path.read_text()))
-            if run.reviewed:
-                continue
-            hits = run.apply_cached(cache)
-            runs[path] = run
-            total[0] += hits
-            cache_hits.append(run)
-            for pair in run.targets:
-                if translation_cache_key(*pair) not in cache:
-                    pending.setdefault(pair, []).append(path)
-        except Exception as exc:
-            total[2] += 1
-            print(f"{path.name}: {exc}", flush=True)
-    # Cache-assisted updates are published before any network call.
-    _commit(cache_hits, write_root, total)
+    with canonical_commit(write_root) as transaction:
+        paths = _record_paths(directory, args.glob)
+        for path in paths:
+            try:
+                run = TranslationRun(path, json.loads(path.read_text()))
+                if run.reviewed:
+                    continue
+                hits = run.apply_cached(cache)
+                runs[path] = run
+                total[0] += hits
+                cache_hits.append(run)
+                for pair in run.targets:
+                    if translation_cache_key(*pair) not in cache:
+                        pending.setdefault(pair, []).append(path)
+            except Exception as exc:
+                total[2] += 1
+                print(f"{path.name}: {exc}", flush=True)
+        # Cache-assisted updates are published before any network call.
+        _commit(cache_hits, transaction, total)
     packages: list[list[tuple[str, str]]] = []
     size = 0
     for pair in pending:
@@ -512,7 +512,8 @@ def _translate_records(
                     run.apply({pair: result[str(index)]})
                     touched[path] = run
                     total[0] += 1
-            _commit(list(touched.values()), write_root, total)
+            with canonical_commit(write_root) as transaction:
+                _commit(list(touched.values()), transaction, total)
             print(f"packages={completed}/{len(packages)} translated={total[0]} errors={total[2]}", flush=True)
     for path in paths:
         run = runs.get(path)
@@ -534,7 +535,7 @@ def _translate_records(
         raise SystemExit(1)
 
 
-def _commit(changed: list[TranslationRun], write_root: Path, total: list[int]) -> None:
+def _commit(changed: list[TranslationRun], transaction: CanonicalCommit, total: list[int]) -> None:
     """Commit valid records and retain the saved snapshots for subsequent packages."""
     replacements: list[Replacement] = []
     saved: list[TranslationRun] = []
@@ -549,10 +550,7 @@ def _commit(changed: list[TranslationRun], write_root: Path, total: list[int]) -
         if replacement is not None:
             replacements.append(replacement)
             saved.append(run)
-    if not replacements:
-        return
-    with canonical_commit(write_root) as commit:
-        commit.write(replacements)
+    transaction.write(replacements)
     for run in saved:
         run.original = copy.deepcopy(run.record)
 

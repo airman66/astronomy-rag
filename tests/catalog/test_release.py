@@ -2,6 +2,8 @@ import json
 import os
 import shutil
 import sqlite3
+import subprocess
+import sys
 from contextlib import closing
 from pathlib import Path
 from unittest import TestCase
@@ -25,6 +27,41 @@ class ReleaseTests(TestCase):
 
     def bind_index_to_corpus(self):
         bind_vector_index(self.source, corpus_digest(self.source))
+
+    def test_cli_keeps_sqlite_and_faiss_in_same_pinned_release(self):
+        release = publish(self.source, self.target)
+        current = self.target / "current"
+        working = temporary_dir(self)
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                """
+from pathlib import Path
+from app.catalog import storage, vector
+import os
+
+current = Path(os.environ["DATA_RELEASE"])
+current.unlink()
+current.symlink_to("another-release")
+assert storage.catalogue().read_only
+assert storage.get_term(1)["id"] == "term:1"
+assert vector.load().corpus == storage.corpus_version()
+""",
+            ],
+            env={
+                **os.environ,
+                "DATA_RELEASE": str(current),
+                "DATA_DIR": str(working),
+                "CATALOG_DB_PATH": str(working / "glossary.db"),
+            },
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue((release / "glossary.db").is_file())
+        self.assertFalse((working / "glossary.db").exists())
 
     def test_changed_corpus_does_not_replace_a_valid_release(self):
         first = publish(self.source, self.target)

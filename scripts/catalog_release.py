@@ -19,8 +19,13 @@ from app.infra.files import checksum, write_json
 
 def prepare_catalog() -> None:
     """Ensure the working glossary database exists and is current for a release."""
-    storage.DB.parent.mkdir(parents=True, exist_ok=True)
-    with storage.DB.with_name(f".{storage.DB.name}.lock").open("a") as lock:
+    config = storage.catalogue()
+    if config.read_only:
+        storage.ensure_database(force_check=True, allow_stale=False)
+        return
+    database = config.database
+    database.parent.mkdir(parents=True, exist_ok=True)
+    with database.with_name(f".{database.name}.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         storage.ensure_database(force_check=True, allow_stale=False)
 

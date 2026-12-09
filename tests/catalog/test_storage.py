@@ -2,13 +2,43 @@ import json
 import os
 import sqlite3
 import unittest
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
+from threading import Barrier, get_ident
 from unittest.mock import patch
 
 from app.catalog import storage
+from app.catalog.corpus import stemmer_for
 from scripts.catalog_release import prepare_catalog
 from tests.support.catalog import make_term, use_catalog, write_term
+
+
+class CatalogStemmingTests(unittest.TestCase):
+    def test_snowball_engine_is_local_to_each_worker(self):
+        started = Barrier(2)
+
+        class WorkerStemmer:
+            def __init__(self, _algorithm):
+                self.owner = get_ident()
+
+            def stemWord(self, word):
+                if get_ident() != self.owner:
+                    raise AssertionError("Snowball engine was shared across threads")
+                return word
+
+        def stem_in_worker(stem: Callable[[str], str], word: str) -> str:
+            started.wait(timeout=5)
+            return stem(word)
+
+        stemmer_for.cache_clear()
+        self.addCleanup(stemmer_for.cache_clear)
+        with patch("snowballstemmer.stemmer", WorkerStemmer), ThreadPoolExecutor(max_workers=2) as pool:
+            stem = stemmer_for("en")
+            assert stem is not None
+            results = [pool.submit(stem_in_worker, stem, word) for word in ("star", "nebula")]
+            self.assertEqual([result.result() for result in results], ["star", "nebula"])
 
 
 class CatalogRebuildTests(unittest.TestCase):

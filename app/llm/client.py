@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import threading
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -164,6 +165,7 @@ class LLMClient:
         self._provider: WireProvider | None = None
         self._error: str | None = None
         self._spec: CallSpec | None = None
+        self._prepare_lock = threading.Lock()
 
     @classmethod
     def from_defaults(
@@ -191,19 +193,18 @@ class LLMClient:
 
     def prepare(self) -> None:
         """Resolve the profile and transport once; record configuration errors."""
-        if self._provider is not None or self._error is not None:
-            return
-        try:
-            profile = self._profile or profile_from_env()
-            transport = self._transport
-            if transport is None:
-                transport = build_transport(profile)
-        except (ProviderSettingsError, LLMConfigurationError, LLMNotConfigured) as exc:
-            self._error = str(exc)
-            return
-        self._profile = profile
-        self._transport = transport
-        self._provider = WireProvider(profile, transport)
+        with self._prepare_lock:
+            if self._provider is not None or self._error is not None:
+                return
+            try:
+                profile = self._profile or profile_from_env()
+                transport = self._transport if self._transport is not None else build_transport(profile)
+            except (ProviderSettingsError, LLMConfigurationError, LLMNotConfigured) as exc:
+                self._error = str(exc)
+                return
+            self._profile = profile
+            self._transport = transport
+            self._provider = WireProvider(profile, transport)
 
     def validate(self) -> LLMProfile:
         """Return the resolved profile or raise :class:`LLMNotConfigured`."""
@@ -223,23 +224,23 @@ class LLMClient:
         The scenario's model, budget and protocol fields apply to both call
         styles; the endpoint, protocol and authentication stay the profile's.
         """
-        profile = spec_profile(self.validate(), spec)
-        transport = self._transport
-        assert transport is not None
+        provider = self._provider_or_raise()
+        profile = spec_profile(provider.profile, spec)
         scene = LLMClient(
             profile,
-            transport=transport,
+            transport=provider.transport,
             read_timeout=self._read_timeout,
             sleep=self._sleep,
             async_sleep=self._async_sleep,
         )
         scene._spec = spec
-        scene._provider = WireProvider(profile, transport)
+        scene._provider = provider.with_profile(profile)
         return scene
 
     async def aclose(self) -> None:
-        """Close the transport pooled here; an injected one belongs to its caller."""
+        """Close the HTTP pools owned by the transport."""
         if self._transport is not None:
+            self._transport.close_sync_clients()
             await self._transport.aclose()
 
     async def complete(
@@ -362,10 +363,7 @@ class LLMClient:
         return self._provider
 
     def _sync_provider_or_raise(self) -> SyncWireProvider:
-        profile = self.validate()
-        if isinstance(self._provider, SyncWireProvider):
-            return self._provider
-        return SyncWireProvider(profile, transport=self._transport)
+        return self._provider_or_raise().as_sync()
 
     async def _complete_once(
         self,

@@ -8,7 +8,6 @@ Scenarios build on it and keep their own prompts, budgets and retry policies.
 from __future__ import annotations
 
 import asyncio
-import threading
 from collections.abc import Callable, Coroutine
 from typing import Any
 
@@ -93,7 +92,9 @@ def _decode(
     return result
 
 
-def _oauth_client(profile: LLMProfile, transport: LLMTransport) -> GigaChatOAuth:
+def _oauth_client(profile: LLMProfile, transport: LLMTransport) -> GigaChatOAuth | None:
+    if not profile.oauth_key:
+        return None
     if not profile.oauth_url and not profile.oauth_scope:
         return GigaChatOAuth(transport, profile.oauth_key)
     return GigaChatOAuth(
@@ -104,7 +105,11 @@ def _oauth_client(profile: LLMProfile, transport: LLMTransport) -> GigaChatOAuth
     )
 
 
-def _oauth_failure(exc: BaseException) -> LLMUnavailable:
+def _oauth_settings(profile: LLMProfile) -> tuple[str, str, str]:
+    return profile.oauth_key, profile.oauth_url, profile.oauth_scope
+
+
+def _oauth_failure(exc: Exception) -> LLMUnavailable:
     if isinstance(exc, httpx.HTTPStatusError):
         try:
             raise_status(exc.response, usage=body_usage(exc.response))
@@ -118,16 +123,22 @@ def _oauth_failure(exc: BaseException) -> LLMUnavailable:
 class WireProvider(LLMProvider):
     """One HTTP protocol adapter: payload, authorization, status and decoding."""
 
-    def __init__(self, profile: LLMProfile, transport: LLMTransport) -> None:
+    def __init__(
+        self, profile: LLMProfile, transport: LLMTransport, *, oauth: GigaChatOAuth | None = None
+    ) -> None:
         """Initialize the wire provider with its configured dependencies."""
         self.profile = profile
         self.transport = transport
-        self._oauth: GigaChatOAuth | None = None
-        self._oauth_lock = threading.Lock()
+        self._oauth = oauth if oauth is not None else _oauth_client(profile, transport)
 
     def with_profile(self, profile: LLMProfile) -> WireProvider:
         """The same transport bound to another profile (used for scenario overrides)."""
-        return WireProvider(profile, self.transport)
+        oauth = self._oauth if _oauth_settings(self.profile) == _oauth_settings(profile) else None
+        return WireProvider(profile, self.transport, oauth=oauth)
+
+    def as_sync(self) -> SyncWireProvider:
+        """Use the same profile and OAuth cache over the synchronous HTTP pool."""
+        return SyncWireProvider(self.profile, transport=self.transport, oauth=self._oauth)
 
     async def complete(
         self,
@@ -147,18 +158,12 @@ class WireProvider(LLMProvider):
             raise LLMUnavailable(f"LLM request failed: {exc.error_class}") from None
         return _decode(self.profile, response)
 
-    def _oauth_client(self) -> GigaChatOAuth:
-        with self._oauth_lock:
-            if self._oauth is None:
-                self._oauth = _oauth_client(self.profile, self.transport)
-            return self._oauth
-
     async def _headers(self, headers: dict[str, str]) -> dict[str, str]:
-        if not self.profile.oauth_key:
+        if self._oauth is None:
             return headers
         try:
-            token = await self._oauth_client().access_token()
-        except BaseException as exc:  # mapped below; never echoes the response body
+            token = await self._oauth.access_token()
+        except Exception as exc:  # Preserve deadline and task cancellation.
             raise _oauth_failure(exc) from None
         headers["Authorization"] = f"Bearer {token}"
         return headers
@@ -169,7 +174,7 @@ class SyncWireProvider:
 
     The request body comes from the same payload builder and the response goes
     through the same decoder, so both call styles share one protocol contract.
-    A profile without OAuth needs no event loop at all.
+    Authentication and completion use the synchronous transport.
     """
 
     def __init__(
@@ -177,17 +182,18 @@ class SyncWireProvider:
         profile: LLMProfile,
         *,
         transport: LLMTransport | None = None,
+        oauth: GigaChatOAuth | None = None,
     ) -> None:
         """Initialize the sync wire provider with its configured dependencies."""
         self.profile = profile
         self.transport = transport if transport is not None else build_transport(profile)
         self._owns_transport = transport is None
-        self._oauth: GigaChatOAuth | None = None
-        self._oauth_lock = threading.Lock()
+        self._oauth = oauth if oauth is not None else _oauth_client(profile, self.transport)
 
     def with_profile(self, profile: LLMProfile) -> SyncWireProvider:
         """The same transport bound to another profile (used for scenario overrides)."""
-        return SyncWireProvider(profile, transport=self.transport)
+        oauth = self._oauth if _oauth_settings(self.profile) == _oauth_settings(profile) else None
+        return SyncWireProvider(profile, transport=self.transport, oauth=oauth)
 
     def complete(self, system: str, user: str, *, allow_missing_finish: bool = False) -> LLMResult:
         """Send one protocol request and return the decoded result."""
@@ -201,18 +207,12 @@ class SyncWireProvider:
             raise LLMUnavailable(f"LLM request failed: {exc.error_class}") from None
         return _decode(self.profile, response, allow_missing_finish=allow_missing_finish)
 
-    def _oauth_client(self) -> GigaChatOAuth:
-        with self._oauth_lock:
-            if self._oauth is None:
-                self._oauth = _oauth_client(self.profile, self.transport)
-            return self._oauth
-
     def _headers(self, headers: dict[str, str]) -> dict[str, str]:
-        if not self.profile.oauth_key:
+        if self._oauth is None:
             return headers
         try:
-            token = run_coroutine(self._oauth_client().access_token)
-        except BaseException as exc:
+            token = self._oauth.access_token_sync()
+        except Exception as exc:
             raise _oauth_failure(exc) from None
         headers["Authorization"] = f"Bearer {token}"
         return headers
@@ -228,10 +228,8 @@ class SyncWireProvider:
 def run_coroutine(coroutine_factory: Callable[[], Coroutine[Any, Any, Any]]) -> Any:
     """Await one short coroutine from synchronous code.
 
-    Only the OAuth token refresh of the GigaChat profile needs this; a running
-    loop in the calling thread is refused instead of being replaced. The
-    coroutine is created and closed inside this function, so nothing leaks when
-    it fails.
+    A running loop in the calling thread is refused. The coroutine is
+    created and closed here, including when it fails.
     """
     try:
         asyncio.get_running_loop()

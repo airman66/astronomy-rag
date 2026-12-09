@@ -20,9 +20,8 @@ from numpy.typing import NDArray
 from app.catalog import bge, storage
 from app.catalog.corpus import SearchChunk
 from app.catalog.index import MANIFEST_NAME, artifact_generation, load_artifacts
-from app.infra.config import data_directory
 
-DATA = data_directory()
+DATA = storage.DATA
 RETRY_AFTER_FAILURE = 60.0
 PROBE_INTERVAL = 5.0
 _lock = Lock()

@@ -1,15 +1,18 @@
 """Exercise the seven configured profiles and four protocols over loopback HTTP."""
 
+import asyncio
 import json
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 from time import time
 from unittest import IsolatedAsyncioTestCase
+from unittest.mock import patch
 
-from app.llm.client import LLMClient
+from app.llm.client import CallSpec, LLMClient
 from app.llm.errors import LLMNotConfigured
 from app.llm.profiles import profile_from_env
+from app.llm.transport import LLMTransport
 
 ANSWER = '{"mode":"general"}'
 
@@ -67,13 +70,60 @@ class ProviderFixture(BaseHTTPRequestHandler):
 
 class ProviderProfilesHTTPTests(IsolatedAsyncioTestCase):
     def setUp(self) -> None:
-        server = ThreadingHTTPServer(("127.0.0.1", 0), ProviderFixture)
+        paths: list[str] = []
+
+        class KeepAliveFixture(ProviderFixture):
+            protocol_version = "HTTP/1.1"
+
+            def do_POST(self) -> None:
+                paths.append(self.path)
+                super().do_POST()
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), KeepAliveFixture)
         worker = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
         worker.start()
         self.addCleanup(server.server_close)
         self.addCleanup(worker.join, 2)
         self.addCleanup(server.shutdown)
         self.base = f"http://127.0.0.1:{server.server_address[1]}"
+        self.paths = paths
+
+    def gigachat_client(self) -> LLMClient:
+        profile = profile_from_env(
+            {"ASSISTANT_PROVIDER": "gigachat", "GIGACHAT_API_KEY": "fixture-key", "GIGACHAT_MODEL": "fixture"}
+        )
+        return LLMClient(replace(profile, endpoint=f"{self.base}/gigachat", oauth_url=f"{self.base}/oauth"))
+
+    async def test_gigachat_sync_batches_share_oauth_across_workers_and_overrides(self):
+        client = self.gigachat_client()
+        try:
+            results = await asyncio.gather(
+                *(
+                    asyncio.to_thread(client.complete_sync, "System", {}, spec=CallSpec(model=f"model-{i}"))
+                    for i in range(3)
+                ),
+                return_exceptions=True,
+            )
+        finally:
+            await client.aclose()
+        self.assertEqual(self.paths.count("/oauth"), 1)
+        for result in results:
+            if isinstance(result, BaseException):
+                raise result
+            self.assertEqual(result.data, {"mode": "general"})
+
+    async def test_gigachat_oauth_timeout_preserves_deadline(self):
+        client = self.gigachat_client()
+        deadline = asyncio.get_running_loop().time() + 0.05
+
+        async def hold_oauth(*args, **kwargs):
+            await asyncio.Event().wait()
+
+        try:
+            with patch.object(LLMTransport, "post", side_effect=hold_oauth), self.assertRaises(TimeoutError):
+                await client.complete("System", {}, deadline=deadline)
+        finally:
+            await client.aclose()
 
     async def test_all_profiles_and_protocols_decode_a_live_local_response(self):
         for provider, settings in (

@@ -7,6 +7,7 @@ import re
 from collections.abc import Callable
 from functools import lru_cache
 from pathlib import Path
+from threading import local
 from typing import Literal, Protocol, Required, TypedDict, cast
 
 from app.corpus.records import Record as Record
@@ -93,8 +94,18 @@ def stemmer_for(locale: str) -> Callable[[str], str] | None:
         return None
     # Snowball does not ship stubs. The catalogue only calls stemWord.
     factory = cast(Callable[[str], _Stemmer], snowballstemmer.stemmer)
-    engine = factory("russian" if locale == "ru" else "english")
-    return lambda word: str(engine.stemWord(word))
+    algorithm = "russian" if locale == "ru" else "english"
+    thread = local()
+
+    def stem(word: str) -> str:
+        # Snowball mutates the engine's cursor and text while stemming.
+        engine = cast(_Stemmer | None, getattr(thread, "engine", None))
+        if engine is None:
+            engine = factory(algorithm)
+            thread.engine = engine
+        return str(engine.stemWord(word))
+
+    return stem
 
 
 class _Stemmer(Protocol):
