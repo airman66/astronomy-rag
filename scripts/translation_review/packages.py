@@ -6,7 +6,7 @@ from typing import Any
 
 from scripts.translation_review.common import (
     CODEX_REVIEW_VERSION,
-    CODEX_VERIFY_VERSION,
+    VERIFY_PROMPT_VERSION,
     NL,
     REVIEW,
     REVIEW_VERSIONS,
@@ -18,31 +18,32 @@ from scripts.translation_review.common import (
     read_jsonl,
 )
 from scripts.translation_review.prompts import REVIEW_SYSTEM, VERIFY_SYSTEM
-from scripts.translation_review.review import (
-    review_batches,
-    review_payload,
-    validate_review,
-    verification_item,
-)
+from scripts.translation_review.proposals import independent, latest_decisions, validate_verification, verification_item
+from scripts.translation_review.review import review_batches, review_payload, validate_review
 
 
 def export_verify(
-    units: dict[str, dict[str, Any]], records: dict[str, dict[str, Any]], out: Path, chunk: int
+    units: dict[str, dict[str, Any]], records: dict[str, dict[str, Any]], out: Path, chunk: int,
 ) -> list[Path]:
-    """Pending proposals as self-contained JSON packages for an independent verifier model."""
+    """Export the current unverified proposals in the online request format."""
     reviews = latest(read_jsonl(REVIEW), REVIEW_VERSIONS)
-    done = {row["unit"] for row in read_jsonl(VERIFY) if row.get("prompt_version") in VERIFY_VERSIONS}
-    pending = [reviews[u] for u in reviews if reviews[u]["verdict"] == "fix" and u not in done and u in units]
+    decisions = latest_decisions(read_jsonl(VERIFY), VERIFY_VERSIONS)
+    items = [
+        verification_item(row, units, records)
+        for unit_id, row in reviews.items()
+        if unit_id in units and row["verdict"] == "fix"
+    ]
+    pending = [
+        item for item in items
+        if not independent(decisions.get((item["id"], item["proposal_sha256"]), {}), reviews[item["id"]])
+    ]
     out.mkdir(parents=True, exist_ok=True)
     paths = []
     for index in range(0, len(pending), chunk):
-        items = [
-            verification_item(row, units, records)
-            for row in pending[index : index + chunk]
-        ]
         path = out / f"verify-{index // chunk + 1:02d}.json"
         path.write_text(
-            json.dumps({"instructions": VERIFY_SYSTEM, "items": items}, ensure_ascii=False, indent=1),
+            json.dumps({"instructions": VERIFY_SYSTEM, "items": pending[index:index + chunk]},
+                       ensure_ascii=False, indent=1),
             encoding="utf-8",
             newline=NL,
         )
@@ -51,25 +52,51 @@ def export_verify(
     return paths
 
 
-def import_verify(units: dict[str, dict[str, Any]], files: list[Path], model: str) -> int:
+def _expected(
+    request: Path, units: dict[str, dict[str, Any]], records: dict[str, dict[str, Any]],
+    reviews: dict[str, dict[str, Any]],
+) -> dict[str, str]:
+    items = json.loads(request.read_text(encoding="utf-8"))["items"]
+    expected: dict[str, str] = {}
+    for item in items:
+        unit_id: str = item["id"]
+        row = reviews.get(unit_id)
+        if (
+            row is None or row["verdict"] != "fix" or unit_id not in units or unit_id in expected
+            or verification_item(row, units, records) != item
+        ):
+            raise ValueError(f"{request.name}: stale or invalid proposal {unit_id}; export the current proposals")
+        expected[unit_id] = item["proposal_sha256"]
+    return expected
+
+
+def import_verify(
+    units: dict[str, dict[str, Any]], records: dict[str, dict[str, Any]], files: list[Path],
+    model: str, *, requests: list[Path],
+) -> int:
+    """Import complete verifier responses paired with their original request files."""
+    if not model.strip() or not files or len(files) != len(requests):
+        raise ValueError("Provide the verification model and one --requests file per --files response")
     reviews = latest(read_jsonl(REVIEW), REVIEW_VERSIONS)
-    by_prefix = {unit_id[:16]: unit_id for unit_id in reviews if unit_id in units}
     rows = []
-    for path in files:
+    stamp = now()
+    for path, request in zip(files, requests, strict=True):
+        expected = _expected(request, units, records, reviews)
         payload = json.loads(path.read_text(encoding="utf-8"))
-        for item in payload.get("results", []):
-            unit_id = by_prefix.get(item.get("id"))
-            if unit_id and item.get("decision") in {"accept", "reject", "uncertain"}:
-                rows.append(
-                    {
-                        "unit": unit_id,
-                        "decision": item["decision"],
-                        "reason": str(item.get("reason") or "")[:800],
-                        "model": model,
-                        "prompt_version": CODEX_VERIFY_VERSION,
-                        "verified_at": now(),
-                    }
-                )
+        results = validate_verification(payload.get("results"), expected)
+        for unit_id, item in results.items():
+            decision = {
+                "unit": unit_id,
+                "proposal_sha256": expected[unit_id],
+                "decision": item["decision"],
+                "reason": str(item.get("reason") or "")[:800],
+                "model": model,
+                "prompt_version": VERIFY_PROMPT_VERSION,
+                "verified_at": stamp,
+            }
+            if not independent(decision, reviews[unit_id]):
+                raise ValueError(f"{path.name}: the verifier must use a different model for {unit_id}")
+            rows.append(decision)
     append_jsonl(VERIFY, rows)
     print(f"import-verify: {len(rows)} decisions from {len(files)} files", flush=True)
     return len(rows)

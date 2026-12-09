@@ -30,6 +30,8 @@ from scripts.translation_review.common import (
     read_jsonl,
 )
 from scripts.translation_review.prompts import REVIEW_SYSTEM, VERIFY_SYSTEM
+from scripts.translation_review.proposals import independent, latest_decisions, validate_verification
+from scripts.translation_review.proposals import verification_item as verification_item
 
 API_URL = "https://api.deepseek.com/chat/completions"
 
@@ -135,26 +137,6 @@ def review_payload(batch: list[dict[str, Any]], records: dict[str, dict[str, Any
     return {"groups": list(groups.values())}
 
 
-def verification_item(
-    review: dict[str, Any],
-    units: dict[str, dict[str, Any]],
-    records: dict[str, dict[str, Any]],
-) -> dict[str, Any]:
-    """Use the same input fields for online and exported verification."""
-    unit = units[review["unit"]]
-    record = records[unit["context_record"]]
-    return {
-        "id": review["unit"][:16],
-        "kind": "/".join(unit["kinds"]),
-        "term_en": record["locales"]["en"]["title"],
-        "en": unit["en"],
-        "ru_current": unit["ru"],
-        "ru_proposed": review["corrected_ru"],
-        "reviewer_issues": review["issues"],
-        "target_ru_title": unit.get("target_ru_title"),
-    }
-
-
 def validate_review(result: dict[str, Any], batch: list[dict[str, Any]]) -> list[dict[str, Any]]:
     expected = {unit["id"][:16]: unit for unit in batch}
     items = result.get("items")
@@ -249,13 +231,21 @@ def run_review(
 def run_verify(
     units: dict[str, dict[str, Any]], records: dict[str, dict[str, Any]], key: str, workers: int
 ) -> None:
-    reviews = latest(read_jsonl(REVIEW), REVIEW_VERSIONS)
-    done = {row["unit"] for row in read_jsonl(VERIFY) if row.get("prompt_version") in VERIFY_VERSIONS}
-    pending = [
-        reviews[unit_id]
-        for unit_id in reviews
-        if reviews[unit_id]["verdict"] == "fix" and unit_id not in done and unit_id in units
+    """Verify each pending proposal against its own snapshot, once per snapshot."""
+    proposals = [
+        row for unit_id, row in latest(read_jsonl(REVIEW), REVIEW_VERSIONS).items()
+        if unit_id in units and row["verdict"] == "fix"
     ]
+    verifications = latest_decisions(read_jsonl(VERIFY), VERIFY_VERSIONS)
+    pending = []
+    for row in proposals:
+        item = verification_item(row, units, records)
+        decision = verifications.get((row["unit"], item["proposal_sha256"]), {})
+        if not independent(decision, row):
+            if VERIFY_MODEL.strip().casefold() == str(row.get("model") or "").strip().casefold():
+                raise ValueError("The verifier must use a different model from the reviewer")
+            pending.append(row)
+    covered = len(proposals) - len(pending)
     batches: list[list[dict[str, Any]]] = []
     current: list[dict[str, Any]] = []
     size = 0
@@ -270,45 +260,33 @@ def run_verify(
     if current:
         batches.append(current)
     print(
-        f"verify: proposals={len(pending) + len(done)} done={len(done)} batches={len(batches)} model={VERIFY_MODEL}",
+        f"verify: proposals={len(proposals)} done={covered} batches={len(batches)} model={VERIFY_MODEL}",
         flush=True,
     )
 
     def work(batch: list[dict[str, Any]]) -> int:
-        payload = {"items": [verification_item(row, units, records) for row in batch]}
-        expected = {row["unit"][:16]: row["unit"] for row in batch}
+        items = [verification_item(row, units, records) for row in batch]
+        expected = {item["id"]: item["proposal_sha256"] for item in items}
         last: Exception | None = None
         for attempt in range(4):
             try:
-                result = complete(VERIFY_SYSTEM, payload, VERIFY_MODEL, key,
+                result = complete(VERIFY_SYSTEM, {"items": items}, VERIFY_MODEL, key,
                                   os.getenv("AUDIT_VERIFY_BACKEND", "deepseek"), 12000)
-                results = result.get("results")
-                if not isinstance(results, list):
-                    raise ValueError("results is not a list")
-                decisions = {}
-                for item in results:
-                    if (
-                        not isinstance(item, dict)
-                        or item.get("id") not in expected
-                        or item.get("decision") not in {"accept", "reject", "uncertain"}
-                    ):
-                        raise ValueError("bad verification item")
-                    decisions[item["id"]] = item
-                if set(decisions) != set(expected):
-                    raise ValueError("missing verification ids")
+                decisions = validate_verification(result.get("results"), expected)
                 stamp = now()
                 append_jsonl(
                     VERIFY,
                     [
                         {
-                            "unit": expected[i],
-                            "decision": d["decision"],
-                            "reason": str(d.get("reason") or "")[:800],
+                            "unit": row["unit"],
+                            "proposal_sha256": item["proposal_sha256"],
+                            "decision": decisions[item["id"]]["decision"],
+                            "reason": str(decisions[item["id"]].get("reason") or "")[:800],
                             "model": VERIFY_MODEL,
                             "prompt_version": VERIFY_PROMPT_VERSION,
                             "verified_at": stamp,
                         }
-                        for i, d in decisions.items()
+                        for row, item in zip(batch, items)
                     ],
                 )
                 return len(decisions)
@@ -321,8 +299,8 @@ def run_verify(
         print(f"verify failed for unit {batch[0]['unit'][:12]}: {type(last).__name__}: {last}", flush=True)
         return 0
 
-    completed = len(done)
+    completed = covered
     with ThreadPoolExecutor(max_workers=workers) as pool:
         for future in as_completed([pool.submit(work, batch) for batch in batches]):
             completed += future.result()
-            print(f"verified {completed}/{len(pending) + len(done)}", flush=True)
+            print(f"verified {completed}/{len(proposals)}", flush=True)

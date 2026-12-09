@@ -7,7 +7,9 @@ from hashlib import sha256
 from pathlib import Path
 from unittest.mock import patch
 
+from app.pipeline import transactions
 from scripts.translation_review import apply, common
+from scripts.translation_review.proposals import verification_item
 from scripts.translation_review.common import (
     REVIEW_PROMPT_VERSION,
     VERIFY_PROMPT_VERSION,
@@ -122,17 +124,19 @@ class TranslationAuditApplyTests(unittest.TestCase):
                 record_id = f"term:{number}"
                 unit = str(number)
                 records[record_id] = {
+                    "id": record_id,
                     "source": {"term_number": number},
-                    "locales": {"ru": {"title": current}},
+                    "locales": {"en": {"title": source}, "ru": {"title": current}},
                     "sections": [],
                     "review": {"status": "draft"},
                 }
-                units[unit] = {"en": source, "ru": current, "occurrences": [(record_id, title)]}
+                units[unit] = {"en": source, "ru": current, "context_record": record_id, "occurrences": [(record_id, title)]}
                 reviews.append(
                     {
                         "unit": unit,
                         "verdict": "fix",
                         "corrected_ru": proposal,
+                        "model": "reviewer",
                         "issues": [],
                         "prompt_version": REVIEW_PROMPT_VERSION,
                     }
@@ -142,9 +146,13 @@ class TranslationAuditApplyTests(unittest.TestCase):
                         {
                             "unit": unit,
                             "decision": "accept",
+                            "model": "verifier",
+                            "proposal_sha256": verification_item(reviews[-1], units, records)["proposal_sha256"],
                             "prompt_version": VERIFY_PROMPT_VERSION,
                         }
                     )
+            for number, record in enumerate(records.values(), 1):
+                (data / f"{number}.json").write_text(json.dumps(record))
             for path, rows in ((review, reviews), (verify, verifications)):
                 path.write_text("".join(json.dumps(row) + "\n" for row in rows))
             with patch.multiple(
@@ -165,3 +173,109 @@ class TranslationAuditApplyTests(unittest.TestCase):
             )
             self.assertEqual(repeated["applied"], [])
             self.assertEqual(json.loads((data / "4.json").read_text())["review"]["status"], "draft")
+
+
+class CanonicalRecoveryTests(unittest.TestCase):
+    def setUp(self):
+        self.data = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.path = self.data / "1.json"
+        self.history = self.data / "applied.json"
+        self.editorial = self.data / "editorial_sync.json"
+        self.review = self.data / "review.jsonl"
+        self.verify = self.data / "verify.jsonl"
+        self.record = {
+            "id": "term:1",
+            "source": {"term_number": 1},
+            "locales": {
+                "en": {"title": "Star"},
+                "ru": {"title": "Стар", "blocks": {"definition": {"body": "Черновик"}}},
+            },
+            "sections": [
+                {"id": "definition", "type": "definition", "body": "A star", "body_ru": "Редактура"},
+            ],
+            "review": {"status": "draft"},
+        }
+        self.records = {"term:1": self.record}
+        self.units = {"unit": {
+            "en": "Star", "ru": "Стар", "context_record": "term:1", "kinds": ["title"],
+            "occurrences": [("term:1", "/locales/ru/title")],
+        }}
+        self.path.write_text(json.dumps(self.record))
+        self.enterContext(patch.multiple(
+            apply, DATA=self.data, TERMS=self.data, APPLIED=self.history, REVIEW=self.review,
+            VERIFY=self.verify, EDITORIAL=self.editorial,
+        ))
+
+    def proposal(self, text):
+        review = {
+            "unit": "unit", "verdict": "fix", "issues": [], "corrected_ru": text, "model": "reviewer",
+            "prompt_version": REVIEW_PROMPT_VERSION,
+        }
+        self.review.write_text(json.dumps(review) + "\n")
+        return verification_item(review, self.units, self.records)["proposal_sha256"]
+
+    def approve(self, proposal_id, model="verifier"):
+        self.verify.write_text(json.dumps({
+            "unit": "unit", "proposal_sha256": proposal_id, "decision": "accept", "model": model,
+            "prompt_version": VERIFY_PROMPT_VERSION,
+        }) + "\n")
+
+    def fail_before_ledger(self, ledger):
+        original = transactions._write_json
+
+        def write(path, value, indent=2):
+            if path == ledger.resolve():
+                raise OSError("simulated write failure")
+            original(path, value, indent)
+
+        return patch.object(transactions, "_write_json", side_effect=write)
+
+    def test_stale_and_unbound_acceptance_are_not_applied(self):
+        first = self.proposal("Звезда")
+        self.approve(first)
+        new = self.proposal("Светило")
+        self.assertNotEqual(first, new)
+        self.assertEqual(apply.run_apply(self.units, self.records)["applied"], [])
+        self.approve(None)
+        self.assertEqual(apply.run_apply(self.units, self.records)["applied"], [])
+        self.approve(new, model="reviewer")
+        self.assertEqual(apply.run_apply(self.units, self.records)["applied"], [])
+        self.approve(new)
+        self.assertEqual(len(apply.run_apply(self.units, self.records)["applied"]), 1)
+
+    def test_apply_recovers_history_once(self):
+        self.approve(self.proposal("Звезда"))
+        with self.fail_before_ledger(self.history), self.assertRaises(OSError):
+            apply.run_apply(self.units, self.records)
+        self.assertEqual(json.loads(self.path.read_text())["locales"]["ru"]["title"], "Звезда")
+        self.assertFalse(self.history.exists())
+        pending = json.loads((self.data / transactions.INTENT_FILE).read_text())
+        self.assertEqual(apply.run_apply(self.units, self.records)["applied"], [])
+        runs = json.loads(self.history.read_text())["runs"]
+        self.assertEqual(len(runs), 1)
+        self.assertEqual(runs[0]["operation_id"], pending["id"])
+        self.assertEqual(len(runs[0]["applied"]), 1)
+
+    def test_editorial_sync_recovers_and_keeps_manual_text(self):
+        with self.fail_before_ledger(self.editorial), self.assertRaises(OSError):
+            apply.sync_editorial(self.records)
+        self.assertEqual(apply.sync_editorial(self.records), [])
+        changes = json.loads(self.editorial.read_text())["changes"]
+        self.assertEqual([change["new"] for change in changes], ["Редактура"])
+        self.assertEqual(
+            json.loads(self.path.read_text())["locales"]["ru"]["blocks"]["definition"]["body"],
+            "Редактура",
+        )
+
+    def test_conflict_retains_manual_edit_and_both_intended_versions(self):
+        with self.fail_before_ledger(self.editorial), self.assertRaises(OSError):
+            apply.sync_editorial(self.records)
+        record = json.loads(self.path.read_text())
+        record["locales"]["ru"]["blocks"]["definition"]["body"] = "Новая ручная правка"
+        self.path.write_text(json.dumps(record))
+        with self.assertRaisesRegex(transactions.CommitConflict, r"term:1"):
+            apply.sync_editorial(self.records)
+        pending = json.loads((self.data / transactions.INTENT_FILE).read_text())
+        self.assertEqual(json.loads(self.path.read_text()), record)
+        self.assertEqual(pending["entries"][0]["record_id"], "term:1")
+        self.assertFalse(self.editorial.exists())

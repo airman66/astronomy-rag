@@ -35,10 +35,11 @@ REVIEW_PROMPT_VERSION = "audit-review-2026-11-14.1"
 # Preserve the Codex review version used when DeepSeek ran out of credit.
 CODEX_REVIEW_VERSION = "audit-review-codex-2026-11-14.1"
 REVIEW_VERSIONS = {REVIEW_PROMPT_VERSION, CODEX_REVIEW_VERSION}
-VERIFY_PROMPT_VERSION = "audit-verify-2026-11-14.1"
+VERIFY_PROMPT_VERSION = "audit-verify-2026-12-09.1"
+LEGACY_VERIFY_PROMPT_VERSION = "audit-verify-2026-11-14.1"
 # Preserve the Codex verification version used when DeepSeek was unavailable.
 CODEX_VERIFY_VERSION = "audit-verify-codex-2026-11-14.1"
-VERIFY_VERSIONS = {VERIFY_PROMPT_VERSION, CODEX_VERIFY_VERSION}
+VERIFY_VERSIONS = {VERIFY_PROMPT_VERSION, LEGACY_VERIFY_PROMPT_VERSION, CODEX_VERIFY_VERSION}
 ISSUE_TYPES = {
     "calque",
     "grammar",

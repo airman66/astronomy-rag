@@ -21,9 +21,10 @@ import os
 from pathlib import Path
 
 from app.infra.config import load_env
+from app.pipeline.transactions import canonical_commit
 from scripts.translation_review.apply import run_apply, sync_editorial
 from scripts.translation_review.collect import collect
-from scripts.translation_review.common import OUT, UNITS, load_records
+from scripts.translation_review.common import DATA, OUT, UNITS, load_records
 from scripts.translation_review.packages import (
     export_review,
     export_verify,
@@ -41,6 +42,7 @@ def main() -> None:
     parser.add_argument(
         "phase",
         choices=[
+            "recover",
             "sync-editorial",
             "collect",
             "review",
@@ -57,6 +59,8 @@ def main() -> None:
     parser.add_argument("--out", type=Path, default=OUT / "packages")
     parser.add_argument("--chunk", type=int, default=80)
     parser.add_argument("--files", type=Path, nargs="*", default=[])
+    parser.add_argument("--requests", type=Path, nargs="*", default=[],
+                        help="Exported verify packages paired with --files responses")
     parser.add_argument("--model", default="gpt-6-astra (Codex CLI)")
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--max-chars", type=int, default=9000)
@@ -65,6 +69,10 @@ def main() -> None:
     )
     args = parser.parse_args()
     load_env()
+    if args.phase == "recover":
+        with canonical_commit(DATA):
+            pass
+        return
     records = load_records()
     if args.phase in ("sync-editorial", "all"):
         if sync_editorial(records):
@@ -90,7 +98,10 @@ def main() -> None:
         export_verify(units, records, args.out, args.chunk)
         return
     if args.phase == "import-verify":
-        import_verify(units, args.files, args.model)
+        try:
+            import_verify(units, records, args.files, args.model, requests=args.requests)
+        except ValueError as exc:
+            parser.error(str(exc))
         return
     key = os.getenv("DEEPSEEK_API_KEY", "")
     for phase in ("review", "verify"):
