@@ -14,15 +14,7 @@ def temporary_dir(case: TestCase) -> Path:
 
 
 def use_vector_root(case: TestCase, root: Path) -> None:
-    case.enterContext(
-        patch.multiple(
-            vector,
-            DATA=root,
-            _loaded=None,
-            _confirmation=None,
-            _failure=None,
-        )
-    )
+    case.enterContext(patch.multiple(vector, DATA=root, _loaded=None, _failure=None, _default=vector.VectorReadiness()))
 
 
 def use_catalog(case: TestCase) -> Path:

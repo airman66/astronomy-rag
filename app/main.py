@@ -1,12 +1,10 @@
-import logging
-import mimetypes
-import time
-from collections.abc import AsyncIterator, Callable
-from contextlib import asynccontextmanager
-from typing import Any
+"""Build the public Astronomy Glossary FastAPI application."""
 
-from fastapi import FastAPI
-from fastapi.concurrency import run_in_threadpool
+import mimetypes
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.exceptions import HTTPException
@@ -16,54 +14,29 @@ from app.api.paths import API_PREFIX
 from app.api.routes import articles, assistant, health, media, search, terms
 from app.api.schemas.common import ErrorResponse
 from app.assistant.client import CompletionClient, ProviderClient
-from app.catalog import storage
-from app.catalog.release import verify_release
 from app.infra.config import RELEASE_DIR, cors_origins
 from app.infra.redis_limits import RateLimiter, RedisLimiter
 from app.middleware.body_limit import AssistantBodyLimitMiddleware
 from app.middleware.request_limits import request_limits
-
-
-def _method(instance: object, name: str) -> Callable[..., Any] | None:
-    # Type lookup keeps Mock autoattributes from faking lifecycle hooks.
-    method = getattr(type(instance), name, None)
-    return method if callable(method) else None
+from app.runtime import SemanticReadiness
+from app.runtime.service import service_lifetime
 
 
 @asynccontextmanager
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
-    index_allowed = True
-    if RELEASE_DIR is not None:
-        index_allowed = await run_in_threadpool(verify_release, RELEASE_DIR, allow_unavailable_index=True)
-        if not index_allowed:
-            logging.getLogger("uvicorn.error").warning("Published index is unavailable; catalogue reads remain enabled")
-    cold_start = not storage.DB.exists()
-    catalog_started = time.perf_counter()
-    await run_in_threadpool(storage.ensure_database, True)
-    action = "verification" if storage.READ_ONLY else "initial build" if cold_start else "check/rebuild"
-    logging.getLogger("uvicorn.error").info(
-        "Catalogue %s completed in %.2f seconds",
-        action,
-        time.perf_counter() - catalog_started,
-    )
-    readiness = health.SemanticReadiness(index_allowed=index_allowed)
-    application.state.semantic_readiness = readiness
-    with readiness.monitor():
-        client = application.state.llm_client
-        prepare = _method(client, "prepare")
-        if prepare is not None:
-            prepare(client)
+    """Bind the started service to the application for its FastAPI lifespan."""
+    async with service_lifetime(RELEASE_DIR, application.state.llm_client) as readiness:
+        application.state.semantic_readiness = readiness
         try:
             yield
         finally:
-            aclose = _method(client, "aclose")
-            if aclose is not None:
-                await aclose(client)
+            application.state.semantic_readiness = None
 
 
 def create_app(
     *, rate_limiter: RateLimiter | None = None, llm_client: CompletionClient | None = None,
 ) -> FastAPI:
+    """Construct an independent ASGI application with injectable provider and limiter."""
     application = FastAPI(
         title="Astronomy Glossary and RAG",
         version="1.1.0",
@@ -80,7 +53,14 @@ def create_app(
             CORSMiddleware, allow_origins=origins, allow_methods=["GET", "POST"],
             allow_headers=["Content-Type"], allow_credentials=True,
         )
-    application.middleware("http")(request_limits)
+    @application.middleware("http")
+    async def scoped_limits(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
+        runtime: SemanticReadiness | None = getattr(request.app.state, "semantic_readiness", None)
+        if runtime is None:
+            return await request_limits(request, call_next)
+        with runtime.request():
+            return await request_limits(request, call_next)
+
     application.add_middleware(AssistantBodyLimitMiddleware)
 
     application.include_router(health.router)

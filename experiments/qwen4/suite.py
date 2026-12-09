@@ -3,10 +3,10 @@
 import asyncio
 import fcntl
 import json
-from contextlib import nullcontext
+from contextlib import ExitStack
 from pathlib import Path
 
-from app.api.routes.health import SemanticReadiness
+from app.runtime import SemanticReadiness
 from app.assistant.prompts import ANSWER_PROMPT
 from app.assistant.service import prepare_answer
 from app.catalog import bge, storage, vector
@@ -191,14 +191,17 @@ async def _freeze(
         )
 
     pending = [key for key in source_cases if key not in reused]
-    if pending:
-        corpus = await asyncio.to_thread(storage.corpus_version)
-        await asyncio.to_thread(vector.probe, corpus)
-
     async def worker(key: str) -> dict:
         return await snapshot(source_cases[key], key)
 
-    with SemanticReadiness().monitor() if pending else nullcontext():
+    with ExitStack() as stack:
+        if pending:
+            runtime = SemanticReadiness()
+            stack.callback(runtime.close)
+            corpus = await asyncio.to_thread(runtime.corpus)
+            await asyncio.to_thread(runtime.index.probe, corpus, encoder=runtime.encoder)
+            stack.enter_context(runtime)
+            stack.enter_context(runtime.request())
         fresh = await run_batches(
             pending, worker, out / "freeze.jsonl", lambda row: row["id"], concurrency
         )

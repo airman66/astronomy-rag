@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 import requests
 from fastapi.testclient import TestClient
 
-from app.api.routes.health import SemanticReadiness
+from app.runtime import SemanticReadiness
 from app.catalog import bge, storage, vector
 from app.catalog.corpus import corpus_digest
 from app.infra.files import checksum
@@ -36,7 +36,7 @@ class ReadinessTests(ApiCase):
     def test_wrong_embedding_configuration_fails_readiness_and_search(self):
         for config in ({"model": "other-model"}, None):
             payload = {**embedding_payload(1), "encoding": config}
-            with self.subTest(config=config), patch.object(bge, "_post", return_value=payload):
+            with self.subTest(config=config), patch.object(bge.Client, "post", return_value=payload):
                 check_once(self.probe)
                 self.assertEqual(self.client.get("/ready").status_code, 503)
                 response = self.client.get("/api/v1/search", params={"q": "звезда"})
@@ -44,7 +44,7 @@ class ReadinessTests(ApiCase):
                 self.assertEqual(response.json()["code"], "search_unavailable")
 
     def test_catalogue_with_metadata_but_without_fts_is_unavailable(self):
-        with patch.object(bge, "_post", return_value=embedding_payload(1)):
+        with patch.object(bge.Client, "post", return_value=embedding_payload(1)):
             check_once(self.probe)
         self.assertEqual(self.client.get("/ready").status_code, 200)
         with closing(sqlite3.connect(storage.DB)) as db:
@@ -62,7 +62,7 @@ class ReadinessTests(ApiCase):
             unblock.wait(5)
             return embedding_payload(1)
 
-        with patch.object(bge, "_post", side_effect=slow_embedding), TestClient(self.app) as client:
+        with patch.object(bge.Client, "post", side_effect=slow_embedding), TestClient(self.app) as client:
             try:
                 self.assertTrue(started.wait(2))
                 self.assertEqual(client.get("/health").status_code, 200)
@@ -83,11 +83,11 @@ class ReadinessTests(ApiCase):
                 self.assertEqual(client.get("/ready").status_code, 503)
 
     def test_bge_loss_marks_ready_and_search_unavailable_after_a_good_probe(self):
-        with patch.object(bge, "_post", return_value=embedding_payload(1)):
+        with patch.object(bge.Client, "post", return_value=embedding_payload(1)):
             check_once(self.probe)
             self.assertEqual(self.client.get("/ready").status_code, 200)
             self.assertEqual(self.client.get("/api/v1/search", params={"q": "звезда"}).status_code, 200)
-        with patch.object(bge, "_post", side_effect=requests.ConnectionError("BGE stopped")):
+        with patch.object(bge.Client, "post", side_effect=requests.ConnectionError("BGE stopped")):
             check_once(self.probe)
             self.assertEqual(self.client.get("/health").status_code, 200)
             self.assertEqual(self.client.get("/ready").status_code, 503)
@@ -123,7 +123,7 @@ class ReadinessTests(ApiCase):
             self.assertTrue(all(call.args[0] == "http://127.0.0.1:8082/embeddings" for call in post.call_args_list))
 
     def test_index_replacement_immediately_invalidates_last_successful_probe(self):
-        with patch.object(bge, "_post", return_value=embedding_payload(1)):
+        with patch.object(bge.Client, "post", return_value=embedding_payload(1)):
             check_once(self.probe)
         self.assertEqual(self.client.get("/ready").status_code, 200)
         manifest = self.root / "index/index-manifest.json"
@@ -134,10 +134,10 @@ class ReadinessTests(ApiCase):
         self.assertEqual(self.client.get("/api/v1/search", params={"q": "звезда"}).status_code, 503)
 
     def test_incompatible_probe_invalidates_public_search_and_grounded_answer(self):
-        with patch.object(bge, "_post", return_value=embedding_payload(1)):
+        with patch.object(bge.Client, "post", return_value=embedding_payload(1)):
             check_once(self.probe)
         self.assertEqual(self.client.get("/ready").status_code, 200)
-        with patch.object(bge, "_post", return_value=embedding_payload(0)) as post:
+        with patch.object(bge.Client, "post", return_value=embedding_payload(0)) as post:
             check_once(self.probe)
             self.assertEqual(self.client.get("/ready").status_code, 503)
             self.assertEqual(self.client.get("/api/v1/search", params={"q": "звезда"}).status_code, 503)
@@ -164,7 +164,7 @@ class ReadinessTests(ApiCase):
                 patch("app.main.RELEASE_DIR", release),
                 patch.multiple(storage, DATA=release, DB=release / "glossary.db", READ_ONLY=True),
                 patch.object(vector, "DATA", release),
-                patch.object(bge, "_post") as post,
+                patch.object(bge.Client, "post") as post,
                 TestClient(self.app) as client,
             ):
                 self.assertEqual(client.get("/health").status_code, 200)
@@ -189,7 +189,7 @@ class ReadinessTests(ApiCase):
 
         with (
             patch.object(vector, "load_artifacts", side_effect=slow_load),
-            patch.object(bge, "_post", return_value=embedding_payload(1)),
+            patch.object(bge.Client, "post", return_value=embedding_payload(1)),
             TestClient(self.app) as client,
         ):
             try:
@@ -200,10 +200,10 @@ class ReadinessTests(ApiCase):
                 self.assertEqual(answer.status_code, 503, answer.text)
                 self.assertEqual(answer.json()["code"], "search_unavailable")
                 self.assertFalse(unblock.is_set())
-                self.assertIsNone(vector.loaded_generation())
+                self.assertIsNone(self.app.state.semantic_readiness.index.current())
             finally:
                 unblock.set()
             deadline = time.monotonic() + 2
-            while vector.loaded_generation() is None and time.monotonic() < deadline:
+            while self.app.state.semantic_readiness.index.current() is None and time.monotonic() < deadline:
                 time.sleep(0.01)
-            self.assertIsNotNone(vector.loaded_generation())
+            self.assertIsNotNone(self.app.state.semantic_readiness.index.current())
