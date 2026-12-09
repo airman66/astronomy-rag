@@ -30,7 +30,7 @@ DATA_RELEASE=/app/data/releases/current docker compose up -d --build --force-rec
 
 Откатывайте конкретный образ API и его каталог данных вместе. Для отката через миграцию BGE используйте checkout `9b1c11d` с его `compose.yaml` и Qwen-индексом. Если применялся `DATA_RELEASE`, укажите прежний выпуск, созданный тем же checkout. В предыдущей конфигурации запуск Qwen выполняется с профилем `embeddings` и её прежним каталогом весов. Перед переводом трафика дождитесь `/ready` со статусом `semantic: ready` и проверьте `/api/v1/search` в RU/EN.
 
-`/health` проверяет процесс. `/ready` отвечает 503, пока каталог, индекс и совместимое кодирование BGE не прошли фоновую проверку. Падение BGE меняет readiness после очередной проверки. Публичный поиск при недоступности BGE отвечает `503 search_unavailable`. Для точных названий и алиасов сохраняются совпадения FTS, другие лексические кандидаты проходят отбор по записи из семантической выдачи. `/metrics` включает счётчики запросов и ошибок эмбеддингов и реранкера.
+`/health` проверяет процесс. `/ready` отвечает 503, пока каталог, индекс и совместимое кодирование BGE не прошли фоновую проверку. Падение BGE меняет readiness после очередной проверки. Публичный поиск при недоступности BGE отвечает `503 search_unavailable` без `Retry-After`. При отказе Redis чтение и поиск сохраняют доступность, ассистент отвечает `503 rate_limit_unavailable` с `Retry-After`. Для точных названий и алиасов сохраняются совпадения FTS, другие лексические кандидаты проходят отбор по записи из семантической выдачи. `/metrics` включает счётчики запросов и ошибок эмбеддингов и реранкера.
 
 ### Провайдеры LLM
 
@@ -58,14 +58,14 @@ DATA_RELEASE=/app/data/releases/current docker compose up -d --build --force-rec
 
 ## Структура проекта
 
-- `app/main.py` собирает FastAPI. Маршруты и схемы находятся в `app/api/`, HTTP middleware — в `app/middleware/`.
-- `app/assistant/` содержит обработку вопросов, подбор источников, промпты и клиент LLM.
-- `app/catalog/` содержит SQLite, медиа, FTS5 и векторный поиск.
-- `app/pipeline/` содержит импорт Astro4Edu, перевод, аудит и чанкинг. Команды `python -m app.<команда>` запускают реализацию из пакетов.
-- `app/infra/` содержит настройки окружения, файловые операции и Redis-лимиты.
-- `scripts/index/` собирает FAISS и обслуживает кэш эмбеддингов. `scripts/evaluation/` проверяет поиск и область вопросов ассистента.
-- `scripts/covers/` отвечает за подбор, импорт, манифест и отчёты по обложкам. `scripts/media/` содержит OCR и локализацию исходных медиа.
-- `scripts/translation_review/` содержит этапы ревью переводов, а `legacy/` — прежние команды ревью кэша. Команды запуска приведены ниже.
+[Карта архитектуры](docs/architecture.md) описывает границы подсистем и потоки данных.
+
+- `app/main.py` связывает FastAPI с `app/runtime/`. Маршруты и схемы находятся в `app/api/`, HTTP middleware — в `app/middleware/`.
+- `app/assistant/` выбирает режим, набирает доказательства, формирует промпты и проверяет источники. `app/llm/` обслуживает профили, протоколы, авторизацию, транспорт и ошибки провайдеров.
+- `app/catalog/` читает SQLite, хранит контракт поисковых артефактов и объединяет кандидатов FTS5 и FAISS. Индекс и подтверждение BGE закрепляются за экземпляром API.
+- `app/pipeline/` содержит подготовку записей, перевод, ревью целостности и чанкинг. `app/infra/` содержит настройки окружения, файловые операции и Redis-лимиты.
+- `app/evaluation/` содержит общие операции оценки. `scripts/evaluation/` запускает проверки, а методики экспериментов хранятся в `experiments/`.
+- `scripts/index/` собирает FAISS, `scripts/covers/` готовит обложки, `scripts/media/` обслуживает медиа, `scripts/translation_review/` ведёт этапы редакторской проверки.
 
 ## Данные и индекс
 
@@ -192,13 +192,37 @@ ASSISTANT_PROVIDER=runpod RUNPOD_ENDPOINT_ID=qwen3-32b-awq \
 
 Если компактная модель проходит проверку фактов и ссылок, следующий кандидат — Qwen3‑4B‑Instruct‑2507 либо Qwen3.5‑4B на одном GPU RunPod. Сравнивайте thinking на причинных и составных вопросах при одинаковом пределе выходных токенов. Засчитывайте только завершённые и валидные ответы. Для включения reasoning ориентируйтесь на прирост полноты без критических ошибок и измеренный прирост p95.
 
-`python3 -m scripts.smoke_http http://127.0.0.1:8001` проверяет контейнерный запуск с BGE и Redis без LLM-ключей.
+`python3 -m scripts.smoke_http http://127.0.0.1:8001` проверяет контейнерный запуск с BGE и Redis без LLM-ключей. CI добавляет второй API на временном выпуске, локальный подменный LLM, конкурентную аренду Redis-слота и проверку восстановления обоих API после остановки BGE.
+
+```sh
+python3 -m unittest discover -s tests -v
+basedpyright
+ruff check app scripts experiments tests
+ruff format --check app scripts experiments tests
+python3 -m scripts.check_imports
+python3 -m scripts.evaluate --retrieval-only --check --require-search-mode lexical --output /tmp/rag-retrieval.json
+```
+
+Команда `evaluate --retrieval-only --check` требует хотя бы один оцениваемый критерий в выбранных кейсах. Диагностический прогон без рубрики запускайте без `--check`.
 
 ## Ревью переводов и иллюстрации
 
 Для OCR в `scripts.ocr_audit` и `scripts.register_image_edits` установите `requirements-media.txt` и Tesseract с языками `eng` и `rus`. Импорт обложек из Wikimedia также использует ImageMagick (`magick`).
 
 Команды `review_translations`, `resolve_translation_review` и `apply_translation_resolutions` относятся к прежнему ревью кэша переводов. Текущий проход по каноническим записям выполняет `scripts.translation_audit`.
+
+Для активных CLI с настройками окружения действует порядок `аргумент → окружение процесса → .env → значение по умолчанию`. Аудит переводов поддерживает `--data-dir`, `--env-file`, `--corpus`, `--review-model` и `--verify-model`. `DATA_DIR` указывает на корень отдельного рабочего корпуса. При переносе рабочего каталога сохраняйте журналы `eval/` и служебное намерение до завершения восстановления.
+
+Верификатор возвращает ID и `proposal_sha256` из входного пакета. Для офлайн-ответов передайте оригинальные пакеты в том же порядке.
+
+```sh
+python3 -m scripts.translation_audit export-verify --out /tmp/verify
+python3 -m scripts.translation_audit import-verify --model имя-модели \
+  --requests /tmp/verify/verify-01.json --files /tmp/verify-result-01.json
+python3 -m scripts.translation_audit recover
+```
+
+`recover` завершает прерванную запись канонических JSON и журнала. Если редактор успел изменить затронутую запись, команда останавливается с ID и сохраняет намерение с прежним и предложенным содержимым. Перед повтором сверяйте эти версии с фактическим JSON.
 
 
 ```sh
