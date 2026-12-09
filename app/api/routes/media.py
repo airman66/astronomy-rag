@@ -5,7 +5,7 @@ from fastapi.responses import FileResponse, JSONResponse
 
 from app.api.errors import error
 from app.api.media_files import media_not_found, media_response
-from app.api.responses import IMAGE_TYPES, LIMITS
+from app.api.responses import IMAGE_TYPES, RATE_LIMITED
 from app.api.schemas.catalog import MediaDetail
 from app.api.schemas.common import ErrorResponse
 from app.catalog import storage
@@ -14,7 +14,7 @@ from app.catalog.media import local_file, localized_digest, localized_filename
 router = APIRouter(prefix="/media")
 
 
-@router.get("/{media_id}", response_model=MediaDetail, responses={404: {"model": ErrorResponse}, **LIMITS})
+@router.get("/{media_id}", response_model=MediaDetail, responses={404: {"model": ErrorResponse}, **RATE_LIMITED})
 def media_detail(media_id: str) -> MediaDetail | JSONResponse:
     item = storage.get_media(media_id)
     if not item:
@@ -29,7 +29,7 @@ def media_detail(media_id: str) -> MediaDetail | JSONResponse:
         200: {"content": IMAGE_TYPES, "description": "Файл изображения на выбранном языке"},
         304: {"description": "Версия файла совпадает с кэшем"},
         404: {"model": ErrorResponse},
-        **LIMITS,
+        **RATE_LIMITED,
     },
 )
 def media_file(

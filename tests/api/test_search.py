@@ -39,6 +39,13 @@ class SearchTests(ApiCase):
             response = self.client.get("/api/v1/search", params={"q": "дыра", "locale": "ru"})
         self.assertEqual(response.status_code, 503, response.text)
         self.assertEqual(response.json()["code"], "search_unavailable")
+        self.assertNotIn("Retry-After", response.headers)
+        problem = self.client.get("/openapi.json").json()["paths"]["/api/v1/search"]["get"]["responses"]["503"]
+        self.assertNotIn("Retry-After", problem.get("headers", {}))
+        self.assertEqual(
+            problem["content"]["application/json"]["schema"]["$ref"],
+            "#/components/schemas/ErrorResponse",
+        )
 
     def test_unavailable_sqlite_has_search_error_for_public_search_and_assistant(self):
         with patch.object(storage, "lexical_search_snapshot", side_effect=sqlite3.OperationalError("corrupt FTS")):
