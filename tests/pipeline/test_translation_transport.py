@@ -21,6 +21,7 @@ class TranslationTransportTests(unittest.TestCase):
         self.enterContext(patch.object(translate, "CACHE", {}))
         self.enterContext(patch.object(translate, "write_json"))
         self.attempts: list[float] = []
+        self.enterContext(patch("app.llm.client.time.sleep", side_effect=self.attempts.append))
         self.enterContext(patch.object(translate, "TRANSLATION_SPEC", translate.TranslationSettings()))
         self.calls: list[httpx.Request] = []
 
@@ -53,6 +54,7 @@ class TranslationTransportTests(unittest.TestCase):
                 )
 
         self.assertEqual(len(self.calls), 5)
+        self.assertEqual(self.attempts, [1.0, 2.0, 4.0, 8.0])
         self.assertEqual(str(raised.exception), "LLM request failed: HTTP 500")
         self.assertNotIn("provider secret", str(raised.exception))
 
@@ -114,6 +116,7 @@ class TranslationTransportTests(unittest.TestCase):
                 translate.translate_batch(
                     [{"id": "a", "text": "Star 7400 K and 10 km", "context": "term:star"}], "key"
                 )
+        self.assertEqual(self.attempts, [1.0, 2.0, 4.0, 8.0])
 
     def test_legacy_payload_is_unchanged(self):
         seen: list[dict] = []
@@ -155,7 +158,7 @@ class TranslationTransportTests(unittest.TestCase):
 
 
 def _items(body: dict) -> list[dict]:
-    return json.loads(body["messages"][1]["content"])["items"]
+    return json.loads(body["messages"][1]["content"])
 
 
 def item_text(body: dict) -> str:

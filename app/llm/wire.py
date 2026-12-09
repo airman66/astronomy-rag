@@ -35,7 +35,7 @@ FINAL_FINISH_REASONS: dict[str, frozenset[str | None]] = {
 UNFINISHED_MESSAGE = "Модель не завершила ответ"
 
 
-def build_transport(profile: LLMProfile) -> LLMTransport:
+def build_transport(profile: LLMProfile, *, connect_timeout: float = 5.0) -> LLMTransport:
     """Transport configured from the profile, including proxy and TLS settings."""
     try:
         explicit = profile.proxy_mode is not None and profile.proxy is not None
@@ -45,6 +45,7 @@ def build_transport(profile: LLMProfile) -> LLMTransport:
             proxy=profile.proxy if explicit else None,
             verify=profile.ssl_context or True,
             read_timeout=profile.read_timeout,
+            connect_timeout=connect_timeout,
         )
     except LLMConfigurationError as exc:
         raise LLMNotConfigured(str(exc)) from None

@@ -37,7 +37,7 @@ class ScopedTranslationCacheTests(unittest.TestCase):
             calls.append(request)
             body: dict[str, Any] = json.loads(request.content)
             bodies.append(body)
-            rows: list[dict[str, Any]] = json.loads(body["messages"][1]["content"])["items"]
+            rows: list[dict[str, Any]] = json.loads(body["messages"][1]["content"])
             requests_seen.extend(rows)
             return httpx.Response(
                 200,

@@ -9,7 +9,7 @@ from typing import Any
 
 from app.pipeline.transactions import CanonicalCommit, Replacement, canonical_commit
 from app.pipeline.translate import protected_tokens
-from app.pipeline.translation_fields import TERM_LINK, fields, get_path, set_path
+from app.pipeline.translation_fields import TERM_LINK, fields, get_path, set_editorial_path
 from scripts.translation_review.common import (
     REVIEW_VERSIONS,
     VERIFY_VERSIONS,
@@ -274,7 +274,7 @@ def _apply(
             if proposal.strip() in prior_versions.get((record_id, ru_path), ()):
                 disputed.append({**entry, "reason": "reverts_earlier_fix"})
                 continue
-            set_path(record, ru_path, proposal)
+            set_editorial_path(record, ru_path, proposal)
             applied.append(
                 {
                     **entry,

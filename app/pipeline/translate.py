@@ -22,31 +22,36 @@ import re
 import threading
 from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, cast
 
-from app.infra.config import ROOT, data_directory, load_env
+from app.infra.config import ROOT, load_env
 from app.infra.files import write_json
 from app.llm.client import (
     CallSpec,
-    Completion,
-    CompletionClient,
     LLMClient,
     RetryPolicy,
 )
-from app.llm.errors import ResponseFormatError
-from app.llm.profiles import profile_from_env, with_profile
+from app.llm.profiles import (
+    PROFILE_FACTORIES,
+    LLMProfile,
+    ProviderSettingsError,
+    profile_from_env,
+    with_profile,
+)
 from app.llm.transport import LLMTransport
+from app.llm.wire import build_transport as build_profile_transport
 from app.pipeline.transactions import Replacement, canonical_commit
 from app.pipeline.translation_fields import (
     apply_translation,
+    ensure_field,
     ensure_translation_fields,
     fields,
 )
 
-DATA = data_directory(ROOT / "data")
-TERMS = DATA / "processed/terms"
-TRANSLATION_CACHE = DATA / "processed/.translation-cache.json"
+DEFAULT_DATA = ROOT / "data"
+TRANSLATION_CACHE = Path("processed/.translation-cache.json")
 MODEL = "deepseek-flash"
 API_URL = "https://api.deepseek.com/chat/completions"
 NUMBER_RE = re.compile(r"(?<!\d)\d+(?:[.,]\d+)*(?!\d)")
@@ -77,32 +82,11 @@ PROMPT = (
 )
 
 
-class _PayloadVisitor:
-    """Validate one raw answer; the retry loop turns a ``ValueError`` into a retry."""
-
-    def __init__(self) -> None:
-        self.raw: dict[str, str] | None = None
-
-    def __call__(self, data: Any) -> dict[str, str]:
-        if not isinstance(data, dict):
-            raise ValueError("Model response must map ids to non-empty strings")
-        items = cast(dict[Any, Any], data)
-        if not all(
-            isinstance(key, str) and isinstance(value, str) and value.strip() for key, value in items.items()
-        ):
-            raise ValueError("Model response must map ids to non-empty strings")
-        mapping = cast(dict[str, str], items)
-        self.raw = mapping
-        return mapping
-
-
 class TranslationSettings:
     """Scenario settings for translation, layered on the selected profile.
 
     The profile owns the endpoint, protocol, authorization and connection; this
-    object owns the model, budget, JSON retry, attempts and the fields the
-    translation prompt and its protected tokens expect. ``reload`` may replace
-    the environment mapping, so a CLI call outside a pytest patch keeps working.
+    object owns the model, budget and retries for the translation request.
     """
 
     def __init__(
@@ -114,7 +98,7 @@ class TranslationSettings:
         attempts: int = 5,
         base_delay: float = 1.0,
         max_delay: float = 16.0,
-        read_timeout: float = 300.0,
+        read_timeout: float = 120.0,
         params: Mapping[str, Any] | None = None,
     ) -> None:
         """Initialize the translation settings with its configured dependencies."""
@@ -126,23 +110,25 @@ class TranslationSettings:
         self.retry = RetryPolicy(max(attempts, 1), base_delay, max_delay)
 
     @classmethod
-    def from_env(cls, provider: str = "deepseek", environ: Mapping[str, str] | None = None) -> Any:
+    def from_env(
+        cls, provider: str = "deepseek", environ: Mapping[str, str] | None = None
+    ) -> TranslationSettings:
         """Translation settings for ``provider`` from ``ASSISTANT_PROVIDER`` and its keys."""
         env = dict(os.environ if environ is None else environ)
-        env.setdefault("ASSISTANT_PROVIDER", provider)
+        env["ASSISTANT_PROVIDER"] = provider
         profile = profile_from_env(env)
-        model = MODEL if provider == "deepseek" and profile.model == "deepseek-flash" else profile.model
-        return cls(provider=provider, model=model, read_timeout=max(300.0, profile.read_timeout))
-
-    def spec(self) -> CallSpec:
-        """Scenario layer: budget, JSON retry and the answer validator."""
-        return CallSpec(max_tokens=self.max_tokens, params=self.params, retry=self.retry)
+        return cls(
+            provider=provider,
+            model=profile.model,
+            read_timeout=300.0 if provider == "runpod" else max(120.0, profile.read_timeout),
+            params=None if provider == "deepseek" else profile.params,
+        )
 
 
 TRANSLATION_SPEC = TranslationSettings()
 
 
-def _profile(settings: TranslationSettings | None, environ: Mapping[str, str] | None = None) -> Any:
+def _profile(settings: TranslationSettings | None, environ: Mapping[str, str] | None = None) -> LLMProfile:
     """Resolve the endpoint profile for a translation run.
 
     An explicit provider or environment asks the registry; a bare default keeps
@@ -211,10 +197,12 @@ def validate_parity(record: dict[str, Any], *, complete: bool = False) -> None:
 def translate_batch(
     items: list[dict[str, str]],
     key: str | None = None,
-    client: CompletionClient | None = None,
+    client: LLMClient | None = None,
     *,
     settings: TranslationSettings | None = None,
     environ: Mapping[str, str] | None = None,
+    cache: dict[str, str] | None = None,
+    cache_path: Path | None = None,
 ) -> dict[str, str]:
     """Translate one batch of ``{"id", "text", "context"}`` items.
 
@@ -222,12 +210,14 @@ def translate_batch(
     profile reads it from the environment when given. Protected numbers, units,
     URLs and line breaks are masked in every mode and verified after the reply.
     """
+    cache = CACHE if cache is None else cache
+    cache_path = cache_path or DEFAULT_DATA / TRANSLATION_CACHE
     resolved: dict[str, str] = {}
     unique: dict[tuple[str, str], str] = {}
     for item in items:
         source = item["text"]
         context = item.get("context", "")
-        cached = CACHE.get(translation_cache_key(source, context))
+        cached = cache.get(translation_cache_key(source, context))
         if cached is not None:
             resolved[item["id"]] = cached
         else:
@@ -241,54 +231,44 @@ def translate_batch(
         masked, markers[identifier] = _mask_layout(source)
         request_items.append({"id": identifier, "text": masked, "context": context})
     settings = settings or TRANSLATION_SPEC
-    visitor = _PayloadVisitor()
+
+    def validate(data: object) -> dict[str, str]:
+        return _validated_translations(data, markers, source_by_id)
+
     spec = CallSpec(
         max_tokens=settings.max_tokens,
         params=settings.params,
-        visitor=visitor,
+        visitor=validate,
         retry=settings.retry,
         model=settings.model,
     )
-    payload: dict[str, Any] = {"items": request_items}
+    payload = request_items if settings.provider == "deepseek" else {"items": request_items}
     if client is not None:
-        completion = _call_client(client, payload, spec)
+        completion = client.complete_sync(PROMPT, payload, spec=spec)
     else:
         env = dict(os.environ if environ is None else environ)
         if key is not None:
             env_key = "RUNPOD_API_KEY" if settings.provider == "runpod" else "DEEPSEEK_API_KEY"
             env[env_key] = key
-        profile = with_profile(_profile(settings, env), model=settings.model)
-        completion = LLMClient(profile, transport=build_transport(profile)).complete_sync(
-            PROMPT,
-            payload,
-            spec=spec,
-        )
-    return _finish_batch(items, completion, request_items, markers, source_by_id, unique)
+        profile = replace(_profile(settings, env), model=settings.model, read_timeout=settings.read_timeout)
+        transport = build_transport(profile)
+        try:
+            completion = LLMClient(profile, transport=transport).complete_sync(PROMPT, payload, spec=spec)
+        finally:
+            transport.close()
+    checked = cast(dict[str, str], completion.data)
+    with CACHE_LOCK:
+        for (source, context), identifier in unique.items():
+            cache[translation_cache_key(source, context)] = checked[identifier]
+        write_json(cache_path, cache)
+        return {
+            item["id"]: cache[translation_cache_key(item["text"], item.get("context", ""))] for item in items
+        }
 
 
-def build_transport(profile: Any) -> LLMTransport:
+def build_transport(profile: LLMProfile) -> LLMTransport:
     """The shared transport for a translation profile; the seam for local providers."""
-    explicit = profile.proxy_mode is not None
-    return LLMTransport(
-        provider=profile.provider,
-        api_type=profile.api_type,
-        proxy=profile.proxy if explicit else None,
-        verify=profile.ssl_context or True,
-        read_timeout=profile.read_timeout,
-        connect_timeout=profile.read_timeout,
-    )
-
-
-def _call_client(client: CompletionClient, payload: dict[str, Any], spec: CallSpec) -> Completion:
-    """Use the client's synchronous call; a sync-only stand-in is accepted too."""
-    sync_call = getattr(client, "complete_sync", None)
-    if callable(sync_call):
-        completion = sync_call(PROMPT, payload, spec=spec)
-        return cast(Completion, completion)
-    result: object = client.complete(PROMPT, payload)
-    if hasattr(result, "__await__"):
-        raise TypeError("translate_batch needs a synchronous completion client")
-    return cast(Completion, result)
+    return build_profile_transport(profile, connect_timeout=profile.read_timeout)
 
 
 def _mask_layout(source: str) -> tuple[str, dict[str, str]]:
@@ -303,56 +283,33 @@ def _mask_layout(source: str) -> tuple[str, dict[str, str]]:
     return LAYOUT_RE.sub(mask, source), replacements
 
 
-def _finish_batch(
-    items: list[dict[str, str]],
-    completion: Completion,
-    request_items: list[dict[str, str]],
+def _validated_translations(
+    raw: object,
     markers: dict[str, dict[str, str]],
     source_by_id: dict[str, tuple[str, str]],
-    unique: dict[tuple[str, str], str],
 ) -> dict[str, str]:
-    """Unmask and verify one answered batch, then cache it."""
-    raw: object = completion.data
+    """Unmask and validate translations before accepting the model response."""
     if not isinstance(raw, dict):
-        raise ResponseFormatError("Model response keys/values do not match request", completion.usage)
-    data = cast(dict[str, Any], raw)
-    if set(data) != {item["id"] for item in request_items} or not all(
+        raise ValueError("Model response keys/values do not match request")
+    data = cast(dict[str, object], raw)
+    if set(data) != set(markers) or not all(
         isinstance(value, str) and value.strip() for value in data.values()
     ):
-        raise ResponseFormatError("Model response keys/values do not match request", completion.usage)
+        raise ValueError("Model response keys/values do not match request")
     checked: dict[str, str] = {}
-    for item in request_items:
-        identifier = item["id"]
-        expected = markers[identifier]
+    for identifier, expected in markers.items():
         value = cast(str, data[identifier])
-        # The same failure class as the client's format errors, so callers see one contract.
         if sorted(MARKER_RE.findall(value)) != sorted(expected):
-            raise ResponseFormatError(
-                f"Protected number/unit markers changed for {identifier}",
-                usage=completion.usage,
-            )
+            raise ValueError(f"Protected number/unit markers changed for {identifier}")
         for marker, original in expected.items():
             value = value.replace(marker, original)
         source, _context = source_by_id[identifier]
         before = protected_tokens(source)
         after = protected_tokens(value)
         if before != after:
-            raise ResponseFormatError(
-                f"Numeric/unit token mismatch for {identifier}: {before!r} != {after!r}",
-                completion.usage,
-            )
+            raise ValueError(f"Numeric/unit token mismatch for {identifier}: {before!r} != {after!r}")
         checked[identifier] = value
-    with CACHE_LOCK:
-        for (source, context), identifier in unique.items():
-            CACHE[translation_cache_key(source, context)] = checked[identifier]
-        write_json(TRANSLATION_CACHE, CACHE)
-    resolved: dict[str, str] = {}
-    for item in items:
-        cached = CACHE.get(translation_cache_key(item["text"], item.get("context", "")))
-        if cached is None:
-            raise ResponseFormatError(f"missing translation for {item['id']}", completion.usage)
-        resolved[item["id"]] = cached
-    return resolved
+    return checked
 
 
 def _writable_copy(record: dict[str, Any]) -> dict[str, Any]:
@@ -381,17 +338,17 @@ class TranslationRun:
         self.path = path
         self.original = original
         self.record_id = str(original.get("id") or path.stem)
-        self.record = _writable_copy(original)
-        self.targets = _destinations(self.record)
-        self.reviewed = self.record.get("review", {}).get("status") == "reviewed"
+        self.reviewed = original.get("review", {}).get("status") == "reviewed"
+        self.record = original if self.reviewed else _writable_copy(original)
+        self.targets = {} if self.reviewed else _destinations(self.record)
 
-    def apply_cached(self) -> int:
+    def apply_cached(self, cache: Mapping[str, str]) -> int:
         """Fill every slot whose source is already cached; return the count."""
         written = 0
-        for (text, context), target in self.targets.items():
-            cached = CACHE.get(translation_cache_key(text, context))
+        for text, context in self.targets:
+            cached = cache.get(translation_cache_key(text, context))
             if cached is not None:
-                apply_translation(self.record, target, cached)
+                self.apply({(text, context): cached})
                 written += 1
         return written
 
@@ -400,10 +357,11 @@ class TranslationRun:
         for pair in translations:
             target = self.targets.get(pair)
             if target is not None:
+                ensure_field(self.record, target)
                 apply_translation(self.record, target, translations[pair])
 
     def validate(self) -> None:
-        """Ask the common client to validate the translation profile without calling the model."""
+        """Check parity against the source before planning a canonical write."""
         remaining = len(string_slots(self.record))
         validate_parity(self.record, complete=remaining == 0)
 
@@ -419,21 +377,6 @@ class TranslationRun:
                 new=self.record,
             )
         )
-
-
-def commit_records(runs: list[TranslationRun]) -> None:
-    """Validate every prepared copy, then publish the changed ones in one lock."""
-    replacements: list[Replacement] = []
-    for run in runs:
-        if run.reviewed:
-            continue
-        run.validate()
-        replacement = run.replacement()
-        if replacement is not None:
-            replacements.append(replacement)
-    if replacements:
-        with canonical_commit(DATA) as commit:
-            commit.write(replacements)
 
 
 def _record_paths(directory: Path, pattern: str) -> list[Path]:
@@ -453,22 +396,51 @@ def _record_paths(directory: Path, pattern: str) -> list[Path]:
 def main(argv: list[str] | None = None) -> None:
     """Translate every non-reviewed record in a directory, resuming from the cache."""
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--data-dir", type=Path, help="Workspace containing canonical data and the cache")
+    parser.add_argument("--env-file", type=Path, help="Load settings from an alternate .env file")
     parser.add_argument("--dir", type=Path, default=None)
     parser.add_argument("--glob", default="*.json", help="record filenames to translate")
     parser.add_argument("--batch-size", type=int, default=16)
     parser.add_argument("--max-chars", type=int, default=10_000)
-    parser.add_argument("--provider", choices=("deepseek", "runpod"), default="deepseek")
+    parser.add_argument("--provider", choices=tuple(PROFILE_FACTORIES))
     parser.add_argument("--workers", type=int, default=4)
     args = parser.parse_args(argv)
-    load_env()
-    directory = args.dir or data_directory(TERMS)
-    cache_path = data_directory(TRANSLATION_CACHE)
-    if cache_path.exists():
-        CACHE.update(json.loads(cache_path.read_text()))
-    settings = TranslationSettings.from_env(args.provider)
-    key = os.environ.get("DEEPSEEK_API_KEY", "")
-    if args.provider == "deepseek" and not key:
-        raise SystemExit("DEEPSEEK_API_KEY is missing from environment/.env")
+    load_env(args.env_file)
+    data = (args.data_dir or Path(os.getenv("DATA_DIR", str(DEFAULT_DATA)))).resolve()
+    directory = (args.dir or data / "processed/terms").resolve()
+    write_root = data if directory.is_relative_to(data) else directory
+    cache_path = data / TRANSLATION_CACHE
+    cache: dict[str, str] = json.loads(cache_path.read_text()) if cache_path.exists() else {}
+    env = dict(os.environ)
+    provider = args.provider or env.get("ASSISTANT_PROVIDER") or "deepseek"
+    env["ASSISTANT_PROVIDER"] = provider
+    if provider == "deepseek":
+        env["DEEPSEEK_API_TYPE"] = "openai_chat"
+    if provider == "runpod":
+        env.update(RUNPOD_THINKING="disabled", RUNPOD_REASONING_EFFORT="none")
+    try:
+        settings = TranslationSettings.from_env(provider, env)
+        profile = replace(_profile(settings, env), read_timeout=settings.read_timeout)
+    except ProviderSettingsError as exc:
+        parser.error(str(exc))
+    transport = build_transport(profile)
+    client = LLMClient(profile, transport=transport)
+    client.validate()
+    try:
+        _translate_records(args, directory, write_root, cache, cache_path, settings, client)
+    finally:
+        transport.close()
+
+
+def _translate_records(
+    args: argparse.Namespace,
+    directory: Path,
+    write_root: Path,
+    cache: dict[str, str],
+    cache_path: Path,
+    settings: TranslationSettings,
+    client: LLMClient,
+) -> None:
     total = [0, 0, 0]
     paths = _record_paths(directory, args.glob)
     runs: dict[Path, TranslationRun] = {}
@@ -479,19 +451,18 @@ def main(argv: list[str] | None = None) -> None:
             run = TranslationRun(path, json.loads(path.read_text()))
             if run.reviewed:
                 continue
-            hits = run.apply_cached()
+            hits = run.apply_cached(cache)
             runs[path] = run
-            if hits:
-                total[0] += hits
-                cache_hits.append(run)
+            total[0] += hits
+            cache_hits.append(run)
             for pair in run.targets:
-                if translation_cache_key(*pair) not in CACHE:
+                if translation_cache_key(*pair) not in cache:
                     pending.setdefault(pair, []).append(path)
         except Exception as exc:
             total[2] += 1
             print(f"{path.name}: {exc}", flush=True)
     # Cache-assisted updates are published before any network call.
-    _commit(cache_hits, runs, total)
+    _commit(cache_hits, write_root, total)
     packages: list[list[tuple[str, str]]] = []
     size = 0
     for pair in pending:
@@ -506,13 +477,21 @@ def main(argv: list[str] | None = None) -> None:
         packages[-1].append(pair)
         size += len(source) + len(context)
 
-    def send(number: int, pairs: list[tuple[str, str]]) -> tuple[int, list[tuple[str, str]], Any]:
+    def send(
+        number: int, pairs: list[tuple[str, str]]
+    ) -> tuple[int, list[tuple[str, str]], dict[str, str] | Exception]:
         request = [
             {"id": str(index), "text": source, "context": context}
             for index, (source, context) in enumerate(pairs)
         ]
         try:
-            return number, pairs, translate_batch(request, key, settings=settings)
+            return (
+                number,
+                pairs,
+                translate_batch(
+                    request, client=client, settings=settings, cache=cache, cache_path=cache_path
+                ),
+            )
         except Exception as exc:
             return number, pairs, exc
 
@@ -527,11 +506,13 @@ def main(argv: list[str] | None = None) -> None:
                 print(f"package {package_number}: {result}", flush=True)
                 continue
             touched: dict[Path, TranslationRun] = {}
-            for pair in pairs:
+            for index, pair in enumerate(pairs):
                 for path in pending[pair]:
-                    touched[path] = runs[path]
+                    run = runs[path]
+                    run.apply({pair: result[str(index)]})
+                    touched[path] = run
                     total[0] += 1
-            _commit(list(touched.values()), runs, total)
+            _commit(list(touched.values()), write_root, total)
             print(f"packages={completed}/{len(packages)} translated={total[0]} errors={total[2]}", flush=True)
     for path in paths:
         run = runs.get(path)
@@ -553,9 +534,10 @@ def main(argv: list[str] | None = None) -> None:
         raise SystemExit(1)
 
 
-def _commit(changed: list[TranslationRun], runs: dict[Path, TranslationRun], total: list[int]) -> None:
-    """Commit prepared records; a validation or conflict failure is counted, not raised."""
+def _commit(changed: list[TranslationRun], write_root: Path, total: list[int]) -> None:
+    """Commit valid records and retain the saved snapshots for subsequent packages."""
     replacements: list[Replacement] = []
+    saved: list[TranslationRun] = []
     for run in changed:
         try:
             run.validate()
@@ -566,10 +548,13 @@ def _commit(changed: list[TranslationRun], runs: dict[Path, TranslationRun], tot
         replacement = run.replacement()
         if replacement is not None:
             replacements.append(replacement)
+            saved.append(run)
     if not replacements:
         return
-    with canonical_commit(DATA) as commit:
+    with canonical_commit(write_root) as commit:
         commit.write(replacements)
+    for run in saved:
+        run.original = copy.deepcopy(run.record)
 
 
 __all__ = [
@@ -578,7 +563,6 @@ __all__ = [
     "TRANSLATION_SPEC",
     "TranslationRun",
     "TranslationSettings",
-    "commit_records",
     "main",
     "protected_tokens",
     "string_slots",

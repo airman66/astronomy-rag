@@ -72,9 +72,8 @@ class CompletionClient(Protocol):
     """What the assistant service needs from a client."""
 
     async def complete(self, system: str, payload: dict[str, Any]) -> Completion:
-        """Return the complete for the current completion client operation."""
+        """Complete a structured assistant request."""
         ...
-        """Return the complete for the current completion client operation."""
 
 
 @dataclass(frozen=True)
@@ -224,18 +223,18 @@ class LLMClient:
         The scenario's model, budget and protocol fields apply to both call
         styles; the endpoint, protocol and authentication stay the profile's.
         """
-        profile = None if self._profile is None else spec_profile(self._profile, spec)
+        profile = spec_profile(self.validate(), spec)
+        transport = self._transport
+        assert transport is not None
         scene = LLMClient(
             profile,
-            transport=self._transport,
+            transport=transport,
             read_timeout=self._read_timeout,
             sleep=self._sleep,
             async_sleep=self._async_sleep,
         )
-        scene._spec = spec  # noqa: SLF001 - same class, explicit share
-        if profile is not None:
-            assert self._transport is not None
-            scene._provider = WireProvider(profile, self._transport)  # noqa: SLF001
+        scene._spec = spec
+        scene._provider = WireProvider(profile, transport)
         return scene
 
     async def aclose(self) -> None:
@@ -278,7 +277,7 @@ class LLMClient:
     def complete_sync(
         self,
         system: str,
-        payload: dict[str, Any],
+        payload: dict[str, Any] | list[dict[str, str]],
         *,
         spec: CallSpec | None = None,
     ) -> Completion:
@@ -305,11 +304,9 @@ class LLMClient:
                 last = exc
             if attempt + 1 < max(retry.attempts, 1):
                 self._sleep(retry.delay(attempt))
-        error = LLMUnavailable(f"LLM request failed: {_describe(last)}")
         if isinstance(last, ResponseFormatError):
-            error.usage = last.usage
-            error.diagnostics = last.diagnostics
-        raise error from None
+            raise last
+        raise LLMUnavailable(f"LLM request failed: {_describe(last)}") from None
 
     def _complete_sync_once(self, provider: SyncWireProvider, system: str, user: str) -> Completion:
         result = provider.complete(system, user)
