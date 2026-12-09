@@ -3,7 +3,7 @@
 import logging
 import sqlite3
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from pathlib import Path
 from types import TracebackType
@@ -40,7 +40,7 @@ class SemanticReadiness:
         return self._index_allowed and loaded is not None and loaded.corpus == corpus
 
     @contextmanager
-    def request(self) -> Iterator[None]:
+    def request(self) -> Generator[None, None, None]:
         """Scope semantic reads to the live service instance."""
         with vector.use_runtime(self.index, self.encoder):
             yield

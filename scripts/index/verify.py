@@ -9,14 +9,21 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+from typing import Any, cast
 
+from app.catalog import index as index_store
 from app.catalog.corpus import corpus_digest
-from app.catalog.index import load_artifacts
 from app.pipeline.chunks import CHUNK_VERSION
 
 
 def verify_index(root: Path, *, require_current_chunking: bool = False) -> dict[str, int]:
-    index, _, chunks, manifest, config = load_artifacts(root, require_current_encoding=True)
+    """Check manifest hashes, vector mapping and optional corpus provenance."""
+    index, _mapping, raw_chunks, raw_manifest, raw_config = cast("Any", index_store).load_artifacts(
+        root, require_current_encoding=True
+    )
+    chunks = cast("dict[str, dict[str, Any]]", raw_chunks)
+    manifest = cast("dict[str, Any]", raw_manifest)
+    config = cast("dict[str, Any]", raw_config)
     if require_current_chunking:
         if config.get("chunk_version") != CHUNK_VERSION:
             raise ValueError(f"Rebuild the index with chunking version {CHUNK_VERSION}")
@@ -26,6 +33,7 @@ def verify_index(root: Path, *, require_current_chunking: bool = False) -> dict[
 
 
 def main() -> None:
+    """Verify the index directory named on the command line and print counts."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("index_dir", type=Path)
     parser.add_argument("--require-current-chunking", action="store_true")

@@ -7,9 +7,9 @@ import os
 import subprocess
 import time
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import Any, TypedDict, cast
 from unittest.mock import patch
 
 from app.assistant import retrieval
@@ -17,9 +17,10 @@ from app.assistant.retrieval import PACKING_VERSION, Evidence, EvidenceKind, Evi
 from app.catalog import search, storage, vector
 from app.catalog.corpus import corpus_digest
 from app.catalog.index import read_manifest
+from app.evaluation.packed import PackedEvidence as PackedEvidence, evidence_row as evidence_row
 from app.infra.files import checksum, write_json
 from experiments.rag_ab.baseline import ANSWER_PROMPT, PROMPT_VERSION
-from scripts.evaluation.retrieval import matches_source, percentile
+from app.evaluation import matches_source, percentile
 
 ROOT = Path(__file__).parent
 OUT = Path(os.getenv("RAG_AB_OUTPUT_DIR", str(ROOT)))
@@ -31,17 +32,6 @@ def packing_config(phase: str, variant: str, default: str) -> str:
     if phase == "packing":
         return variant
     return {"A-base": "6x8500", "A-wide": "8x11000"}.get(variant, default)
-
-
-class PackedEvidence(EvidenceReference):
-    id: str
-    kind: EvidenceKind
-    title: str
-    heading: str
-    text: str
-    url: str
-    canonical_definition: str | None
-    review_status: str
 
 
 class PackedContext(TypedDict):
@@ -61,35 +51,28 @@ def ms_since(start: float) -> float:
     return round(1000 * (time.perf_counter() - start), 3)
 
 
-def matches(row: Mapping[str, Any], option: dict) -> bool:
+def matches(row: Mapping[str, Any], option: Mapping[str, Any]) -> bool:
     quote = " ".join(option["quote"].split()).casefold()
     text = row.get("text") or row.get("evidence_text") or ""
     body = " ".join(text.split()).casefold()
     return matches_source(row, option["source"]) and (quote in body if quote else bool(body))
 
 
-def stage(rows: Sequence[Mapping[str, Any]], groups: list[list[dict]]) -> list[int | None]:
-    ranks = []
+def stage(
+    rows: Sequence[Mapping[str, Any]], groups: list[list[dict[str, Any]]]
+) -> list[int | None]:
+    ranks: list[int | None] = []
     for options in groups:
         rank = next(
-            (i for i, row in enumerate(rows, 1) if any(matches(row, option) for option in options)), None
+            (
+                i
+                for i, row in enumerate(rows, 1)
+                if any(matches(row=row, option=option) for option in options)
+            ),
+            None,
         )
         ranks.append(rank)
     return ranks
-
-
-def evidence_row(key: str, item: Evidence) -> PackedEvidence:
-    return {
-        "id": key,
-        **item.reference(),
-        "kind": item.kind,
-        "title": item.title,
-        "heading": item.heading,
-        "text": item.text,
-        "url": item.url,
-        "canonical_definition": item.canonical_definition,
-        "review_status": item.review_status,
-    }
 
 
 def capture_search(case: dict, pool: int) -> tuple[list[dict], dict[str, list[dict]], float]:
@@ -98,14 +81,17 @@ def capture_search(case: dict, pool: int) -> tuple[list[dict], dict[str, list[di
     semantic_fn = vector.search
 
     def lexical(query: str, locale: str, limit: int) -> tuple[list[dict], str | None]:
-        rows, corpus_sha = lexical_fn(query, locale, limit)
+        hits, corpus_sha = lexical_fn(query, locale, limit)
+        rows: list[dict] = list(cast(Iterable[dict], hits))
         captures["lexical"] = rows
         return rows, corpus_sha
 
     def semantic(
         query: str, locale: str, limit: int, *, corpus_sha: str | None, allow_index_load: bool
     ) -> list[dict] | None:
-        rows = semantic_fn(query, locale, limit, corpus_sha=corpus_sha, allow_index_load=allow_index_load)
+        rows: list[dict] = list(cast(Iterable[dict], semantic_fn(
+            query, locale, limit, corpus_sha=corpus_sha, allow_index_load=allow_index_load,
+        )))
         if rows is not None:
             captures["semantic"] = rows
         return rows
@@ -154,7 +140,9 @@ def packed_run(
     }
 
 
-def canonical_lexical(rows: list[dict], locale: str) -> list[dict]:
+def canonical_lexical(
+    rows: list[dict[str, Any]], locale: str
+) -> list[dict[str, Any]]:
     """A lexical hit denotes a section, so inspect its canonical text before packing."""
     result = []
     for row in rows:

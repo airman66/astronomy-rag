@@ -3,22 +3,25 @@
 import argparse
 from itertools import combinations
 from pathlib import Path
+from typing import Any
 
+from app.evaluation.artifacts import frozen_digest as digest
+from app.evaluation.artifacts import read_json
 from app.infra.files import checksum, write_json
 from experiments.gigachat4.grade import Grade
-from experiments.gigachat4.run import digest, read_json
 from experiments.qwen4.audit import paired, passes
 
 
-def summarize_review(out: Path, manual_file: Path) -> dict:
+def summarize_review(out: Path, manual_file: Path) -> dict[str, Any]:
+    """Summarize the review."""
     packets = read_json(out / "blind-packet.json")
     keys = read_json(out / "blind-key.json")
     manual = read_json(manual_file)
     grades = manual["grades"]
     if not manual["reviewer"] or not grades or not grades.keys() <= packets.keys():
         raise ValueError("Invalid reviewer or unknown blind labels")
-    per_profile: dict[str, dict] = {}
-    outcomes: dict[str, dict] = {}
+    per_profile: dict[str, dict[str, Any]] = {}
+    outcomes: dict[str, dict[Any, bool]] = {}
     for label, item in grades.items():
         packet = packets[label]
         key = keys[label]

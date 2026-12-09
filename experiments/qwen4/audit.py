@@ -5,20 +5,20 @@ import json
 import math
 import secrets
 from collections import Counter
+from collections.abc import Mapping
 from itertools import combinations
 from pathlib import Path
+from typing import Any
 
+from app.evaluation import covers, percentile, valid_sources
+from app.evaluation.artifacts import frozen_digest as digest
+from app.evaluation.artifacts import read_json
+from app.evaluation.response import evaluate_response
 from app.infra.files import checksum, write_json
 from experiments.gigachat4.grade import REVIEW_GUIDE, citation_checks, first_rank
-from experiments.gigachat4.run import EVAL, digest, read_json
+from experiments.gigachat4.run import EVAL
 from experiments.qwen4.run import CONNECT_ERRORS, PROFILE_NAMES, REPLAY_ERRORS
 from experiments.qwen4.suite import SCHEMA_VERSION, SUITES
-from scripts.evaluation.retrieval import (
-    covers,
-    evaluate_response,
-    percentile,
-    valid_sources,
-)
 
 SCORING_POLICIES = ("current", "legacy-v1")
 MECHANICAL_SCHEMA_VERSION = {"current": SCHEMA_VERSION, "legacy-v1": 1}
@@ -45,13 +45,14 @@ HISTORICAL_V1 = {
 
 def verify_inputs(
     policy: str,
-    configuration: dict,
+    configuration: Mapping[str, Any],
     inputs_sha: str,
     astronomy_sha: str,
     holdout_sha: str | None,
 ) -> None:
-    production = (configuration or {}).get("production") or {}
-    rubrics = (configuration or {}).get("rubrics") or {}
+    """Verify the inputs."""
+    production: Mapping[str, Any] = dict(configuration or {}).get("production") or {}
+    rubrics: Mapping[str, Any] = dict(configuration or {}).get("rubrics") or {}
     if policy == "legacy-v1":
         if inputs_sha != HISTORICAL_V1["frozen_inputs_sha256"]:
             raise ValueError("legacy-v1 requires the 2026-12-05 frozen inputs")
@@ -75,39 +76,46 @@ def verify_inputs(
 
 
 def load_rules(
-    provenance: dict,
+    provenance: Mapping[str, Any],
     holdout_rubric: Path | None,
     astronomy_sha: str,
     holdout_sha: str | None,
-) -> tuple[dict, dict]:
-    sources = {
+) -> tuple[dict[str, dict[str, Any]], dict[str, str | None]]:
+    """Load the rules."""
+    sources: dict[str, Path] = {
         "astronomy": EVAL / "astronomy_v1_rubric.json",
         **{k: v for k, v in SUITES.items() if k != "astronomy"},
     }
-    rules = {}
-    hashes = {}
-    questions = provenance.get("questions") or {}
+    rules: dict[str, dict[str, Any]] = {}
+    hashes: dict[str, str | None] = {}
+    questions: Mapping[str, Any] = provenance.get("questions") or {}
     for suite, path in sources.items():
         question_sha = checksum(SUITES[suite])
         frozen_sha = questions.get(suite)
         if frozen_sha is None or question_sha != frozen_sha:
             raise ValueError(f"{suite}: suite changed after freeze")
         hashes[suite] = astronomy_sha if suite == "astronomy" else question_sha
-        for row in read_json(path)["rubric" if suite == "astronomy" else "questions"]:
+        rows: list[dict[str, Any]] = read_json(
+            path
+        )["rubric" if suite == "astronomy" else "questions"]
+        for row in rows:
             rules[f"{suite}/{row['id']}"] = row
     if "holdout" in questions:
         if holdout_rubric is None:
             raise ValueError("Provide --holdout-rubric for the closed suite")
         hashes["holdout"] = holdout_sha
         for line in holdout_rubric.read_text().splitlines():
-            row = json.loads(line)
-            rules[f"holdout/{row['id']}"] = row
+            holdout_row: dict[str, Any] = json.loads(line)
+            rules[f"holdout/{holdout_row['id']}"] = holdout_row
     return rules, hashes
 
 
-def astronomy_rule(suite: str, rule: dict) -> dict:
+def astronomy_rule(
+    suite: str, rule: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Return the astronomy rule for the current audit operation."""
     if suite == "astronomy":
-        return rule
+        return dict(rule)
     if suite == "ab":
         return {**rule, "note": rule["expected"], "category": rule["kind"]}
     return {
@@ -124,21 +132,22 @@ def astronomy_rule(suite: str, rule: dict) -> dict:
     }
 
 
-def selectors(rule: dict) -> list:
-    return [
-        *rule.get("evidence", []),
-        *(
-            group
-            for fact in rule.get("facts", [])
-            for group in fact.get("evidence", [])
-        ),
-    ]
+def selectors(rule: Mapping[str, Any]) -> list[list[str]]:
+    """Return the selectors for the current audit operation."""
+    groups: list[list[str]] = list(rule.get("evidence") or [])
+    facts: list[Mapping[str, Any]] = rule.get("facts") or []
+    for fact in facts:
+        groups.extend(fact.get("evidence") or [])
+    return groups
 
 
-def expected_retrieval(suite: str, rule: dict, snapshot: dict) -> bool | None:
-    evidence = snapshot["evidence"]
+def expected_retrieval(
+    suite: str, rule: Mapping[str, Any], snapshot: Mapping[str, Any]
+) -> bool | None:
+    """Return the expected retrieval for the current audit operation."""
+    evidence: list[dict[str, Any]] = snapshot["evidence"]
     if suite in ("astronomy", "ab", "oae"):
-        facts = astronomy_rule(suite, rule)["facts"]
+        facts: list[dict[str, Any]] = astronomy_rule(suite, rule)["facts"]
         ranks = [
             first_rank(evidence, fact["sources"]) for fact in facts if fact["sources"]
         ]
@@ -153,8 +162,13 @@ def expected_retrieval(suite: str, rule: dict, snapshot: dict) -> bool | None:
 
 
 def check(
-    suite: str, rule: dict, row: dict, snapshot: dict, policy: str = "current"
-) -> tuple[dict, dict | None]:
+    suite: str,
+    rule: Mapping[str, Any],
+    row: Mapping[str, Any],
+    snapshot: Mapping[str, Any],
+    policy: str = "current",
+) -> tuple[dict[str, bool], dict[str, Any] | None]:
+    """Return the check for the current audit operation."""
     if "result" not in row:
         return {}, None
     result = row["result"]
@@ -182,7 +196,7 @@ def check(
         return checks, None
     if suite == "holdout":
         diagnostics = rule["diagnostic"]
-        allowed = {}
+        allowed: dict[tuple[str, str | None], set[str]] = {}
         for item in rule["allowed_sources"]:
             key = item["record_id"], item["section_id"]
             allowed.setdefault(key, set()).update(item["chunk_ids"])
@@ -235,24 +249,24 @@ def check(
     return checks, blind
 
 
-def metrics(rows: list[dict]) -> dict:
+def metrics(rows: list[Mapping[str, Any]]) -> dict[str, Any]:
+    """Return the metrics for the current audit operation."""
     readable = [row for row in rows if row["checks"]]
     states = Counter(row["error"] or "ok" for row in rows)
-    completion = [row["usage"].get("completion_tokens") for row in rows]
-    prompt = [row["usage"].get("prompt_tokens") for row in rows]
-    costs = [row["usage"].get("cost") for row in rows]
-    measured = [cost for cost in costs if type(cost) in (float, int)]
+    usages: list[Mapping[str, Any]] = [row["usage"] for row in rows]
+    completion = [usage.get("completion_tokens") for usage in usages]
+    prompt = [usage.get("prompt_tokens") for usage in usages]
+    costs = [usage.get("cost") for usage in usages]
+    measured = [cost for cost in costs if isinstance(cost, (int, float))]
     timing = [row["llm_ms"] / 1000 for row in rows]
     readable_timing = [row["llm_ms"] / 1000 for row in readable]
+    details: list[Mapping[str, Any]] = [
+        usage.get("completion_tokens_details") or {} for usage in usages
+    ]
     reasoning = [
-        value
-        for row in rows
-        if type(
-            value := (row["usage"].get("completion_tokens_details") or {}).get(
-                "reasoning_tokens"
-            )
-        )
-        is int
+        details_value
+        for detail in details
+        if type(details_value := detail.get("reasoning_tokens")) is int
     ]
     reasoning_chars = [
         row["reasoning_chars"] for row in rows if type(row["reasoning_chars"]) is int
@@ -277,8 +291,9 @@ def metrics(rows: list[dict]) -> dict:
         "reasoning_tokens_rows": len(reasoning),
         "reasoning_chars_p50": percentile(reasoning_chars, 0.50),
         "reasoning_chars_p95": percentile(reasoning_chars, 0.95),
-        "prompt_tokens": sum(x for x in prompt if type(x) is int),
-        "completion_tokens": sum(x for x in completion if type(x) is int),
+        "prompt_tokens": sum(int(x) for x in prompt if isinstance(x, int)),
+        "completion_tokens": sum(int(x) for x in completion if isinstance(x, int)),
+
         "token_usage_rows": sum(type(x) is int for x in completion),
         "cost_usd_reported": round(sum(measured), 8) if measured else None,
         "cost_rows": len(measured),
@@ -296,7 +311,8 @@ def metrics(rows: list[dict]) -> dict:
     }
 
 
-def passes(row: dict) -> bool:
+def passes(row: Mapping[str, Any]) -> bool:
+    """Return the passes for the current audit operation."""
     live = [
         passed
         for key, passed in row["checks"].items()
@@ -305,8 +321,11 @@ def passes(row: dict) -> bool:
     return bool(live) and all(live)
 
 
-def repeat_stability(rows: list[dict], repeated: set[str]) -> dict:
-    outcomes = {case_id: [] for case_id in repeated}
+def repeat_stability(
+    rows: list[dict[str, Any]], repeated: set[str]
+) -> dict[str, int]:
+    """Return the repeat stability for the current audit operation."""
+    outcomes: dict[str, list[bool]] = {case_id: [] for case_id in repeated}
     for row in rows:
         if row["id"] in outcomes:
             outcomes[row["id"]].append(passes(row))
@@ -319,7 +338,8 @@ def repeat_stability(rows: list[dict], repeated: set[str]) -> dict:
     }
 
 
-def paired(before: dict, after: dict) -> dict:
+def paired(before: Mapping[str, bool], after: Mapping[str, bool]) -> dict[str, int | float]:
+    """Return the paired for the current audit operation."""
     both = before.keys() & after.keys()
     before_wins = sum(before[key] and not after[key] for key in both)
     after_wins = sum(after[key] and not before[key] for key in both)
@@ -339,7 +359,10 @@ def paired(before: dict, after: dict) -> dict:
     }
 
 
-def checkpoint_rows(path: Path, partial: bool) -> dict:
+def checkpoint_rows(
+    path: Path, partial: bool
+) -> dict[tuple[str, int], dict[str, Any]]:
+    """Return the checkpoint rows for the current audit operation."""
     content = path.read_bytes()
     if partial and content and not content.endswith(b"\n"):
         content = content.rpartition(b"\n")[0]
@@ -351,8 +374,12 @@ def checkpoint_rows(path: Path, partial: bool) -> dict:
 
 
 def with_retries(
-    rows: dict, path: Path, partial: bool, errors: set[str] = CONNECT_ERRORS
-) -> dict:
+    rows: dict[tuple[str, int], dict[str, Any]],
+    path: Path,
+    partial: bool,
+    errors: set[str] = CONNECT_ERRORS,
+) -> dict[tuple[str, int], dict[str, Any]]:
+    """Return the with retries for the current audit operation."""
     if not path.exists():
         return rows
     for key, replay in checkpoint_rows(path, partial).items():
@@ -379,6 +406,7 @@ def run(
     partial: bool,
     policy: str = "current",
 ) -> None:
+    """Return the run for the current audit operation."""
     if policy not in SCORING_POLICIES:
         raise ValueError(f"unknown scoring policy {policy!r}")
     inputs = out / "inputs.json"
@@ -387,13 +415,15 @@ def run(
     astronomy_path = EVAL / "astronomy_v1_rubric.json"
     astronomy_sha = checksum(astronomy_path)
     holdout_sha = checksum(holdout_rubric) if holdout_rubric else None
-    configuration = frozen.get("configuration") or {}
+    configuration: dict[str, Any] = frozen.get("configuration") or {}
     verify_inputs(policy, configuration, inputs_sha, astronomy_sha, holdout_sha)
     rules, hashes = load_rules(
         configuration, holdout_rubric, astronomy_sha, holdout_sha
     )
-    rules_by_request = {}
-    retrieval = {}
+    rules_by_request: dict[
+        tuple[str, int], list[tuple[str, str, dict[str, Any]]]
+    ] = {}
+    retrieval: dict[str, bool | None] = {}
     for case in frozen["cases"]:
         case_id, request_id, replicate = case["id"], case["request"], case["replicate"]
         snapshot = frozen["requests"][request_id]
@@ -404,7 +434,7 @@ def run(
         )
         if replicate == 0:
             retrieval[case_id] = expected_retrieval(suite, rule, snapshot)
-    primary = {
+    primary: set[str] = {
         aliases[0][0]
         for (_, replicate), aliases in rules_by_request.items()
         if replicate == 0
@@ -413,11 +443,11 @@ def run(
     blind_key_path = out / "blind-seed.json"
     if not blind_key_path.is_file():
         write_json(blind_key_path, {"salt": secrets.token_hex(16)})
-    salt = read_json(blind_key_path)["salt"]
-    grading = {}
-    blind = {}
-    all_rows = {}
-    configs = {}
+    salt: str = read_json(blind_key_path)["salt"]
+    grading: dict[str, dict[str, Any]] = {}
+    blind: dict[str, dict[str, Any]] = {}
+    all_rows: dict[str, list[dict[str, Any]]] = {}
+    configs: dict[str, dict[str, Any]] = {}
     for profile in PROFILE_NAMES:
         results = out / f"{profile}-answers.jsonl"
         if not results.exists():
@@ -446,9 +476,12 @@ def run(
             snapshot = frozen["requests"][request_id]
             if row["request_sha256"] != digest([frozen["system"], snapshot["payload"]]):
                 raise ValueError(f"{profile}: request checksum mismatch")
-            for case_id, suite, rule in rules_by_request[request_id, replicate]:
+            aliases: list[tuple[str, str, dict[str, Any]]] = rules_by_request[
+                request_id, replicate
+            ]
+            for case_id, suite, rule in aliases:
                 checks, packet = check(suite, rule, row, snapshot, policy)
-                detail = {
+                detail: dict[str, Any] = {
                     "id": case_id,
                     "suite": suite,
                     "replicate": replicate,
@@ -484,8 +517,8 @@ def run(
                         "answer_sha256": digest(packet),
                         "checks": checks,
                     }
-    by_suite = {}
-    winners = {}
+    by_suite: dict[str, dict[str, Any]] = {}
+    winners: dict[str, dict[str, bool]] = {}
     for profile, rows in all_rows.items():
         winners[profile] = {
             row["id"]: passes(row)
@@ -529,7 +562,7 @@ def run(
                 for name in sorted({r["category"] for r in rows})
             },
         }
-    summary = {
+    summary: dict[str, Any] = {
         "inputs_sha256": inputs_sha,
         "scoring_policy": policy,
         "mechanical_schema_version": MECHANICAL_SCHEMA_VERSION[policy],

@@ -11,9 +11,9 @@ from app.assistant.client import AssistantUnavailable, Completion
 from app.assistant.prompts import ANSWER_PROMPT
 from app.assistant.retrieval import PACKING_VERSION
 from app.assistant.service import ModelReply
-from app.infra.config import LLMSettings
 from app.infra.files import write_json
 from app.llm.gigachat import GigaChatOAuth
+from app.llm.legacy import LLMSettings
 from app.llm.transport import LLMTransport
 from experiments.rag_ab import baseline, live, providers, report
 from experiments.rag_ab.gigachat import GigaChatClient

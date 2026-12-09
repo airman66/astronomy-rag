@@ -11,7 +11,7 @@ from typing import Any
 from app.infra.files import write_json
 from experiments.rag_ab.live import usage_totals
 from experiments.rag_ab.retrieval import CONFIGS, OLD, OUT, ROOT, packing_config, questions_with_sha
-from scripts.evaluation.retrieval import percentile
+from app.evaluation import percentile
 
 PHASES = ("packing", "llm", "oae", "legacy", "repeat", "repeat2")
 

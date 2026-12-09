@@ -8,10 +8,10 @@ from unittest.mock import Mock, patch
 import requests
 from fastapi.testclient import TestClient
 
-from app.runtime import SemanticReadiness
 from app.catalog import bge, storage, vector
 from app.catalog.corpus import corpus_digest
 from app.infra.files import checksum
+from app.runtime import SemanticReadiness
 from scripts.catalog_release import publish
 from tests.catalog.fixtures import bind_vector_index, embedding_payload, seed_vector_index
 from tests.support.api import ANSWER_PATH, ApiCase

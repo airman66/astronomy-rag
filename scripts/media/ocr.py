@@ -8,24 +8,38 @@ import re
 import subprocess
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
+from typing import Any, cast
 
 from app.infra.config import data_directory
 from app.infra.files import existing_path, write_json
 
-
-def scan(path: Path) -> dict:
-    import pytesseract
+# pytesseract ships no type stubs. These are the only two calls used here; each
+# returns a mapping (image_to_data with Output.DICT) or a plain string.
+try:
+    import pytesseract  # pyright: ignore[reportMissingTypeStubs]
     from PIL import Image
-    from pytesseract import Output
+    from pytesseract import Output  # pyright: ignore[reportMissingTypeStubs]
+except ImportError:  # Optional media dependencies, reported per image instead.
+    pytesseract = None  # type: ignore[assignment]
+    Output = None  # type: ignore[assignment]
+    Image = None  # type: ignore[assignment]
 
+
+def scan(path: Path) -> dict[str, Any]:
+    """Return the recognized words, their confidence and boxes for one image."""
     try:
+        if pytesseract is None or Output is None or Image is None:
+            raise ImportError("pytesseract and Pillow are required for OCR")
         with Image.open(path) as image:
             dimensions = image.size
             image.thumbnail((2400, 2400))
-            recognized = pytesseract.image_to_data(
-                image.convert("RGB"), lang="eng", output_type=Output.DICT, config="--psm 11", timeout=45
+            recognized = cast(
+                dict[str, list[Any]],
+                pytesseract.image_to_data(  # pyright: ignore[reportUnknownMemberType]
+                    image.convert("RGB"), lang="eng", output_type=Output.DICT, config="--psm 11", timeout=45
+                ),
             )
-        words = []
+        words: list[dict[str, Any]] = []
         for i, value in enumerate(recognized["text"]):
             if value.strip() and float(recognized["conf"][i]) >= 45:
                 words.append(
@@ -41,15 +55,21 @@ def scan(path: Path) -> dict:
 
 
 def labels(path: Path, language: str) -> list[str]:
-    import pytesseract
-    from PIL import Image
-
+    """Return the non-empty text lines recognized on one image."""
+    if pytesseract is None or Image is None:
+        raise ImportError("pytesseract and Pillow are required for OCR")
     with Image.open(path) as image:
-        text = pytesseract.image_to_string(image.convert("RGB"), lang=language, config="--psm 11")
+        text = cast(
+            str,
+            pytesseract.image_to_string(  # pyright: ignore[reportUnknownMemberType]
+                image.convert("RGB"), lang=language, config="--psm 11"
+            ),
+        )
     return [line.strip() for line in text.splitlines() if line.strip()]
 
 
 def ocr_latin(path: Path) -> str:
+    """Return up to twelve confident Latin words found by the tesseract CLI."""
     result = subprocess.run(
         ["tesseract", str(path), "stdout", "-l", "eng+rus", "tsv"],
         capture_output=True,
@@ -57,7 +77,7 @@ def ocr_latin(path: Path) -> str:
         timeout=25,
         check=False,
     )
-    words = []
+    words: list[str] = []
     for line in result.stdout.splitlines()[1:]:
         fields = line.split("\t")
         if len(fields) >= 12:
@@ -72,6 +92,7 @@ def ocr_latin(path: Path) -> str:
 
 
 def main() -> None:
+    """Parse options and run the OCR command."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--kind", choices=("diagram", "media", "all"), default="all")
     parser.add_argument("--workers", type=int, default=4)
@@ -82,7 +103,11 @@ def main() -> None:
         paths = [path for path in paths if path.name.startswith(args.kind + "_")]
     report = data / "media" / "localization" / "image_ocr.json"
     previous = existing_path(report, data / "image_ocr.json")
-    existing = {row["path"]: row for row in json.loads(previous.read_text())} if previous.exists() else {}
+    existing: dict[str, dict[str, Any]] = (
+        {str(row["path"]): cast(dict[str, Any], row) for row in cast(list[Any], json.loads(previous.read_text()))}
+        if previous.exists()
+        else {}
+    )
     pending = [path for path in paths if str(path) not in existing]
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
         for future in as_completed([pool.submit(scan, path) for path in pending]):

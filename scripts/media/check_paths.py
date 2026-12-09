@@ -11,6 +11,7 @@ from app.infra.files import write_json
 
 
 def main() -> None:
+    """Parse options and run the check paths command."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-dir", type=Path, default=data_directory())
     parser.add_argument("--verify-hashes", action="store_true")

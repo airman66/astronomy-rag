@@ -1,3 +1,5 @@
+"""Public hybrid search over the current catalogue and index."""
+
 from typing import Literal
 
 from fastapi import APIRouter, Query

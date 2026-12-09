@@ -26,6 +26,12 @@ IMAGE_SUFFIXES = (".jpg", ".jpeg", ".png", ".webp", ".svg")
 LICENSES = ("cc by", "cc-by", "cc0", "public domain", "pd-")
 RATE_LOCK = Lock()
 LAST_REQUEST = 0.0
+
+
+def mark_request() -> float:
+    """Record the current monotonic time as the last API request and return it."""
+    globals()["LAST_REQUEST"] = time.monotonic()
+    return time.monotonic()
 TITLE_OVERRIDES = {
     "Apollo": "Apollo program",
     "Andromeda": "Andromeda (constellation)",
@@ -69,8 +75,12 @@ TITLE_OVERRIDES = {
 # These concrete matches were checked against the glossary definitions and rejected.
 
 
-def api(host: str, **params: str | int) -> dict:
-    global LAST_REQUEST
+def api(host: str, **params: str | int) -> dict[str, Any]:
+    """Query the MediaWiki action API on ``host`` with a global rate limit.
+
+    Retries on throttling and transient network errors; returns an empty
+    object if all attempts fail.
+    """
     query = urllib.parse.urlencode({"action": "query", "format": "json", "formatversion": 2, **params})
     request = urllib.request.Request(f"https://{host}/w/api.php?{query}", headers=HEADERS)
     for attempt in range(4):
@@ -79,9 +89,10 @@ def api(host: str, **params: str | int) -> dict:
                 delay = 0.55 - (time.monotonic() - LAST_REQUEST)
                 if delay > 0:
                     time.sleep(delay)
-                LAST_REQUEST = time.monotonic()
+                mark_request()
             with urllib.request.urlopen(request, timeout=25) as response:
-                return json.load(response)
+                payload: dict[str, Any] = json.load(response)
+                return payload
         except urllib.error.HTTPError as exc:
             if exc.code != 429 or attempt == 3:
                 raise
@@ -94,26 +105,31 @@ def api(host: str, **params: str | int) -> dict:
 
 
 def plain(value: str) -> str:
+    """Return the plain for the current sources operation."""
     return html.unescape(re.sub(r"<[^>]+>", " ", value)).strip()
 
 
 def freely_licensed(value: str) -> bool:
+    """Return the freely licensed for the current sources operation."""
     name = value.casefold().strip()
     return name == "pd" or any(token in name for token in LICENSES)
 
 
 def normalized(value: str) -> list[str]:
+    """Return the normalized for the current sources operation."""
     return re.findall(r"[a-zа-яё0-9]+", value.casefold().replace("–", "-"))
 
 
 def file_ok(title: str) -> bool:
+    """Return the file ok for the current sources operation."""
     name = title.casefold()
     return name.endswith(IMAGE_SUFFIXES) and not any(
         bad in name for bad in ("flag of", "logo", "icon", "seal of", "coat of arms", "wordmark")
     )
 
 
-def pages(host: str, title: str, search: bool = False) -> list[dict]:
+def pages(host: str, title: str, search: bool = False) -> list[dict[str, Any]]:
+    """Return the pages for the current sources operation."""
     params = {
         "prop": "pageimages|pageprops",
         "piprop": "name",
@@ -135,7 +151,8 @@ def pages(host: str, title: str, search: bool = False) -> list[dict]:
     return api(host, **params).get("query", {}).get("pages", [])
 
 
-def files(title: str) -> list[dict]:
+def files(title: str) -> list[dict[str, Any]]:
+    """Return the files for the current sources operation."""
     data = api(
         "commons.wikimedia.org",
         generator="search",
@@ -149,7 +166,8 @@ def files(title: str) -> list[dict]:
     return data.get("query", {}).get("pages", [])
 
 
-def image_metadata(title: str, host: str = "commons.wikimedia.org") -> dict | None:
+def image_metadata(title: str, host: str = "commons.wikimedia.org") -> dict[str, Any] | None:
+    """Return the image metadata for the current sources operation."""
     params = {
         "titles": title,
         "prop": "imageinfo",
@@ -158,25 +176,31 @@ def image_metadata(title: str, host: str = "commons.wikimedia.org") -> dict | No
     }
     if title.casefold().endswith(".svg"):
         params["iiurlparam"] = "lang=ru"
-    data = api(host, **params)
-    for page in data.get("query", {}).get("pages", []):
-        info = (page.get("imageinfo") or [{}])[0]
-        meta = info.get("extmetadata") or {}
-        license_name = plain(meta.get("LicenseShortName", {}).get("value", ""))
+    data: dict[str, Any] = api(host, **params)
+    query: dict[str, Any] = data.get("query") or {}
+    for page in query.get("pages", []):
+        infos: list[dict[str, Any]] = page.get("imageinfo") or [{}]
+        info: dict[str, Any] = infos[0]
+        meta: dict[str, Any] = info.get("extmetadata") or {}
+        license_entry: dict[str, Any] = meta.get("LicenseShortName") or {}
+        license_name = plain(license_entry.get("value", ""))
         if not freely_licensed(license_name):
             continue
         url = info.get("thumburl") or info.get("url")
         if not url:
             continue
+        license_url: dict[str, Any] = meta.get("LicenseUrl") or {}
+        artist: dict[str, Any] = meta.get("Artist") or {}
+        credit_text: dict[str, Any] = meta.get("Credit") or {}
         return {
             "file_title": page["title"],
             "file_page": info.get("descriptionurl"),
             "download_url": url,
             "original_url": info.get("url"),
             "license": license_name,
-            "license_url": plain(meta.get("LicenseUrl", {}).get("value", "")),
-            "author": plain(meta.get("Artist", {}).get("value", "")),
-            "credit": plain(meta.get("Credit", {}).get("value", "")),
+            "license_url": plain(license_url.get("value", "")),
+            "author": plain(artist.get("value", "")),
+            "credit": plain(credit_text.get("value", "")),
             "source_wiki": host,
             "original_width": info.get("width"),
             "original_height": info.get("height"),
@@ -184,7 +208,8 @@ def image_metadata(title: str, host: str = "commons.wikimedia.org") -> dict | No
     return None
 
 
-def candidate_titles(item: dict) -> list[tuple[str, str, int]]:
+def candidate_titles(item: dict[str, Any]) -> list[tuple[str, str, int]]:
+    """Return the candidate titles for the current sources operation."""
     title_en, title_ru = item["title_en"], item["title_ru"]
     if not isinstance(title_en, str) or not isinstance(title_ru, str):
         raise ValueError("Cover titles must be strings")
@@ -229,7 +254,8 @@ def candidate_titles(item: dict) -> list[tuple[str, str, int]]:
     return found[:5]
 
 
-def discover(item: dict) -> dict:
+def discover(item: dict[str, Any]) -> dict[str, Any]:
+    """Return the discover for the current sources operation."""
     number = item["term_number"]
     try:
         for file_title, article, score in candidate_titles(item):
@@ -260,6 +286,7 @@ def discover(item: dict) -> dict:
 
 
 def discover_all(workers: int) -> None:
+    """Discover the all."""
     manifest = load_manifest()
     cached = selection_input(CACHE.name)
     existing: dict[str, Any] = (
@@ -292,6 +319,7 @@ def discover_all(workers: int) -> None:
 
 
 def download(url: str, target: Path) -> None:
+    """Return the download for the current sources operation."""
     request = urllib.request.Request(url, headers=HEADERS)
     for attempt in range(4):
         try:

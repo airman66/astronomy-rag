@@ -1,3 +1,5 @@
+"""Media metadata and cacheable localized file responses."""
+
 from typing import Literal
 
 from fastapi import APIRouter, Query, Request, Response
@@ -16,6 +18,7 @@ router = APIRouter(prefix="/media")
 
 @router.get("/{media_id}", response_model=MediaDetail, responses={404: {"model": ErrorResponse}, **RATE_LIMITED})
 def media_detail(media_id: str) -> MediaDetail | JSONResponse:
+    """Return the media detail for the current media operation."""
     item = storage.get_media(media_id)
     if not item:
         return error(404, "media_not_found", "Медиа не найдено")
@@ -38,6 +41,7 @@ def media_file(
     locale: Literal["ru", "en"] = "ru",
     v: str | None = Query(None, max_length=64),
 ) -> Response:
+    """Return the media file for the current media operation."""
     item = storage.get_media(media_id)
     if not item:
         return media_not_found("media_not_found", "Медиа не найдено", v)

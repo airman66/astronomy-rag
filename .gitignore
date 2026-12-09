@@ -21,3 +21,5 @@ data/releases/
 /.benchmark-runs/
 .canonical-write.lock
 .canonical-intent.json
+
+.manifest.json.lock

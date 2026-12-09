@@ -13,9 +13,9 @@ from app.assistant.client import AssistantUnavailable, LLMClient
 from app.assistant import service
 from app.assistant.prompts import ANSWER_PROMPT, PROMPT_VERSION
 from app.catalog import storage
-from app.infra.config import LLMSettings
+from app.llm.legacy import LLMSettings
 from app.llm.transport import LLMTransport
-from scripts.evaluation.retrieval import covers, percentile, valid_sources
+from app.evaluation import covers, percentile, valid_sources
 
 from retrieval import load_questions, source_groups
 
@@ -100,7 +100,7 @@ async def capture(
         read_timeout=35.0,
         connect_timeout=5.0,
     ) as transport:
-        client = LLMClient(ZeroTemperature(transport), settings)
+        client = LLMClient.from_defaults(ZeroTemperature(transport), settings)
         client.configured_settings()
         print(
             json.dumps(
@@ -276,7 +276,7 @@ async def grade(selected: dict[str, dict], paths: list[Path], concurrency: int) 
         read_timeout=35.0,
         connect_timeout=5.0,
     ) as transport:
-        client = LLMClient(ZeroTemperature(transport), settings)
+        client = LLMClient.from_defaults(ZeroTemperature(transport), settings)
         client.configured_settings()
         valid = [
             case

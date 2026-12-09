@@ -1,3 +1,5 @@
+"""Derive a stable client identity and address from a request."""
+
 import hashlib
 import hmac
 import ipaddress
@@ -33,6 +35,7 @@ def client_ip(request: Request) -> str:
 
 
 def client_identity(request: Request) -> tuple[str, str]:
+    """Return the rate-limit identity (signed session or IP) and the client address."""
     ip = client_ip(request)
     session = request.cookies.get("glossary_session", "")
     secret = os.getenv("SESSION_SECRET", "")

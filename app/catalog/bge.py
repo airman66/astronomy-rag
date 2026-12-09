@@ -4,9 +4,12 @@ import math
 import os
 import threading
 import time
+from typing import Any
 
 import numpy as np
 import requests
+from numpy.typing import NDArray
+from requests.adapters import HTTPAdapter
 
 from app.catalog.embedding import ENCODING, RERANKER, RERANKER_REVISION
 from app.infra.metrics import count
@@ -33,6 +36,7 @@ class Client:
     """HTTP client for the internal BGE service that keeps connections alive between calls."""
 
     def __init__(self) -> None:
+        """Initialize the client with its configured dependencies."""
         self._lock = threading.Lock()
         self._closing = False
         self.session: requests.Session | None = None
@@ -43,7 +47,7 @@ class Client:
         """Whether the client was closed and has not been reopened since."""
         return self._closed.is_set()
 
-    def post(self, path: str, payload: dict, timeout: float) -> dict:
+    def post(self, path: str, payload: dict[str, Any], timeout: float) -> dict[str, Any]:
         """Send one JSON request, reusing the pooled connection when possible."""
         session = self._reusable()
         base_url = (os.getenv("BGE_URL") or "http://bge:8080").rstrip("/")
@@ -55,7 +59,8 @@ class Client:
         if path == "embeddings" and response.status_code == 429:
             raise EmbeddingBusy("BGE encoder is busy")
         response.raise_for_status()
-        return response.json()
+        body: dict[str, Any] = response.json()
+        return body
 
     def _reusable(self) -> requests.Session:
         with self._lock:
@@ -65,10 +70,11 @@ class Client:
             if session is None:
                 session = self.session = requests.Session()
                 session.trust_env = False
-                adapter = requests.adapters.HTTPAdapter(pool_connections=1, pool_maxsize=POOL_SIZE)
+                adapter = HTTPAdapter(pool_connections=1, pool_maxsize=POOL_SIZE)
                 session.mount("http://", adapter)
                 session.mount("https://", adapter)
             return session
+
     def _discard(self, session: requests.Session) -> None:
         # A stale pooled socket may be the cause; the next call dials a fresh connection.
         with self._lock:
@@ -89,6 +95,7 @@ class Client:
             session.close()
 
     def __exit__(self, *_exc: object) -> None:
+        """Release the client resources when the scope exits."""
         self.close()
 
     def reopen(self) -> None:
@@ -98,6 +105,7 @@ class Client:
         self._closed.clear()
 
     def __enter__(self) -> "Client":
+        """Enter the managed client scope."""
         return self
 
 
@@ -123,16 +131,25 @@ def close() -> None:
         current.close()
 
 
-def _post(path: str, payload: dict, timeout: float) -> dict:
+def _post(path: str, payload: dict[str, Any], timeout: float) -> dict[str, Any]:
     return client().post(path, payload, timeout)
 
 
-def encode(texts: list[str], *, timeout: float = QUERY_TIMEOUT) -> np.ndarray:
+def _number(value: object) -> float:
+    """Accept only a JSON number from the BGE response, rejecting bools and strings."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise ValueError("BGE response is not a number")
+    return float(value)
+
+
+def encode(texts: list[str], *, timeout: float = QUERY_TIMEOUT) -> NDArray[np.float32]:
     """Encode texts through the process-wide client and validate the pinned contract."""
     return encode_with(None, texts, timeout=timeout)
 
 
-def encode_with(encoder: Client | None, texts: list[str], *, timeout: float = QUERY_TIMEOUT) -> np.ndarray:
+def encode_with(
+    encoder: Client | None, texts: list[str], *, timeout: float = QUERY_TIMEOUT,
+) -> NDArray[np.float32]:
     """Encode texts through ``encoder`` or the process-wide client, validating the pinned contract."""
     started = time.perf_counter()
     count("astronomy_embedding_requests_total")
@@ -176,7 +193,7 @@ def rerank_with(
             encoder.post("rerank", {"query": query, "passages": passages}, RERANK_TIMEOUT) if encoder is not None else
             _post("rerank", {"query": query, "passages": passages}, RERANK_TIMEOUT)
         )
-        scores = [float(score) for score in payload["scores"]]
+        scores = [_number(score) for score in payload["scores"]]
         if (
             payload["model"] != RERANKER or payload["revision"] != RERANKER_REVISION
             or len(scores) != len(passages) or not all(math.isfinite(score) for score in scores)

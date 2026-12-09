@@ -3,7 +3,7 @@
 import asyncio
 import logging
 import time
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -23,7 +23,7 @@ def _method(instance: object, name: str) -> Callable[..., Any] | None:
 
 
 @asynccontextmanager
-async def service_lifetime(release: Path | None, client: object) -> AsyncIterator[SemanticReadiness]:
+async def service_lifetime(release: Path | None, client: object) -> AsyncGenerator[SemanticReadiness, None]:
     """Verify the pinned release, start readiness, and close the active generation."""
     index_allowed = True
     if release is not None:

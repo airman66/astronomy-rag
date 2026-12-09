@@ -4,6 +4,8 @@ import hashlib
 import json
 from typing import Any
 
+from app.infra.json_types import object_list, object_mapping
+
 SNAPSHOT_SCHEMA = "review-verify-snapshot/1"
 DECISIONS = {"accept", "reject", "uncertain"}
 
@@ -61,13 +63,9 @@ def validate_verification(
     results: object, expected: dict[str, str],
 ) -> dict[str, dict[str, Any]]:
     """Accept exactly one verified decision for every requested proposal."""
-    if not isinstance(results, list):
-        raise ValueError("Verification results must be a list")
     decisions: dict[str, dict[str, Any]] = {}
-    for entry in results:
-        if not isinstance(entry, dict):
-            raise ValueError("Verification result must be an object")
-        item: dict[str, Any] = entry
+    for entry in object_list(results):
+        item: dict[str, Any] = object_mapping(entry)
         identifier: object = item.get("id")
         if not isinstance(identifier, str) or identifier not in expected or identifier in decisions:
             raise ValueError("Unknown or duplicate verification ID")

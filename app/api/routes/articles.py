@@ -1,4 +1,6 @@
-from typing import Literal
+"""Paginated article listing, record detail, and PDF downloads."""
+
+from typing import Any, Literal, cast
 
 from fastapi import APIRouter, Query, Response
 from fastapi.responses import FileResponse, JSONResponse
@@ -21,6 +23,7 @@ def articles(
     status: Literal["", "draft", "reviewed"] = "",
     locale: Literal["ru", "en"] = "ru",
 ) -> ListResponse:
+    """Return the articles for the current articles operation."""
     items, total = storage.list_records(
         "article", page=page, page_size=page_size, locale=locale, query=q, status=status
     )
@@ -29,6 +32,7 @@ def articles(
 
 @router.get("/{article_id}", response_model=RecordDetail, responses={404: {"model": ErrorResponse}, **RATE_LIMITED})
 def article_detail(article_id: str) -> RecordDetail | JSONResponse:
+    """Return the article detail for the current articles operation."""
     record = storage.get_article(article_id)
     if not record:
         return error(404, "article_not_found", "Статья не найдена")
@@ -41,10 +45,11 @@ def article_detail(article_id: str) -> RecordDetail | JSONResponse:
     responses={200: {"content": {"application/pdf": {}}}, 404: {"model": ErrorResponse}, **RATE_LIMITED},
 )
 def article_source_pdf(article_id: str) -> Response:
+    """Return the article source PDF for the current articles operation."""
     record = storage.get_article(article_id)
     if not record:
         return error(404, "article_not_found", "Статья не найдена")
-    path = review_pdf(storage.DATA, record, "en")
+    path = review_pdf(storage.DATA, cast("dict[str, Any]", record), "en")
     if path is None:
         return error(404, "article_file_not_found", "Оригинальный PDF не найден")
     return FileResponse(path, media_type="application/pdf", filename=path.name)
@@ -56,10 +61,11 @@ def article_source_pdf(article_id: str) -> Response:
     responses={200: {"content": {"application/pdf": {}}}, 404: {"model": ErrorResponse}, **RATE_LIMITED},
 )
 def article_translation_pdf(article_id: str) -> Response:
+    """Return the article translation PDF for the current articles operation."""
     record = storage.get_article(article_id)
     if not record:
         return error(404, "article_not_found", "Статья не найдена")
-    path = review_pdf(storage.DATA, record, "ru")
+    path = review_pdf(storage.DATA, cast("dict[str, Any]", record), "ru")
     if path:
         filename = record["id"].removeprefix("article:") + ".pdf"
         return FileResponse(path, media_type="application/pdf", filename=filename)

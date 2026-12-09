@@ -186,9 +186,9 @@ class ModelMatrixTests(unittest.IsolatedAsyncioTestCase):
         verify_inputs(
             "legacy-v1",
             {},
-            good["frozen_inputs_sha256"],
+            str(good["frozen_inputs_sha256"]),
             ASTRONOMY_RUBRIC_SHA256,
-            good["holdout_rubric_sha256"],
+            str(good["holdout_rubric_sha256"]),
         )
         with self.assertRaises(ValueError):
             verify_inputs(
@@ -196,13 +196,13 @@ class ModelMatrixTests(unittest.IsolatedAsyncioTestCase):
                 {},
                 "other-inputs",
                 ASTRONOMY_RUBRIC_SHA256,
-                good["holdout_rubric_sha256"],
+                str(good["holdout_rubric_sha256"]),
             )
         with self.assertRaises(ValueError):
             verify_inputs(
                 "legacy-v1",
                 {},
-                good["frozen_inputs_sha256"],
+                str(good["frozen_inputs_sha256"]),
                 ASTRONOMY_RUBRIC_SHA256,
                 "other-rubric",
             )
@@ -210,9 +210,9 @@ class ModelMatrixTests(unittest.IsolatedAsyncioTestCase):
             verify_inputs(
                 "current",
                 {"production": {"mechanical_schema_version": SCHEMA_VERSION}},
-                good["frozen_inputs_sha256"],
+                str(good["frozen_inputs_sha256"]),
                 ASTRONOMY_RUBRIC_SHA256,
-                good["holdout_rubric_sha256"],
+                str(good["holdout_rubric_sha256"]),
             )
         fresh = {
             "production": {"mechanical_schema_version": SCHEMA_VERSION},

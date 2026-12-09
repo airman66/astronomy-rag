@@ -9,6 +9,7 @@ import time
 from importlib import import_module
 from importlib.metadata import version
 from pathlib import Path
+from typing import Any
 from urllib.parse import urljoin
 
 import numpy as np
@@ -31,6 +32,7 @@ MODELS = {
 
 
 def normalize(values, rows: int, dimension: int) -> np.ndarray:
+    """Return the normalize for the current encode operation."""
     matrix = np.ascontiguousarray(np.atleast_2d(values), dtype="float32")
     if matrix.shape != (rows, dimension):
         raise ValueError(
@@ -42,17 +44,20 @@ def normalize(values, rows: int, dimension: int) -> np.ndarray:
     return matrix / norms[:, None]
 
 
-def gemma_document(row: dict) -> str:
+def gemma_document(row: dict[str, Any]) -> str:
+    """Return the gemma document for the current encode operation."""
     passage = "\n".join(filter(None, (row["heading"], row["text"])))
     return f"title: {row['title'] or 'none'} | text: {passage}"
 
 
 def peak_rss_bytes() -> int:
+    """Return the peak RSS bytes for the current encode operation."""
     peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     return peak if platform.system() == "Darwin" else peak * 1024
 
 
 def gemma_encoder(url: str, model_id: str):
+    """Return the gemma encoder for the current encode operation."""
     session = requests.Session()
 
     def encode(texts: list[str], batch_size: int, progress: bool = False):
@@ -88,7 +93,8 @@ def gemma_encoder(url: str, model_id: str):
 
 def gemma_server_signature(
     url: str, model_id: str, model_file: Path
-) -> tuple[dict, np.ndarray]:
+) -> tuple[dict[str, Any], np.ndarray]:
+    """Return the gemma server signature for the current encode operation."""
     response = requests.get(urljoin(url, "/props"), timeout=30)
     response.raise_for_status()
     props = response.json()
@@ -131,10 +137,11 @@ def gemma_server_signature(
 
 def same_gemma_probe(
     probe: np.ndarray,
-    reference: list | np.ndarray | None,
+    reference: list[Any] | np.ndarray | None,
     *,
     max_distance: float = 0.01,
 ) -> bool:
+    """Return the same gemma probe for the current encode operation."""
     if reference is None:
         return False
     vectors = np.asarray(reference, dtype="float32")
@@ -144,7 +151,7 @@ def same_gemma_probe(
     )
 
 
-def qwen_server_signature(url: str, manifest: dict, model_file: Path) -> dict:
+def qwen_server_signature(url: str, manifest: dict[str, Any], model_file: Path) -> dict[str, Any]:
     """Verify the Qwen server serves the GGUF pinned in the index manifest.
 
     llama-server echoes the requested model alias, so the response model ID
@@ -172,7 +179,8 @@ def qwen_server_signature(url: str, manifest: dict, model_file: Path) -> dict:
     }
 
 
-def bge_encoder(request: dict, model_id: str, revision: str):
+def bge_encoder(request: dict[str, Any], model_id: str, revision: str):
+    """Return the BGE encoder for the current encode operation."""
     torch = import_module("torch")
     sentence_transformers = import_module("sentence_transformers")
     Pooling = import_module(
@@ -217,6 +225,7 @@ def bge_encoder(request: dict, model_id: str, revision: str):
 
 
 def main() -> None:
+    """Parse options and run the encode command."""
     request = json.load(sys.stdin)
     model_id, revision, dimension = MODELS[request["arm"]]
     gemma = request["arm"] == "gemma2"

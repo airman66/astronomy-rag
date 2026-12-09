@@ -6,9 +6,11 @@ import json
 import math
 import re
 import time
+from collections.abc import Callable
 from importlib import import_module
 from importlib.metadata import version
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 from app.infra.files import checksum, write_json
@@ -32,7 +34,8 @@ MODELS = {
 }
 
 
-def replay_inputs() -> tuple[dict[str, dict], dict]:
+def replay_inputs() -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+    """Replay the inputs."""
     from app.assistant import retrieval
     from app.catalog import storage
     from app.catalog.index import ARTIFACT_HASH_FIELDS, artifact_generation
@@ -65,22 +68,30 @@ def replay_inputs() -> tuple[dict[str, dict], dict]:
     }
 
 
-def prepare(paths: list[Path]) -> dict:
+def prepare(paths: list[Path]) -> dict[str, Any]:
+    """Return the prepare for the current current rerank operation."""
     from app.assistant import retrieval
     from app.catalog import search, vector
     from experiments.embedding_benchmark.run import POOL
     from experiments.rag_ab.retrieval import canonical_lexical
 
-    def scoped_pool(case: dict, hits: list[dict]):
+    canonical: Callable[[list[dict[str, Any]], str], list[dict[str, Any]]] = (
+        canonical_lexical
+    )
+
+    def scoped_pool(
+        case: dict[str, Any], hits: list[dict[str, Any]]
+    ) -> tuple[list[dict[str, Any]], bool]:
         question, locale = case["question"], case["locale"]
         scope = retrieval.explicit_articles(question, case.get("context_record_id"))
-        return retrieval.scoped_hits(
-            hits, question, locale, scope
-        ) if scope else hits, bool(scope)
+        selected: list[dict[str, Any]] = (
+            retrieval.scoped_hits(hits, question, locale, scope) if scope else hits
+        )
+        return selected, bool(scope)
 
     questions, provenance = replay_inputs()
-    cases = {}
-    arms = {}
+    cases: dict[str, dict[str, Any]] = {}
+    arms: dict[str, dict[str, Any]] = {}
     for path in paths:
         content = path.read_bytes()
         report = json.loads(content)
@@ -103,8 +114,9 @@ def prepare(paths: list[Path]) -> dict:
             )
         if arm in arms:
             raise ValueError(f"Repeated arm: {arm}")
-        ids = {row["id"] for row in report["cases"]}
-        if len(ids) != len(report["cases"]) or ids != questions.keys():
+        saved_cases_pre: list[dict[str, Any]] = report["cases"]
+        ids = {row["id"] for row in saved_cases_pre}
+        if len(ids) != len(saved_cases_pre) or ids != questions.keys():
             raise ValueError(
                 f"{path}: expected all {len(questions)} benchmark questions exactly once"
             )
@@ -113,7 +125,8 @@ def prepare(paths: list[Path]) -> dict:
             "index_sha256": index_sha,
             "sha256": hashlib.sha256(content).hexdigest(),
         }
-        for saved in report["cases"]:
+        saved_cases: list[dict[str, Any]] = report["cases"]
+        for saved in saved_cases:
             case = questions[saved["id"]]
             question, locale = case["question"], case["locale"]
             if saved["locale"] != locale or not isinstance(
@@ -128,20 +141,15 @@ def prepare(paths: list[Path]) -> dict:
             if mode != "hybrid":
                 raise ValueError(f"{case['id']}: expected hybrid retrieval")
             eligible, scoped = scoped_pool(case, hits)
-            texts = [
-                "\n".join(
-                    filter(
-                        None,
-                        (
-                            hit["title"],
-                            hit["evidence_text"]
-                            if "evidence_text" in hit
-                            else canonical_lexical([hit], locale)[0]["text"],
-                        ),
-                    )
+            texts: list[str] = []
+            for hit in eligible[:TOP]:
+                hit_text: str = hit["title"]
+                evidence_text: str = (
+                    str(hit["evidence_text"])
+                    if "evidence_text" in hit
+                    else str(canonical([hit], str(locale))[0]["text"])
                 )
-                for hit in eligible[:TOP]
-            ]
+                texts.append("\n".join(filter(None, (hit_text, evidence_text))))
             row = cases.setdefault(
                 case["id"], {"case": case, "scoped": scoped, "arms": {}}
             )
@@ -159,7 +167,15 @@ def prepare(paths: list[Path]) -> dict:
     }
 
 
-def qwen_scorer(torch, repo, revision, device, dtype, batch_size):
+def qwen_scorer(
+    torch: Any,
+    repo: str,
+    revision: str,
+    device: str,
+    dtype: Any,
+    batch_size: int,
+) -> Callable[[str, list[str]], list[float]]:
+    """Return the Qwen scorer for the current current rerank operation."""
     transformers = import_module("transformers")
     tokenizer = transformers.AutoTokenizer.from_pretrained(
         repo, revision=revision, padding_side="left"
@@ -189,8 +205,8 @@ def qwen_scorer(torch, repo, revision, device, dtype, batch_size):
         "Given a web search query, retrieve relevant passages that answer the query"
     )
 
-    @torch.inference_mode()
-    def score(query, docs):
+    @torch.inference_mode()  # type: ignore[untyped-decorator]
+    def score(query: str, docs: list[str]) -> list[float]:
         texts = [
             f"<Instruct>: {instruction}\n<Query>: {query}\n<Document>: {doc}"
             for doc in docs
@@ -223,16 +239,18 @@ def qwen_scorer(torch, repo, revision, device, dtype, batch_size):
     return score
 
 
-def score_pools(args, pools: dict) -> dict:
-    torch = import_module("torch")
+def score_pools(args: Any, pools: dict[str, Any]) -> dict[str, Any]:
+    """Score the pools."""
+    torch: Any = import_module("torch")
     torch.set_num_threads(4)
     repo, revision = MODELS[args.model]
     dtype = getattr(torch, args.dtype)
+    score: Callable[[str, list[str]], list[float]]
     if args.model == "qwen-0.6b":
         score = qwen_scorer(torch, repo, revision, args.device, dtype, args.batch_size)
     else:
-        CrossEncoder = import_module("sentence_transformers").CrossEncoder
-        model = CrossEncoder(
+        CrossEncoder: Any = import_module("sentence_transformers").CrossEncoder
+        model: Any = CrossEncoder(
             repo,
             revision=revision,
             device=args.device,
@@ -241,7 +259,7 @@ def score_pools(args, pools: dict) -> dict:
             model_kwargs={"dtype": dtype, "use_safetensors": True},
         )
 
-        def score(query, docs):
+        def cross_encoder_score(query: str, docs: list[str]) -> list[float]:
             return (
                 model.predict(
                     [(query, doc) for doc in docs],
@@ -252,7 +270,9 @@ def score_pools(args, pools: dict) -> dict:
                 .tolist()
             )
 
-    cases = {}
+        score = cross_encoder_score
+
+    cases: dict[str, dict[str, Any]] = {}
     for case_id, row in pools["cases"].items():
         docs = list(
             dict.fromkeys(doc for arm in row["arms"].values() for doc in arm["texts"])
@@ -290,7 +310,8 @@ def score_pools(args, pools: dict) -> dict:
     }
 
 
-def evaluate(pools: dict, models: dict) -> dict:
+def evaluate(pools: dict[str, Any], models: dict[str, Any]) -> dict[str, Any]:
+    """Return the evaluate for the current current rerank operation."""
     from app.assistant import retrieval
     from experiments.embedding_benchmark.run import expectations
     from experiments.rag_ab.retrieval import stage
@@ -309,7 +330,7 @@ def evaluate(pools: dict, models: dict) -> dict:
             "Frozen candidates do not cover the current benchmark questions"
         )
 
-    rows = []
+    rows: list[dict[str, Any]] = []
     for case_id, row in cases.items():
         case = row["case"]
         for arm, data in row["arms"].items():
@@ -370,11 +391,11 @@ def evaluate(pools: dict, models: dict) -> dict:
                     }
                 )
 
-    metrics = {}
+    metrics: dict[str, dict[str, Any]] = {}
     for arm in pools["arms"]:
         metrics[arm] = {}
         for model in models:
-            selected = [
+            selected: list[dict[str, Any]] = [
                 row for row in rows if row["arm"] == arm and row["model"] == model
             ]
             metrics[arm][model] = {
@@ -398,6 +419,7 @@ def evaluate(pools: dict, models: dict) -> dict:
 
 
 def main():
+    """Parse options and run the current rerank command."""
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     prepare_parser = commands.add_parser("prepare")
@@ -456,7 +478,7 @@ def main():
                 },
                 "scores_sha256": hashlib.sha256(source).hexdigest(),
             }
-        result = {
+        result: dict[str, Any] = {
             "pools_sha256": pools_sha,
             "rerankers": rerankers,
             **evaluate(pools, models),

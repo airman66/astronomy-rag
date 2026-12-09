@@ -5,11 +5,31 @@ import html
 import json
 from os.path import relpath
 from pathlib import Path
+from typing import Any, cast
 
 from scripts.covers.manifest import DATA, REPORTS, load_manifest
 
 
+def item_source(item: dict[str, Any]) -> dict[str, Any]:
+    """Return the attribution mapping of a manifest entry, or an empty one."""
+    source: object = item.get("source")
+    if not isinstance(source, dict):
+        return {}
+    return cast(dict[str, Any], source)
+
+
+def item_review_status(item: dict[str, Any]) -> str:
+    """Return the review status recorded for a manifest entry."""
+    review: object = item.get("review")
+    if not isinstance(review, dict):
+        return ""
+    fields = cast(dict[str, Any], review)
+    status = fields.get("status")
+    return status if isinstance(status, str) else ""
+
+
 def write_review() -> None:
+    """Write the review."""
     manifest = load_manifest()
     items = sorted(manifest["items"], key=lambda item: int(item["term_number"]))
     directory = REPORTS
@@ -30,7 +50,7 @@ def write_review() -> None:
             )
         )
         for item in items:
-            source = item.get("source") or {}
+            source = item_source(item)
             writer.writerow(
                 (
                     item["term_number"],
@@ -41,18 +61,19 @@ def write_review() -> None:
                     source.get("author", ""),
                     source.get("license", ""),
                     source.get("license_url", ""),
-                    item.get("review", {}).get("status", ""),
+                    item_review_status(item),
                 )
             )
-    cards = []
+    cards: list[str] = []
     for item in items:
-        source = item.get("source") or {}
+        source = item_source(item)
         if item.get("path") and item["status"] in ("generated", "approved"):
             source_path = Path(relpath(DATA / item["path"], directory)).as_posix()
             picture = f'<img src="{html.escape(source_path, quote=True)}" alt="" loading="lazy">'
         else:
             picture = '<div class="empty">Нет обложки</div>'
-        file_page = source.get("file_page") or ""
+        recorded_page: object = source.get("file_page")
+        file_page = str(recorded_page) if recorded_page else ""
         link = (
             f'<a href="{html.escape(file_page, quote=True)}" rel="noopener">Источник</a>' if file_page else ""
         )

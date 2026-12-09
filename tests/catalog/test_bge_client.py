@@ -12,7 +12,7 @@ from app.catalog.embedding import ENCODING
 
 
 def unit_vector() -> list[float]:
-    return [1.0] + [0.0] * (ENCODING["dimension"] - 1)
+    return [1.0] + [0.0] * (int(ENCODING["dimension"]) - 1)
 
 
 class PostHandler(BaseHTTPRequestHandler):

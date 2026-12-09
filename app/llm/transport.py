@@ -48,6 +48,7 @@ class LLMTransportError(Exception):
         status: int | None = None,
         retry_after: str | None = None,
     ) -> None:
+        """Initialize the llmtransport error with its configured dependencies."""
         super().__init__(message)
         self.provider = provider
         self.api_type = api_type
@@ -62,6 +63,7 @@ class LLMSSLError(LLMTransportError):
 
 @dataclass(frozen=True)
 class ProxySelection:
+    """The proxy routing decision for one configured provider."""
     mode: ProxyMode
     url: str | None = field(default=None, repr=False)
 
@@ -174,6 +176,7 @@ class LLMTransport:
         sync_client: httpx.Client | None = None,
         environ: Mapping[str, str] | None = None,
     ) -> None:
+        """Initialize the llmtransport with its configured dependencies."""
         if not math.isfinite(read_timeout) or read_timeout <= 0:
             raise LLMConfigurationError("LLM read timeout must be positive")
         if not math.isfinite(connect_timeout) or connect_timeout <= 0:
@@ -194,26 +197,34 @@ class LLMTransport:
         self._default_timeout = httpx.Timeout(read_timeout, connect=connect_timeout)
         self._async_injected = async_client
         self._sync_injected = sync_client
+        # The pool key follows the injected client's own routing. An injected client
+        # or a disabled environment ignores HTTP(S)_PROXY/NO_PROXY while building.
+        self._trust_env = trust_env and async_client is None and sync_client is None
         self._async_clients: dict[str, httpx.AsyncClient] = {}
         self._sync_clients: dict[str, httpx.Client] = {}
         self._lock = threading.Lock()
 
     def __repr__(self) -> str:
+        """Describe the transport without exposing proxy or provider credentials."""
         return (
             f"LLMTransport(provider={self.provider!r}, api_type={self.api_type!r}, "
             f"proxy={self.proxy.mode!r})"
         )
 
     async def __aenter__(self) -> "LLMTransport":
+        """Enter the managed llmtransport scope."""
         return self
 
     async def __aexit__(self, *exc_info: object) -> None:
+        """Release the llmtransport resources when the scope exits."""
         await self.aclose()
 
     def __enter__(self) -> "LLMTransport":
+        """Enter the managed llmtransport scope."""
         return self
 
     def __exit__(self, *exc_info: object) -> None:
+        """Release the llmtransport resources when the scope exits."""
         self.close()
 
     async def post(
@@ -274,6 +285,7 @@ class LLMTransport:
         return response
 
     async def aclose(self) -> None:
+        """Return the aclose for the current llmtransport operation."""
         with self._lock:
             clients = list(self._async_clients.values())
             self._async_clients.clear()
@@ -281,6 +293,15 @@ class LLMTransport:
             await client.aclose()
 
     def close(self) -> None:
+        """Close any open resources owned by the llmtransport."""
+        with self._lock:
+            clients = list(self._sync_clients.values())
+            self._sync_clients.clear()
+        for client in clients:
+            client.close()
+
+    def close_sync_clients(self) -> None:
+        """Close pooled synchronous clients, leaving an injected one open."""
         with self._lock:
             clients = list(self._sync_clients.values())
             self._sync_clients.clear()
@@ -307,7 +328,7 @@ class LLMTransport:
             return "direct"
         if self.proxy.mode == "proxy":
             return "proxy"
-        if self.proxy.mode == "direct" or not self.trust_env:
+        if self.proxy.mode == "direct" or not self._trust_env:
             return "direct"
         return "env"
 

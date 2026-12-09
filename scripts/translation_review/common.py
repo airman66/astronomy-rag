@@ -12,25 +12,14 @@ from typing import Any
 from app.infra.config import ROOT, data_directory
 from app.infra.files import existing_path
 from app.infra.files import write_json as write_json_atomic
+from app.infra.json_types import object_mapping
 from app.pipeline.translation_fields import fields
+from scripts.translation_review.settings import AuditSettings
 
+# Historical entry points keep their original defaults.
 DATA = data_directory(ROOT / "data")
 TERMS = DATA / "processed/terms"
-ARTICLES = DATA / "processed/articles"
-REVIEW_CORPUS = os.getenv("AUDIT_CORPUS") == "reviews"
-OUT = DATA / ("eval/review_translation_audit" if REVIEW_CORPUS else "eval/translation_audit")
-UNITS = OUT / "units.json"
-REVIEW = OUT / "review.jsonl"
-VERIFY = OUT / "verify.jsonl"
-APPLIED = OUT / "applied.json"
-REPORT = OUT / "report.json"
-SUMMARY = OUT / "summary.md"
-EDITORIAL = OUT / "editorial_sync.json"
-MANUAL_TERMS = OUT / "manual_terms.json"
-MANUAL_MEDIA = DATA / "eval/review_translation_audit/manual_media.json"
-MANUAL_PAGES = DATA / "eval/review_translation_audit/manual_pages.json"
-REVIEW_MODEL = os.getenv("AUDIT_REVIEW_MODEL", "deepseek-v4-pro")
-VERIFY_MODEL = os.getenv("AUDIT_VERIFY_MODEL", "deepseek-flash")
+
 REVIEW_PROMPT_VERSION = "audit-review-2026-11-14.1"
 # Preserve the Codex review version used when DeepSeek ran out of credit.
 CODEX_REVIEW_VERSION = "audit-review-codex-2026-11-14.1"
@@ -62,45 +51,53 @@ NL = "\n"
 
 
 def legacy_translation_path(data: Path, filename: str) -> Path:
+    """Return the legacy translation path for the current common operation."""
     return data / "eval" / "translation_legacy" / filename
 
 
 def legacy_translation_input(data: Path, filename: str) -> Path:
+    """Return the legacy translation input for the current common operation."""
     return existing_path(legacy_translation_path(data, filename), data / "eval" / filename)
 
 
 def now() -> str:
+    """Return the current UTC timestamp for an audit record."""
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
 def digest(source: str, translated: str) -> str:
+    """Hash the English source and current translation as a review unit ID."""
     return hashlib.sha256((source + "\0" + translated).encode()).hexdigest()
 
 
-def load_terms() -> dict[str, dict[str, Any]]:
-    records = {}
-    for path in sorted(TERMS.glob("*.json"), key=lambda p: int(p.stem)):
-        record = json.loads(path.read_text(encoding="utf-8"))
+def load_terms(settings: AuditSettings) -> dict[str, dict[str, Any]]:
+    """Load the terms."""
+    records: dict[str, dict[str, Any]] = {}
+    for path in sorted(settings.terms.glob("*.json"), key=lambda p: int(p.stem)):
+        record: dict[str, Any] = object_mapping(json.loads(path.read_text(encoding="utf-8")))
         records[record["id"]] = record
     return records
 
 
-def load_records() -> dict[str, dict[str, Any]]:
-    if not REVIEW_CORPUS:
-        return load_terms()
-    records = {}
-    for path in sorted(ARTICLES.glob("oae-*.json")):
-        record = json.loads(path.read_text(encoding="utf-8"))
+def load_records(settings: AuditSettings) -> dict[str, dict[str, Any]]:
+    """Load the records."""
+    if not settings.review_corpus:
+        return load_terms(settings)
+    records: dict[str, dict[str, Any]] = {}
+    for path in sorted(settings.articles.glob("oae-*.json")):
+        record: dict[str, Any] = object_mapping(json.loads(path.read_text(encoding="utf-8")))
         records[record["id"]] = record
     return records
 
 
 def manual_definition_edits(
-    records: dict[str, dict[str, Any]],
+    records: dict[str, dict[str, Any]], settings: AuditSettings,
 ) -> Iterator[tuple[str, str, str, dict[str, Any]]]:
-    if not MANUAL_TERMS.exists():
+    """Return the manual definition edits for the current common operation."""
+    ledger_path = settings.journal("manual_terms.json")
+    if not ledger_path.exists():
         return
-    ledger = json.loads(MANUAL_TERMS.read_text(encoding="utf-8"))["records"]
+    ledger = json.loads(ledger_path.read_text(encoding="utf-8"))["records"]
     for record_id, evidence in ledger.items():
         definition = evidence.get("definition", {})
         record = records.get(record_id)
@@ -116,11 +113,13 @@ def manual_definition_edits(
 
 
 def manual_media_edits(
-    records: dict[str, dict[str, Any]],
+    records: dict[str, dict[str, Any]], settings: AuditSettings,
 ) -> Iterator[tuple[str, str, str]]:
-    if not MANUAL_MEDIA.exists():
+    """Return the manual media edits for the current common operation."""
+    ledger_path = settings.review_ledger("manual_media.json")
+    if not ledger_path.exists():
         return
-    ledger = json.loads(MANUAL_MEDIA.read_text(encoding="utf-8"))["records"]
+    ledger = json.loads(ledger_path.read_text(encoding="utf-8"))["records"]
     for record_id, evidence in ledger.items():
         record = records.get(record_id)
         if record is None:
@@ -138,12 +137,13 @@ def manual_media_edits(
 
 
 def manual_page_edits(
-    records: dict[str, dict[str, Any]],
+    records: dict[str, dict[str, Any]], settings: AuditSettings,
 ) -> Iterator[tuple[str, str, str]]:
     """Match the reviewed pair in each section and its mirrored locale block."""
-    if not MANUAL_PAGES.exists():
+    ledger_path = settings.review_ledger("manual_pages.json")
+    if not ledger_path.exists():
         return
-    payload = json.loads(MANUAL_PAGES.read_text(encoding="utf-8"))
+    payload = json.loads(ledger_path.read_text(encoding="utf-8"))
     for record_id, review in payload.get("titles", {}).items():
         record = records.get(record_id)
         if record is not None:
@@ -207,14 +207,16 @@ def manual_page_edits(
                     yield record_id, f"/sections/{index}/links/{link_index}/text_ru", link["text_ru"]
 
 
-def record_path(record: dict[str, Any], terms: Path = TERMS) -> Path:
+def record_path(record: dict[str, Any], settings: AuditSettings) -> Path:
+    """Return the record path for the current common operation."""
     if (number := record["source"].get("term_number")) is not None:
-        return terms / f"{number}.json"
-    return ARTICLES / f"{record['id'].removeprefix('article:')}.json"
+        return settings.terms / f"{number}.json"
+    return settings.articles / f"{record['id'].removeprefix('article:')}.json"
 
 
-def terms_by_number(records: dict[str, dict[str, Any]]) -> dict[int, dict[str, Any]]:
-    terms = load_terms() if REVIEW_CORPUS else records
+def terms_by_number(records: dict[str, dict[str, Any]], settings: AuditSettings) -> dict[int, dict[str, Any]]:
+    """Return the terms by number for the current common operation."""
+    terms = load_terms(settings) if settings.review_corpus else records
     return {
         number: record for record in terms.values()
         if (number := record["source"].get("term_number")) is not None
@@ -222,23 +224,26 @@ def terms_by_number(records: dict[str, dict[str, Any]]) -> dict[int, dict[str, A
 
 
 def write_json(path: Path, value: Any) -> None:
+    """Write the JSON."""
     write_json_atomic(path, value, indent=1)
 
 
 def read_jsonl(path: Path) -> list[dict[str, Any]]:
+    """Read complete checkpoint rows and tolerate a torn last append."""
     if not path.exists():
         return []
-    rows = []
+    rows: list[dict[str, Any]] = []
     for line in path.read_text(encoding="utf-8").splitlines():
         if line.strip():
             try:
-                rows.append(json.loads(line))
+                rows.append(object_mapping(json.loads(line)))
             except json.JSONDecodeError:
                 continue  # a torn last line after a crash
     return rows
 
 
 def append_jsonl(path: Path, rows: list[dict[str, Any]]) -> None:
+    """Append and flush one batch of review checkpoint rows."""
     with LOCK:
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a", encoding="utf-8", newline="\n") as target:
@@ -249,6 +254,7 @@ def append_jsonl(path: Path, rows: list[dict[str, Any]]) -> None:
 
 
 def latest(rows: list[dict[str, Any]], version: str | set[str]) -> dict[str, dict[str, Any]]:
+    """Select the latest checkpoint for each unit among the requested versions."""
     versions = {version} if isinstance(version, str) else version
     result: dict[str, dict[str, Any]] = {}
     for row in rows:

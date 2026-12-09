@@ -1,11 +1,16 @@
-"""Translation and review calls keep their wire parameters and retry policy."""
+"""Translation and review calls keep their wire parameters and retry policy.
+
+The translation runs on the shared :mod:`app.llm` client; these tests use a
+local mock transport, never a provider or a credential.
+"""
 
 import json
 import unittest
-from unittest.mock import call, patch
+from unittest.mock import patch
 
 import httpx
 
+from app.llm.errors import LLMNotConfigured, LLMUnavailable, ResponseFormatError
 from app.llm.transport import LLMTransport
 from app.pipeline import translate
 from scripts.translation_review import review
@@ -15,7 +20,8 @@ class TranslationTransportTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.object(translate, "CACHE", {}))
         self.enterContext(patch.object(translate, "write_json"))
-        self.sleep = self.enterContext(patch.object(translate.time, "sleep"))
+        self.attempts: list[float] = []
+        self.enterContext(patch.object(translate, "TRANSLATION_SPEC", translate.TranslationSettings()))
         self.calls: list[httpx.Request] = []
 
     def patched_transport(self, handler) -> LLMTransport:
@@ -27,8 +33,8 @@ class TranslationTransportTests(unittest.TestCase):
             self.calls.append(request)
             return httpx.Response(401, json={"error": {"message": "secret account detail"}})
 
-        with patch.object(translate, "LLMTransport", return_value=self.patched_transport(handler)):
-            with self.assertRaises(translate.AssistantNotConfigured) as raised:
+        with patch.object(translate, "build_transport", return_value=self.patched_transport(handler)):
+            with self.assertRaises(LLMNotConfigured) as raised:
                 translate.translate_batch(
                     [{"id": "a", "text": "Star", "context": "term:star"}], "bad-key"
                 )
@@ -42,31 +48,120 @@ class TranslationTransportTests(unittest.TestCase):
             self.calls.append(request)
             return httpx.Response(500, text="provider secret")
 
-        with patch.object(translate, "LLMTransport", return_value=self.patched_transport(handler)):
-            with self.assertRaises(RuntimeError) as raised:
+        with patch.object(translate, "build_transport", return_value=self.patched_transport(handler)):
+            with self.assertRaises(LLMUnavailable) as raised:
                 translate.translate_batch(
                     [{"id": "a", "text": "Star", "context": "term:star"}], "unit-test-key"
                 )
 
         self.assertEqual(len(self.calls), 5)
-        self.assertEqual(str(raised.exception), "Batch failed after retries: HTTP 500")
-        self.assertEqual(self.sleep.call_args_list, [call(1), call(2), call(4), call(8), call(16)])
+        self.assertEqual(str(raised.exception), "LLM request failed: HTTP 500")
+        self.assertNotIn("provider secret", str(raised.exception))
+
+    def test_protected_numbers_and_units_are_masked_in_every_mode(self):
+        seen: list[dict] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            body = json.loads(request.content)
+            seen.append(body)
+            rows = _items(body)
+            # Echo the masked text so the protected markers are kept, as a model should.
+            return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(
+                {row["id"]: "Звезда " + row["text"] for row in rows}, ensure_ascii=False,
+            )}}]})
+
+        with patch.object(translate, "build_transport", return_value=self.patched_transport(handler)):
+            result = translate.translate_batch(
+                [{"id": "a", "text": "Star 7400 K and 10 km", "context": "term:star"}], "key"
+            )
+
+        # The markers are restored to the original numbers after the answer.
+        self.assertEqual(result, {"a": "Звезда Star 7400 K and 10 km"})
+        sent = item_text(seen[0])
+        self.assertNotIn("7400", sent)
+        self.assertNotIn("10 km", sent)
+
+    def test_changed_numbers_are_rejected(self):
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(
+                {"u0": "Звезда ⟦Q0⟧ и 11 km"}, ensure_ascii=False,
+            )}}]})
+
+        with patch.object(translate, "build_transport", return_value=self.patched_transport(handler)):
+            with self.assertRaises(ResponseFormatError):
+                translate.translate_batch(
+                    [{"id": "a", "text": "Star 7400 K and 10 km", "context": "term:star"}], "key"
+                )
+
+    def test_legacy_payload_is_unchanged(self):
+        seen: list[dict] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            body = json.loads(request.content)
+            seen.append(body)
+            return httpx.Response(200, json={"choices": [{"message": {"content": '{"u0": "Звезда"}'}}]})
+
+        with patch.object(translate, "build_transport", return_value=self.patched_transport(handler)):
+            translate.translate_batch([{"id": "a", "text": "Star", "context": "term:star"}], "key")
+
+        body = seen[0]
+        self.assertEqual(item_text(body), "Star")
+        self.assertEqual(body["model"], translate.MODEL)
+        self.assertEqual(body["temperature"], 0.1)
+        self.assertEqual(body["thinking"], {"type": "disabled"})
+        self.assertEqual(body["response_format"], {"type": "json_object"})
+        self.assertEqual(body["max_tokens"], 8192)
+        self.assertFalse(body["stream"])
+        self.assertTrue(body["messages"][0]["content"].startswith("Translate every provided English"))
+
+    def test_scenario_settings_can_be_overridden(self):
+        seen: list[dict] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append(json.loads(request.content))
+            return httpx.Response(200, json={"choices": [{"message": {"content": '{"u0": "Звезда"}'}}]})
+
+        settings = translate.TranslationSettings(max_tokens=512, model="other-model")
+        with patch.object(translate, "build_transport", return_value=self.patched_transport(handler)):
+            translate.translate_batch(
+                [{"id": "a", "text": "Star", "context": "term:star"}], "key", settings=settings,
+            )
+        self.assertEqual(seen[0]["max_tokens"], 512)
+        self.assertEqual(seen[0]["model"], "other-model")
+
+
+def _items(body: dict) -> list[dict]:
+    return json.loads(body["messages"][1]["content"])["items"]
+
+
+def item_text(body: dict) -> str:
+    return _items(body)[0]["text"]
+
+
+def _review_handler(api_type: str):
+    def handler(request: httpx.Request) -> httpx.Response:
+        content = {"ok": True} if api_type == "ollama_chat" else {"items": []}
+        # Native Ollama reports a final answer with ``done: true``.
+        envelope = (
+            {"message": {"content": json.dumps(content)}, "done": True, "done_reason": "stop"}
+            if api_type == "ollama_chat"
+            else {"choices": [{"message": {"content": json.dumps(content)}}]}
+        )
+        return httpx.Response(200, json=envelope)
+
+    return handler
 
 
 class ReviewTransportTests(unittest.TestCase):
+    """The review CLI keeps its own payloads; only the transport is shared."""
+
     def setUp(self):
         self.calls: list[httpx.Request] = []
 
     def patched_transport(self, provider: str, api_type: str) -> LLMTransport:
         def handler(request: httpx.Request) -> httpx.Response:
             self.calls.append(request)
-            content = {"ok": True} if api_type == "ollama_chat" else {"items": []}
-            envelope = (
-                {"message": {"content": json.dumps(content)}}
-                if api_type == "ollama_chat"
-                else {"choices": [{"message": {"content": json.dumps(content)}}]}
-            )
-            return httpx.Response(200, json=envelope)
+            return _review_handler(api_type)(request)
 
         http = self.enterContext(httpx.Client(transport=httpx.MockTransport(handler)))
         return LLMTransport(provider=provider, api_type=api_type, sync_client=http)

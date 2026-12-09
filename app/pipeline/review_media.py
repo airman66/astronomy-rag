@@ -4,6 +4,7 @@ import json
 import re
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup, Tag
@@ -14,15 +15,17 @@ from app.pipeline.records import BASE, normalize_media
 
 RESOURCE = re.compile(r"^/resources/(media|diagram)/([A-Za-z0-9]+)/?$")
 INLINE_IMAGE = 'img[src^="/media/astroedu/images/"], img[src^="/media/headshots/"]'
+MediaRow = dict[str, Any]
 
 
 def label_text(root: Tag, name: str) -> str:
+    """Return the label text for the current review media operation."""
     label = root.find(
         "b", string=re.compile(rf"^(?:Image|Diagram|Video) {name}:$", re.I)
     )
     if not label:
         return ""
-    parts = []
+    parts: list[str] = []
     for node in label.next_siblings:
         if isinstance(node, Tag) and (
             node.name in ("b", "p") or str(node.get("href", "")).startswith("#")
@@ -37,7 +40,8 @@ def label_text(root: Tag, name: str) -> str:
     return " ".join(" ".join(parts).split())
 
 
-def media_record(data: Path, path: str, glossary: dict[str, dict]) -> dict:
+def media_record(data: Path, path: str, glossary: dict[str, MediaRow]) -> MediaRow:
+    """Return the media record for the current review media operation."""
     if path in glossary:
         item = dict(glossary[path])
     else:
@@ -108,14 +112,15 @@ def media_record(data: Path, path: str, glossary: dict[str, dict]) -> dict:
             )
         if license_link:
             item["license_url"] = str(license_link["href"])
-    if not item["source_url"]:
+    source_url = item["source_url"]
+    if not source_url:
         return item
-    suffix = Path(urlsplit(item["source_url"]).path).suffix.lower()
+    suffix = Path(urlsplit(str(source_url)).path).suffix.lower()
     if suffix not in IMAGE_SUFFIXES or local_file(data, item.get("original_path")):
         return item
     content = raw_bytes(
         data / "media" / "original" / f"{item['id'].replace(':', '_')}{suffix}",
-        item["source_url"],
+        str(source_url),
     )
     checksum = digest(content)
     if item.get("sha256") and item["sha256"] != checksum:
@@ -126,37 +131,44 @@ def media_record(data: Path, path: str, glossary: dict[str, dict]) -> dict:
     return item
 
 
-def glossary_media(data: Path) -> dict[str, dict]:
-    items = {}
+def glossary_media(data: Path) -> dict[str, MediaRow]:
+    """Index glossary media rows by their source page path for reuse."""
+    items: dict[str, MediaRow] = {}
     for record in (data / "processed" / "terms").glob("*.json"):
         for item in json.loads(record.read_bytes())["media"]:
-            if item.get("record_url"):
-                items.setdefault(urlsplit(item["record_url"]).path.rstrip("/"), item)
+            record_url = item.get("record_url")
+            if isinstance(record_url, str):
+                items.setdefault(urlsplit(record_url).path.rstrip("/"), item)
     return items
 
 
 def review_media(
-    data: Path, sections: list[dict], pool: ThreadPoolExecutor, glossary: dict
-) -> list[dict]:
+    data: Path,
+    sections: list[dict[str, Any]],
+    pool: ThreadPoolExecutor,
+    glossary: dict[str, MediaRow],
+) -> list[MediaRow]:
+    """Return the review media for the current review media operation."""
     paths: list[str] = []
     seen_paths: set[str] = set()
     for section in sections:
         for link in section["links"]:
-            path = urlsplit(link["url"]).path.rstrip("/")
+            path = urlsplit(str(link["url"])).path.rstrip("/")
             if RESOURCE.fullmatch(path) and path not in seen_paths:
                 seen_paths.add(path)
                 paths.append(path)
     if not paths:
         return []
 
-    media = dict(
-        zip(paths, pool.map(lambda path: media_record(data, path, glossary), paths))
-    )
+    def record(path: str) -> MediaRow:
+        return media_record(data, path, glossary)
+
+    media: dict[str, MediaRow] = dict(zip(paths, pool.map(record, paths)))
     for section in sections:
         media_ids: list[str] = []
         seen_ids: set[str] = set()
         for link in section["links"]:
-            path = urlsplit(link["url"]).path.rstrip("/")
+            path = urlsplit(str(link["url"])).path.rstrip("/")
             if path in media:
                 identifier = media[path]["id"]
                 if identifier not in seen_ids:
@@ -166,7 +178,8 @@ def review_media(
     return list(media.values())
 
 
-def cover_media(data: Path, topic: str, image: Tag, title: str, catalog: Tag) -> dict:
+def cover_media(data: Path, topic: str, image: Tag, title: str, catalog: Tag) -> MediaRow:
+    """Return the cover media for the current review media operation."""
     source_url = urljoin(BASE, str(image["src"]))
     filename = f"oae-review-{topic}{Path(urlsplit(source_url).path).suffix}"
     relative = Path("media/original") / filename
@@ -195,7 +208,8 @@ def cover_media(data: Path, topic: str, image: Tag, title: str, catalog: Tag) ->
     }
 
 
-def inline_media(data: Path, image: Tag, page_url: str) -> dict:
+def inline_media(data: Path, image: Tag, page_url: str) -> MediaRow:
+    """Return the inline media for the current review media operation."""
     source_url = urljoin(page_url, str(image["src"]))
     suffix = Path(urlsplit(source_url).path).suffix.lower()
     if suffix not in IMAGE_SUFFIXES:

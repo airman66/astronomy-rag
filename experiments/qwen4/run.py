@@ -7,12 +7,16 @@ import json
 import os
 import random
 import traceback
+from collections.abc import Mapping
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import httpx
 
+from app.evaluation import recover_rows
+from app.evaluation.checkpoint import run_batches
 from app.infra.config import load_env
 from app.infra.files import checksum, write_json
 from app.llm.protocols import LLMResponseError, build_payload, decode_response
@@ -25,7 +29,6 @@ from experiments.gigachat4.run import (
     generate,
     read_json,
 )
-from experiments.rag_ab.live import read_checkpoint, run_batches
 
 QWEN = "qwen"
 FAMILIES = {
@@ -87,6 +90,7 @@ def transport_for(
     limits: httpx.Limits | None = None,
     async_client: httpx.AsyncClient | None = None,
 ) -> LLMTransport:
+    """Return the transport for for the current run operation."""
     return LLMTransport(
         provider=PROVIDERS[family],
         api_type="openai_chat",
@@ -100,6 +104,7 @@ def transport_for(
 
 @dataclass(frozen=True)
 class Candidate:
+    """Configuration and state for the candidate."""
     name: str
     max_tokens: int
     qwen_route: str
@@ -107,12 +112,14 @@ class Candidate:
 
     @property
     def family(self) -> str:
+        """Return the family for the current candidate operation."""
         return self.name.split("-", 1)[0]
 
-    def configuration(self) -> dict:
+    def configuration(self) -> dict[str, Any]:
+        """Return the configuration for the current candidate operation."""
         family, mode = self.name.split("-", 1)
         options = PROFILES[family][mode]
-        request = {
+        request: dict[str, Any] = {
             "model": FAMILIES[family][0],
             "max_tokens": self.max_tokens,
             "response_format": {"type": "json_object"},
@@ -135,8 +142,12 @@ class Candidate:
         return request
 
     async def call(
-        self, http: httpx.AsyncClient | LLMTransport, system: str, payload: dict
-    ) -> dict:
+        self,
+        http: httpx.AsyncClient | LLMTransport,
+        system: str,
+        payload: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        """Call the configured candidate and preserve its reported diagnostics."""
         if isinstance(http, LLMTransport):
             transport = http
             timeout = None
@@ -152,7 +163,7 @@ class Candidate:
             params=self.configuration(),
         )
         endpoint = FAMILIES[self.family][1]
-        history = []
+        history: list[str] = []
         for attempt in range(3):
             try:
                 response = await transport.post(
@@ -189,9 +200,12 @@ class Candidate:
             return self.unpack(response, history)
         raise AssertionError("request loop exhausted")
 
-    def unpack(self, response: httpx.Response, history: list[str]) -> dict:
+    def unpack(
+        self, response: httpx.Response, history: list[str]
+    ) -> dict[str, Any]:
+        """Return the unpack for the current candidate operation."""
         try:
-            body = response.json()
+            body: dict[str, Any] = response.json()
             result = decode_response("openai_chat", body, FAMILIES[self.family][0])
             message = body["choices"][0]["message"]
             return {
@@ -210,7 +224,8 @@ class Candidate:
 
 async def preflight(
     candidate: Candidate, http: httpx.AsyncClient | LLMTransport
-) -> dict:
+) -> dict[str, Any]:
+    """Return the preflight for the current run operation."""
     result = await candidate.call(http, PROBE_SYSTEM, PROBE_PAYLOAD)
     content = result.pop("content", None)
     try:
@@ -222,11 +237,11 @@ async def preflight(
     return result
 
 
-def replayable(row: dict, policy: str) -> bool:
+def replayable(row: Mapping[str, Any], policy: str) -> bool:
     """Replay rows rejected for the given reason, never ones the provider answered."""
     errors = REPLAY_ERRORS[policy]
     if policy == "connection":
-        history = row.get("attempts") or []
+        history: list[Any] = list(row.get("attempts") or [])
         return row.get("error") in errors and all(
             attempt in CONNECT_ERRORS for attempt in history
         )
@@ -234,6 +249,7 @@ def replayable(row: dict, policy: str) -> bool:
 
 
 async def run(args: argparse.Namespace) -> None:
+    """Return the run for the current run operation."""
     path = args.out / "inputs.json"
     frozen = read_json(path)
     inputs_sha = checksum(path)
@@ -328,7 +344,7 @@ async def run(args: argparse.Namespace) -> None:
                         flush=True,
                     )
 
-                async def worker(job: tuple[str, int]) -> dict:
+                async def worker(job: tuple[str, int]) -> dict[str, Any]:
                     request_id, replicate = job
                     async with gates[family]:
                         row = await generate(
@@ -347,7 +363,7 @@ async def run(args: argparse.Namespace) -> None:
                 planned = jobs
                 if args.replay:
                     with answer_path.open("r+b") as handle:
-                        prior = read_checkpoint(handle)
+                        prior = recover_rows(handle)
                     base = {
                         (row["id"], row["replicate"]): row for row in prior
                     }

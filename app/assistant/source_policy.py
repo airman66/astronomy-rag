@@ -4,6 +4,7 @@ import re
 from dataclasses import dataclass
 
 from app.catalog import storage
+from app.catalog.corpus import Catalogue
 
 ARTICLE_REQUEST = re.compile(r"\b(?:articles?|стать\w*)\b", re.IGNORECASE)
 ARTICLE_ID = re.compile(r"\barticle:[a-z0-9_:-]+(?:\.[a-z0-9_:-]+)*\b", re.IGNORECASE)
@@ -68,14 +69,17 @@ GLOSSARY_EXCEPTION = re.compile(
 
 @dataclass(frozen=True)
 class ArticleScope:
+    """Explicit article IDs and any unresolved reference in a question."""
     record_ids: tuple[str, ...] = ()
     unresolved: bool = False
 
     def __bool__(self) -> bool:
+        """Report whether the question constrained the answer to article sources."""
         return bool(self.record_ids or self.unresolved)
 
 
 def allows_glossary(question: str) -> bool:
+    """Detect explicit permission to fall back to glossary evidence."""
     plain = QUOTES.sub(" ", question)
     if GLOSSARY_FORBIDDEN.search(plain):
         return False
@@ -87,6 +91,7 @@ def allows_glossary(question: str) -> bool:
 
 
 def requires_article(question: str, *, requested_article: bool) -> bool:
+    """Decide whether the requested answer needs article evidence."""
     plain = QUOTES.sub(" ", question)
     return bool(ARTICLE_ONLY.search(plain) or (
         (requested_article or ARTICLE_REQUEST.search(plain)) and GLOSSARY_FORBIDDEN.search(plain)
@@ -98,8 +103,20 @@ def _title_key(text: str) -> tuple[str, bool]:
     return " ".join(MINI_REVIEW.sub("", title).split()), MINI_REVIEW.search(title) is not None
 
 
-def explicit_articles(question: str, page: str | None) -> ArticleScope:
-    """Resolve explicit IDs, quoted names, and catalogue titles after a citation cue."""
+def explicit_articles(question: str, page: str | None, snapshot: Catalogue | None = None) -> ArticleScope:
+    """Resolve explicit IDs, quoted names, and catalogue titles after a citation cue.
+
+    ``snapshot`` is the catalogue connection the caller already owns. When it
+    is omitted, a short-lived reader snapshot is opened for this call.
+    """
+    from app.catalog import reader
+
+    if snapshot is None:
+        opened = reader.open_for_reads(storage.DB, storage.READ_ONLY, storage.ensure_database)
+        try:
+            return explicit_articles(question, page, opened)
+        finally:
+            opened.close()
     ids = [match[0].casefold() for match in ARTICLE_ID.finditer(question)]
     explicit_ids = set(ids)
     unresolved = False
@@ -107,7 +124,7 @@ def explicit_articles(question: str, page: str | None) -> ArticleScope:
     cues = [match for match in TITLE_CUE.finditer(question) if not ARTICLE_TOPIC.match(question, match.start())]
     if quoted or cues:
         titles: dict[tuple[str, bool], set[str]] = {}
-        for record_id, en, ru in storage.article_titles():
+        for record_id, en, ru in snapshot.article_titles():
             for title in (en, ru):
                 titles.setdefault(_title_key(title), set()).add(record_id)
         for match in quoted:

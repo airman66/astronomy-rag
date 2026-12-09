@@ -11,7 +11,7 @@ import json
 import struct
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, NotRequired, TypedDict
 
 from app.infra.config import ROOT, data_directory
 from app.infra.files import checksum, existing_path
@@ -28,21 +28,39 @@ SCHEMA_VERSION = 1
 
 
 def selection_input(filename: str) -> Path:
+    """Return the selection input for the current manifest operation."""
     return existing_path(SELECTION / filename, DIRECTORY / filename)
 
 
 def now() -> str:
+    """Return the current UTC timestamp for an audit record."""
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
 def write_json(path: Path, value: Any) -> None:
+    """Write the JSON."""
     write_json_atomic(path, value, indent=1)
 
 
-def load_manifest(*, allow_missing: bool = False) -> dict[str, Any]:
+class Manifest(TypedDict):
+    """The illustration manifest: schema version, timestamp and per-term items."""
+
+    schema_version: int
+    updated_at: NotRequired[str]
+    items: list[dict[str, Any]]
+
+
+def empty_manifest() -> Manifest:
+    """Return an in-memory manifest with no items."""
+    return {"schema_version": SCHEMA_VERSION, "updated_at": "", "items": []}
+
+
+def load_manifest(*, allow_missing: bool = False) -> Manifest:
+    """Load the manifest, or an empty one when ``allow_missing`` permits absence."""
     if allow_missing and not MANIFEST.exists():
-        return {"schema_version": SCHEMA_VERSION, "items": []}
-    return json.loads(MANIFEST.read_text(encoding="utf-8"))
+        return empty_manifest()
+    manifest: Manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    return manifest
 
 
 def image_size(path: Path) -> tuple[str, int, int]:
@@ -80,10 +98,11 @@ def image_size(path: Path) -> tuple[str, int, int]:
     raise ValueError("unsupported image format")
 
 
-def build_manifest() -> dict[str, Any]:
+def build_manifest() -> Manifest:
+    """Merge canonical records with prior manifest entries and write the result."""
     manifest = load_manifest(allow_missing=True)
-    existing = {int(item["term_number"]): item for item in manifest["items"]}
-    items = []
+    existing: dict[int, dict[str, Any]] = {int(item["term_number"]): item for item in manifest["items"]}
+    items: list[dict[str, Any]] = []
     for path in sorted(TERMS.glob("*.json"), key=lambda p: int(p.stem)):
         record = json.loads(path.read_text(encoding="utf-8"))
         number = int(record["source"]["term_number"])
@@ -115,13 +134,16 @@ def build_manifest() -> dict[str, Any]:
             "review": item.get("review", {"status": "unreviewed", "reviewer": None, "notes": None}),
         }
         items.append(merged)
-    manifest = {"schema_version": SCHEMA_VERSION, "updated_at": now(), "items": items}
+    manifest = empty_manifest()
+    manifest["updated_at"] = now()
+    manifest["items"] = items
     write_json(MANIFEST, manifest)
     print(f"manifest: {len(items)} terms", flush=True)
     return manifest
 
 
 def verify(complete: bool = False) -> int:
+    """Return the verify for the current manifest operation."""
     manifest = load_manifest(allow_missing=True)
     records = {int(p.stem) for p in TERMS.glob("*.json")}
     problems: list[str] = []
@@ -135,7 +157,7 @@ def verify(complete: bool = False) -> int:
     if len(numbers) != len(set(numbers)):
         problems.append("duplicate term numbers in manifest")
     counts: dict[str, int] = {}
-    referenced = set()
+    referenced: set[Path] = set()
     for item in manifest["items"]:
         counts[item["status"]] = counts.get(item["status"], 0) + 1
         if item["status"] in ("generated", "approved"):
@@ -155,8 +177,8 @@ def verify(complete: bool = False) -> int:
             if not item.get("alt_ru"):
                 problems.append(f"term {item['term_number']}: missing alt_ru")
             if item.get("source_type") in ("wikimedia", "astro4edu", "related"):
-                source = item.get("source") or {}
-                license_name = source.get("license", "").casefold()
+                source: dict[str, Any] = item.get("source") or {}
+                license_name = str(source.get("license", "")).casefold()
                 public_domain = (
                     "public domain" in license_name or license_name.startswith("pd-") or license_name == "pd"
                 )
@@ -186,6 +208,7 @@ def verify(complete: bool = False) -> int:
 
 
 def main() -> int:
+    """Parse options and run the manifest command."""
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )

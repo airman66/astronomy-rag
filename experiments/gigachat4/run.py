@@ -3,22 +3,22 @@
 import argparse
 import asyncio
 import fcntl
-import hashlib
 import json
-import time
-from collections.abc import Sequence
 from contextlib import AsyncExitStack, ExitStack
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any
 
 import httpx
-from pydantic import ValidationError
 
 from app.assistant.prompts import ANSWER_PROMPT, PROMPT_VERSION
 from app.assistant.retrieval import PACKING_VERSION
-from app.assistant.service import ModelReply, RequestMode, prepare_answer, render
-from app.assistant.source_policy import ArticleScope
+from app.assistant.service import RequestMode, prepare_answer
 from app.catalog import storage
+from app.evaluation.artifacts import frozen_digest as digest
+from app.evaluation.artifacts import read_json as read_json
+from app.evaluation.checkpoint import run_batches
+from app.evaluation.packed import evidence_row
+from app.evaluation.runner import generate as generate
 from app.infra.config import load_env
 from app.infra.files import checksum, write_json
 from app.llm.transport import LLMTransport
@@ -29,8 +29,6 @@ from experiments.gigachat4.providers import (
     Candidate,
     make_transport,
 )
-from experiments.rag_ab.live import hydrate, run_batches
-from experiments.rag_ab.retrieval import PackedEvidence, evidence_row
 
 EVAL = Path(__file__).resolve().parents[2] / "data/eval/assistant"
 QUESTIONS = EVAL / "astronomy_v1_questions.json"
@@ -40,17 +38,8 @@ PROBE_PAYLOAD = {
 }
 
 
-def digest(data: Any) -> str:
-    return hashlib.sha256(
-        json.dumps(data, ensure_ascii=False, sort_keys=True).encode()
-    ).hexdigest()
-
-
-def read_json(path: Path) -> Any:
-    return json.loads(path.read_text())
-
-
-def input_provenance() -> dict:
+def input_provenance() -> dict[str, Any]:
+    """Return the input provenance for the current run operation."""
     return {
         "questions_sha256": checksum(QUESTIONS),
         "prompt_version": PROMPT_VERSION,
@@ -62,6 +51,7 @@ def input_provenance() -> dict:
 
 
 async def freeze(out: Path) -> None:
+    """Return the freeze for the current run operation."""
     path = out / "inputs.json"
     provenance = input_provenance()
     if path.exists():
@@ -69,7 +59,7 @@ async def freeze(out: Path) -> None:
             raise SystemExit("Inputs changed; select a new output directory")
         print(f"Reusing {path}")
         return
-    rows = []
+    rows: list[dict[str, Any]] = []
     for case in read_json(QUESTIONS)["questions"]:
         mode: RequestMode = case.get("requested_mode", "auto")
         context = (
@@ -77,7 +67,7 @@ async def freeze(out: Path) -> None:
             if "context_record_id" in case
             else None
         )
-        trace: dict = {}
+        trace: dict[str, Any] = {}
         payload, evidence, scope = await prepare_answer(
             case["question"], mode, case["locale"], context, trace=trace
         )
@@ -112,7 +102,8 @@ async def freeze(out: Path) -> None:
 
 async def preflight(
     candidate: Candidate, http: httpx.AsyncClient | LLMTransport
-) -> dict:
+) -> dict[str, Any]:
+    """Return the preflight for the current run operation."""
     outcome = await candidate.call(http, PROBE_SYSTEM, PROBE_PAYLOAD)
     observed_model = outcome.get("reported_model")
     if (
@@ -135,68 +126,10 @@ async def preflight(
     return {key: value for key, value in outcome.items() if key != "content"}
 
 
-class CompletionCandidate(Protocol):
-    @property
-    def name(self) -> str: ...
-
-    async def call(
-        self, http: httpx.AsyncClient | LLMTransport, system: str, payload: dict
-    ) -> dict: ...
-
-
-async def generate(
-    system: str,
-    snapshot: dict,
-    candidate: CompletionCandidate,
-    http: httpx.AsyncClient | LLMTransport,
-    timeout: int,
-) -> dict:
-    row = {
-        "id": snapshot["id"],
-        "provider": candidate.name,
-        "request_sha256": digest([system, snapshot["payload"]]),
-    }
-    started = time.perf_counter()
-    try:
-        async with asyncio.timeout(timeout):
-            row.update(await candidate.call(http, system, snapshot["payload"]))
-    except TimeoutError:
-        row["error"] = "deadline"
-    row["llm_ms"] = round((time.perf_counter() - started) * 1000, 3)
-    if row.get("http_status") in (401, 402, 403):
-        raise SystemExit(f"{candidate.name}: {row['error']}")
-    if "error" in row:
-        return row
-    if row["finish_reason"] != "stop":
-        row["error"] = f"finish_reason={row['finish_reason']}"
-        return row
-    try:
-        reply = ModelReply.model_validate_json(row.pop("content") or "")
-    except ValidationError:
-        row["error"] = "answer schema"
-        return row
-    known: Sequence[PackedEvidence] = snapshot["evidence"]
-    scope = snapshot["scope"]
-    payload = snapshot["payload"]
-    row["proposed"] = reply.model_dump()
-    row["result"] = render(
-        reply,
-        reply.blocks,
-        payload["requested_mode"],
-        payload["locale"],
-        hydrate(known),
-        row["reported_model"],
-        question=payload["question"],
-        article_scope=ArticleScope(tuple(scope["record_ids"]), scope["unresolved"])
-        if scope
-        else None,
-    )
-    return row
-
-
 async def run(
     out: Path, names: list[str], max_tokens: int, timeout: int, concurrency: int
 ) -> None:
+    """Return the run for the current run operation."""
     inputs = read_json(out / "inputs.json")
     if (
         inputs["configuration"] != input_provenance()
@@ -236,7 +169,7 @@ async def run(
                 print(name, "preflight OK", proof["reported_model"], flush=True)
 
         async def run_candidate(candidate: Candidate) -> None:
-            async def worker(case_id: str) -> dict:
+            async def worker(case_id: str) -> dict[str, Any]:
                 return await generate(
                     inputs["system"],
                     snapshots[case_id],
@@ -259,6 +192,7 @@ async def run(
 
 
 def main() -> None:
+    """Parse options and run the run command."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("freeze", "probe", "run"))
     parser.add_argument("--out", type=Path, required=True)

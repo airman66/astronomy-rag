@@ -8,18 +8,21 @@ from pathlib import Path
 from unittest.mock import patch
 
 from app.pipeline import transactions
-from scripts.translation_review import apply, common
-from scripts.translation_review.proposals import verification_item
+from scripts.translation_review import apply, common, packages
 from scripts.translation_review.common import (
     REVIEW_PROMPT_VERSION,
     VERIFY_PROMPT_VERSION,
 )
+from scripts.translation_review.proposals import verification_item
+from scripts.translation_review.settings import AuditSettings
 
 
 class TranslationAuditApplyTests(unittest.TestCase):
     def test_current_manual_article_review_protects_both_copies_and_links(self):
         data = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        ledger = data / "manual_pages.json"
+        settings = AuditSettings(data)
+        ledger = settings.review_ledger("manual_pages.json")
+        ledger.parent.mkdir(parents=True)
         record_id = "article:review"
         link = {"url": "https://example.org/a", "text": "Resource", "text_ru": "Материал"}
         section = {
@@ -54,15 +57,14 @@ class TranslationAuditApplyTests(unittest.TestCase):
             "/sections/0/links/0/text_ru": "Материал",
         }
 
-        with patch.object(common, "MANUAL_PAGES", ledger):
-            self.assertEqual({path: value for _, path, value in common.manual_page_edits(records)}, expected)
-            link["url"] = "https://example.org/b"
-            self.assertEqual(
-                {path for _, path, _ in common.manual_page_edits(records)},
-                {"/sections/0/body_ru", "/locales/ru/blocks/intro/body"},
-            )
-            section["body"] = "New source text"
-            self.assertEqual(list(common.manual_page_edits(records)), [])
+        self.assertEqual({path: value for _, path, value in common.manual_page_edits(records, settings)}, expected)
+        link["url"] = "https://example.org/b"
+        self.assertEqual(
+            {path for _, path, _ in common.manual_page_edits(records, settings)},
+            {"/sections/0/body_ru", "/locales/ru/blocks/intro/body"},
+        )
+        section["body"] = "New source text"
+        self.assertEqual(list(common.manual_page_edits(records, settings)), [])
 
     def test_previous_edits_survive_the_legacy_reports_move(self):
         data = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -77,19 +79,22 @@ class TranslationAuditApplyTests(unittest.TestCase):
         numeric.write_text(json.dumps([{"valid": True, "old": "100", "new": "10"}]))
 
         expected = (set(), {"original-pair"}, {"100"})
-        with patch.multiple(apply, DATA=data, EDITORIAL=eval_dir / "editorial_sync.json"):
-            self.assertEqual(apply.previous_edits(), expected)
-            resolutions.rename(legacy / resolutions.name)
-            numeric.rename(legacy / numeric.name)
-            self.assertEqual(apply.previous_edits(), expected)
+        settings = AuditSettings(data)
+        self.assertEqual(apply.previous_edits(settings), expected)
+        resolutions.rename(legacy / resolutions.name)
+        numeric.rename(legacy / numeric.name)
+        self.assertEqual(apply.previous_edits(settings), expected)
 
     def test_requires_verification_and_preserves_earlier_edits(self):
         with tempfile.TemporaryDirectory() as directory:
             data = Path(directory)
-            journal = data / "applied.json"
-            review = data / "review.jsonl"
-            verify = data / "verify.jsonl"
-            editorial = data / "editorial_sync.json"
+            settings = AuditSettings(data)
+            settings.output.mkdir(parents=True)
+            settings.terms.mkdir(parents=True)
+            journal = settings.journal("applied.json")
+            review = settings.journal("review.jsonl")
+            verify = settings.journal("verify.jsonl")
+            editorial = settings.journal("editorial_sync.json")
             title = "/locales/ru/title"
             journal.write_text(
                 json.dumps(
@@ -152,37 +157,31 @@ class TranslationAuditApplyTests(unittest.TestCase):
                         }
                     )
             for number, record in enumerate(records.values(), 1):
-                (data / f"{number}.json").write_text(json.dumps(record))
+                (settings.terms / f"{number}.json").write_text(json.dumps(record))
             for path, rows in ((review, reviews), (verify, verifications)):
                 path.write_text("".join(json.dumps(row) + "\n" for row in rows))
-            with patch.multiple(
-                apply,
-                DATA=data,
-                TERMS=data,
-                APPLIED=journal,
-                REVIEW=review,
-                VERIFY=verify,
-                EDITORIAL=editorial,
-            ):
-                result = apply.run_apply(units, records)
-                repeated = apply.run_apply(units, records)
+            result = apply.run_apply(units, records, settings)
+            repeated = apply.run_apply(units, records, settings)
             self.assertEqual([row["record_id"] for row in result["applied"]], ["term:4"])
             self.assertEqual(
                 [row["reason"] for row in result["disputed"]],
                 ["verifier_missing", "reverts_earlier_fix", "manual_editorial_edit"],
             )
             self.assertEqual(repeated["applied"], [])
-            self.assertEqual(json.loads((data / "4.json").read_text())["review"]["status"], "draft")
+            self.assertEqual(json.loads((settings.terms / "4.json").read_text())["review"]["status"], "draft")
 
 
 class CanonicalRecoveryTests(unittest.TestCase):
     def setUp(self):
         self.data = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.path = self.data / "1.json"
-        self.history = self.data / "applied.json"
-        self.editorial = self.data / "editorial_sync.json"
-        self.review = self.data / "review.jsonl"
-        self.verify = self.data / "verify.jsonl"
+        self.settings = AuditSettings(self.data)
+        self.settings.output.mkdir(parents=True)
+        self.settings.terms.mkdir(parents=True)
+        self.path = self.settings.terms / "1.json"
+        self.history = self.settings.journal("applied.json")
+        self.editorial = self.settings.journal("editorial_sync.json")
+        self.review = self.settings.journal("review.jsonl")
+        self.verify = self.settings.journal("verify.jsonl")
         self.record = {
             "id": "term:1",
             "source": {"term_number": 1},
@@ -201,10 +200,6 @@ class CanonicalRecoveryTests(unittest.TestCase):
             "occurrences": [("term:1", "/locales/ru/title")],
         }}
         self.path.write_text(json.dumps(self.record))
-        self.enterContext(patch.multiple(
-            apply, DATA=self.data, TERMS=self.data, APPLIED=self.history, REVIEW=self.review,
-            VERIFY=self.verify, EDITORIAL=self.editorial,
-        ))
 
     def proposal(self, text):
         review = {
@@ -235,22 +230,43 @@ class CanonicalRecoveryTests(unittest.TestCase):
         self.approve(first)
         new = self.proposal("Светило")
         self.assertNotEqual(first, new)
-        self.assertEqual(apply.run_apply(self.units, self.records)["applied"], [])
+        self.assertEqual(apply.run_apply(self.units, self.records, self.settings)["applied"], [])
         self.approve(None)
-        self.assertEqual(apply.run_apply(self.units, self.records)["applied"], [])
+        self.assertEqual(apply.run_apply(self.units, self.records, self.settings)["applied"], [])
         self.approve(new, model="reviewer")
-        self.assertEqual(apply.run_apply(self.units, self.records)["applied"], [])
+        self.assertEqual(apply.run_apply(self.units, self.records, self.settings)["applied"], [])
         self.approve(new)
-        self.assertEqual(len(apply.run_apply(self.units, self.records)["applied"]), 1)
+        self.assertEqual(len(apply.run_apply(self.units, self.records, self.settings)["applied"]), 1)
+
+    def test_import_only_accepts_a_full_current_package(self):
+        first = self.proposal("Звезда")
+        (request,) = packages.export_verify(
+            self.units, self.records, self.data / "requests", 3, settings=self.settings,
+        )
+        response = self.data / "response.json"
+        response.write_text(json.dumps({
+            "results": [{"id": "unit", "proposal_sha256": first, "decision": "accept"}],
+        }))
+        self.proposal("Светило")
+        with self.assertRaisesRegex(ValueError, "stale"):
+            packages.import_verify(
+                self.units, self.records, [response], "verifier", requests=[request], settings=self.settings,
+            )
+        self.assertFalse(self.verify.exists())
+        self.proposal("Звезда")
+        self.assertEqual(packages.import_verify(
+            self.units, self.records, [response], "verifier", requests=[request], settings=self.settings,
+        ), 1)
+        self.assertEqual(len(apply.run_apply(self.units, self.records, self.settings)["applied"]), 1)
 
     def test_apply_recovers_history_once(self):
         self.approve(self.proposal("Звезда"))
         with self.fail_before_ledger(self.history), self.assertRaises(OSError):
-            apply.run_apply(self.units, self.records)
+            apply.run_apply(self.units, self.records, self.settings)
         self.assertEqual(json.loads(self.path.read_text())["locales"]["ru"]["title"], "Звезда")
         self.assertFalse(self.history.exists())
         pending = json.loads((self.data / transactions.INTENT_FILE).read_text())
-        self.assertEqual(apply.run_apply(self.units, self.records)["applied"], [])
+        self.assertEqual(apply.run_apply(self.units, self.records, self.settings)["applied"], [])
         runs = json.loads(self.history.read_text())["runs"]
         self.assertEqual(len(runs), 1)
         self.assertEqual(runs[0]["operation_id"], pending["id"])
@@ -258,8 +274,8 @@ class CanonicalRecoveryTests(unittest.TestCase):
 
     def test_editorial_sync_recovers_and_keeps_manual_text(self):
         with self.fail_before_ledger(self.editorial), self.assertRaises(OSError):
-            apply.sync_editorial(self.records)
-        self.assertEqual(apply.sync_editorial(self.records), [])
+            apply.sync_editorial(self.records, self.settings)
+        self.assertEqual(apply.sync_editorial(self.records, self.settings), [])
         changes = json.loads(self.editorial.read_text())["changes"]
         self.assertEqual([change["new"] for change in changes], ["Редактура"])
         self.assertEqual(
@@ -269,12 +285,12 @@ class CanonicalRecoveryTests(unittest.TestCase):
 
     def test_conflict_retains_manual_edit_and_both_intended_versions(self):
         with self.fail_before_ledger(self.editorial), self.assertRaises(OSError):
-            apply.sync_editorial(self.records)
+            apply.sync_editorial(self.records, self.settings)
         record = json.loads(self.path.read_text())
         record["locales"]["ru"]["blocks"]["definition"]["body"] = "Новая ручная правка"
         self.path.write_text(json.dumps(record))
         with self.assertRaisesRegex(transactions.CommitConflict, r"term:1"):
-            apply.sync_editorial(self.records)
+            apply.sync_editorial(self.records, self.settings)
         pending = json.loads((self.data / transactions.INTENT_FILE).read_text())
         self.assertEqual(json.loads(self.path.read_text()), record)
         self.assertEqual(pending["entries"][0]["record_id"], "term:1")

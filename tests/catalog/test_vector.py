@@ -7,8 +7,9 @@ from unittest.mock import patch
 import faiss
 import numpy as np
 
-from app.catalog import bge, index as index_files, search, storage, vector
-from app.catalog.corpus import corpus_digest
+from app.catalog import bge, search, storage, vector
+from app.catalog import index as index_files
+from app.catalog.corpus import SearchChunk, corpus_digest
 from tests.catalog.fixtures import bind_vector_index, embedding_payload, seed_vector_index
 from tests.support.catalog import make_term, temporary_dir, use_catalog, use_vector_root, write_term
 
@@ -143,7 +144,7 @@ class VectorScopeTests(unittest.TestCase):
         index = faiss.IndexFlatIP(3)
         query = np.array([[1.0, 0, 0]], dtype=np.float32)
         index.add(np.array([[1, 0, 0], [1, 0, 0], [0.8, 0.6, 0]], dtype=np.float32))
-        chunks = {
+        chunks: dict[str, SearchChunk] = {
             str(i): {
                 "id": str(i), "locale": locale, "record_id": article, "section_id": "overview",
                 "kind": "article", "title": "Star", "text": "A star", "url": "/article", "review_status": "draft",

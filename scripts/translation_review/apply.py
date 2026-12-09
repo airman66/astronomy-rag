@@ -11,13 +11,7 @@ from app.pipeline.transactions import CanonicalCommit, Replacement, canonical_co
 from app.pipeline.translate import protected_tokens
 from app.pipeline.translation_fields import TERM_LINK, fields, get_path, set_path
 from scripts.translation_review.common import (
-    APPLIED,
-    DATA,
-    EDITORIAL,
-    REVIEW,
     REVIEW_VERSIONS,
-    TERMS,
-    VERIFY,
     VERIFY_VERSIONS,
     digest,
     latest,
@@ -30,17 +24,17 @@ from scripts.translation_review.common import (
     record_path,
     terms_by_number,
 )
-
 from scripts.translation_review.proposals import independent, latest_decisions, verification_item
+from scripts.translation_review.settings import AuditSettings
 
 HEADING_PREFIX = "Термин глоссария: "
 URL = re.compile(r"https?://\S+")
 
 
-def _current_records(records: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    current = {}
+def _current_records(records: dict[str, dict[str, Any]], settings: AuditSettings) -> dict[str, dict[str, Any]]:
+    current: dict[str, dict[str, Any]] = {}
     for record_id, record in records.items():
-        path = record_path(record, TERMS)
+        path = record_path(record, settings)
         current[record_id] = json.loads(path.read_text(encoding="utf-8"))
     return current
 
@@ -50,23 +44,23 @@ def _load_history(path: Path, key: str) -> tuple[dict[str, Any] | None, dict[str
     return previous, deepcopy(previous) if previous is not None else {key: []}
 
 
-def sync_editorial(records: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+def sync_editorial(records: dict[str, dict[str, Any]], settings: AuditSettings) -> list[dict[str, Any]]:
     """Propagate manual edits and publish their protection ledger together."""
-    with canonical_commit(DATA) as transaction:
-        current = _current_records(records)
+    with canonical_commit(settings.data) as transaction:
+        current = _current_records(records, settings)
         updated = deepcopy(current)
         changes = _sync_editorial(updated)
         if changes:
-            previous, history = _load_history(EDITORIAL, "changes")
+            previous, history = _load_history(settings.journal("editorial_sync.json"), "changes")
             stamp = now()
             history["changes"].extend(
                 {**change, "synced_at": stamp, "operation_id": transaction.operation_id} for change in changes
             )
             replacements = [
-                Replacement(record_path(updated[key], TERMS), key, before, updated[key])
+                Replacement(record_path(updated[key], settings), key, before, updated[key])
                 for key, before in current.items() if before != updated[key]
             ]
-            replacements.append(Replacement(EDITORIAL, "editorial history", previous, history, indent=1))
+            replacements.append(Replacement(settings.journal("editorial_sync.json"), "editorial history", previous, history, indent=1))
             transaction.write(replacements)
         records.update(updated)
     print(f"sync-editorial: fields={len(changes)}", flush=True)
@@ -123,7 +117,7 @@ def _sync_editorial(records: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
     return changes
 
 
-def previous_edits() -> tuple[set[str], set[str], set[str]]:
+def previous_edits(settings: AuditSettings) -> tuple[set[str], set[str], set[str]]:
     """Earlier edits: manual texts (never auto-replaced) and what earlier QA fixes replaced.
 
     Earlier automatic QA corrections may be refined further, but a proposal must not restore
@@ -131,18 +125,19 @@ def previous_edits() -> tuple[set[str], set[str], set[str]]:
     resolution or by the "old" side of a numeric patch.
     """
     manual: set[str] = set()
-    if EDITORIAL.exists():
+    editorial = settings.journal("editorial_sync.json")
+    if editorial.exists():
         manual.update(
-            change["new"].strip() for change in json.loads(EDITORIAL.read_text(encoding="utf-8"))["changes"]
+            change["new"].strip() for change in json.loads(editorial.read_text(encoding="utf-8"))["changes"]
         )
     replaced_digests: set[str] = set()
     replaced_texts: set[str] = set()
-    resolutions = legacy_translation_input(DATA, "translation_resolutions.json")
+    resolutions = legacy_translation_input(settings.data, "translation_resolutions.json")
     if resolutions.exists():
         for identifier, row in json.loads(resolutions.read_text(encoding="utf-8")).get("results", {}).items():
             if row.get("valid") and row.get("corrected_ru"):
                 replaced_digests.add(identifier)
-    patches = legacy_translation_input(DATA, "numeric_patches.json")
+    patches = legacy_translation_input(settings.data, "numeric_patches.json")
     if patches.exists():
         for row in json.loads(patches.read_text(encoding="utf-8")):
             if row.get("valid") and row.get("old") and row.get("old") != row.get("new"):
@@ -171,29 +166,29 @@ def guard(unit: dict[str, Any], proposed: str) -> str | None:
     return None
 
 
-def run_apply(units: dict[str, dict[str, Any]], records: dict[str, dict[str, Any]]) -> dict[str, Any]:
+def run_apply(units: dict[str, dict[str, Any]], records: dict[str, dict[str, Any]], settings: AuditSettings) -> dict[str, Any]:
     """Recover pending writes and apply only decisions for the exact current proposal."""
-    with canonical_commit(DATA) as transaction:
-        current = _current_records(records)
-        result = _apply(units, current, transaction)
+    with canonical_commit(settings.data) as transaction:
+        current = _current_records(records, settings)
+        result = _apply(units, current, transaction, settings)
         records.update(current)
     return result
 
 
 def _apply(
-    units: dict[str, dict[str, Any]], records: dict[str, dict[str, Any]], transaction: CanonicalCommit,
+    units: dict[str, dict[str, Any]], records: dict[str, dict[str, Any]], transaction: CanonicalCommit, settings: AuditSettings,
 ) -> dict[str, Any]:
     original = deepcopy(records)
-    reviews = latest(read_jsonl(REVIEW), REVIEW_VERSIONS)
-    verifications = latest_decisions(read_jsonl(VERIFY), VERIFY_VERSIONS)
-    manual, replaced_digests, replaced_texts = previous_edits()
+    reviews = latest(read_jsonl(settings.journal("review.jsonl")), REVIEW_VERSIONS)
+    verifications = latest_decisions(read_jsonl(settings.journal("verify.jsonl")), VERIFY_VERSIONS)
+    manual, replaced_digests, replaced_texts = previous_edits(settings)
     manual_paths = {
-        (record_id, path) for record_id, path, _, _ in manual_definition_edits(records)
+        (record_id, path) for record_id, path, _, _ in manual_definition_edits(records, settings)
     }
-    manual_paths.update((record_id, path) for record_id, path, _ in manual_media_edits(records))
-    manual_paths.update((record_id, path) for record_id, path, _ in manual_page_edits(records))
-    previous, history = _load_history(APPLIED, "runs")
-    prior_versions = defaultdict(set)
+    manual_paths.update((record_id, path) for record_id, path, _ in manual_media_edits(records, settings))
+    manual_paths.update((record_id, path) for record_id, path, _ in manual_page_edits(records, settings))
+    previous, history = _load_history(settings.journal("applied.json"), "runs")
+    prior_versions: dict[tuple[str, str], set[str]] = defaultdict(set)
     for run in history["runs"]:
         for edit in run["applied"]:
             prior_versions[(edit["record_id"], edit["path"])].add(edit["old"].strip())
@@ -252,8 +247,9 @@ def _apply(
                 disputed.append({**entry, "reason": "record_already_reviewed"})
                 continue
             if ru_path.startswith("/media/"):
-                media = record["media"][int(ru_path.split("/")[2])]
-                if media.get("review", {}).get("status") == "reviewed":
+                media: dict[str, Any] = record["media"][int(ru_path.split("/")[2])]
+                review_state: dict[str, object] = media.get("review", {})
+                if review_state.get("status") == "reviewed":
                     disputed.append({**entry, "reason": "media_already_reviewed"})
                     continue
             if source_fields[record_id].get(ru_path) != unit["en"]:
@@ -279,12 +275,14 @@ def _apply(
             )
             changed.add(record_id)
     # Related-term links must name their target with its final Russian title.
-    by_number = terms_by_number(records)
+    by_number = terms_by_number(records, settings)
     for record_id, record in records.items():
         if record.get("review", {}).get("status") == "reviewed":
             continue
-        for index, section in enumerate(record["sections"]):
-            for link_index, link in enumerate(section.get("links", [])):
+        sections: list[dict[str, Any]] = record["sections"]
+        for index, section in enumerate(sections):
+            links: list[dict[str, Any]] = section.get("links", [])
+            for link_index, link in enumerate(links):
                 match = TERM_LINK.search(link.get("url", ""))
                 target = by_number.get(int(match.group(1))) if match else None
                 if not target or not link.get("text"):
@@ -313,7 +311,7 @@ def _apply(
                     link["text_ru"] = title_ru
                     changed.add(record_id)
     replacements = [
-        Replacement(record_path(records[key], TERMS), key, original[key], records[key])
+        Replacement(record_path(records[key], settings), key, original[key], records[key])
         for key in sorted(changed)
     ]
     result = {
@@ -325,7 +323,7 @@ def _apply(
     }
     if applied or (disputed and (not history["runs"] or history["runs"][-1].get("disputed") != disputed)):
         history["runs"].append(result)
-        replacements.append(Replacement(APPLIED, "applied history", previous, history, indent=1))
+        replacements.append(Replacement(settings.journal("applied.json"), "applied history", previous, history, indent=1))
     transaction.write(replacements)
     print(f"apply: fields={len(applied)} disputed={len(disputed)} records={len(changed)}", flush=True)
     return result

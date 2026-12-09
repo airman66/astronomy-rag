@@ -18,7 +18,14 @@ from app.llm.transport import LLMTransport
 from experiments.bge_m3_migration.retrieval import load_questions
 from scripts.catalog_release import publish
 from scripts.evaluation import scope
-from scripts.evaluation.retrieval import evaluate_response, evaluate_retrieval, main, passage_rank, price, summarize
+from scripts.evaluation.retrieval import (
+    evaluate_response,
+    evaluate_retrieval,
+    main,
+    passage_rank,
+    price,
+    summarize,
+)
 from tests.catalog.fixtures import bind_vector_index, seed_vector_index
 from tests.support.catalog import make_term, temporary_dir, write_term
 
@@ -54,13 +61,10 @@ class AssistantEvaluationReportTests(unittest.TestCase):
             with (
                 self.subTest(endpoint=endpoint),
                 patch.dict(os.environ, env, clear=True),
-                patch.object(scope, "load_env"),
-                patch.object(scope, "IN_SCOPE", [astronomy]),
-                patch.object(scope, "OUT_OF_SCOPE", [other]),
                 patch.object(LLMTransport, "_new_async_client", return_value=http) as create_http,
                 patch("builtins.print") as output,
             ):
-                asyncio.run(scope.main())
+                asyncio.run(scope.run(in_scope=[astronomy], out_of_scope=[other], output=output))
                 output.assert_called_once_with("Scope evaluation: 2/2 correct")
                 create_http.assert_called_once()
                 self.assertCountEqual(seen_questions, [astronomy, other])

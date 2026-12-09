@@ -1,7 +1,24 @@
 {
-  "include": ["app", "experiments", "scripts", "tests"],
+  "include": [
+    "app",
+    "experiments",
+    "scripts",
+    "tests"
+  ],
   "pythonVersion": "3.12",
   "typeCheckingMode": "standard",
   "venvPath": ".",
-  "venv": ".venv"
+  "venv": ".venv",
+  "strict": [
+    "app",
+    "scripts/*.py",
+    "scripts/covers",
+    "scripts/evaluation",
+    "scripts/index",
+    "scripts/media",
+    "scripts/translation_review/*.py",
+    "experiments/gigachat4",
+    "experiments/qwen4",
+    "experiments/embedding_benchmark/current_rerank.py"
+  ]
 }

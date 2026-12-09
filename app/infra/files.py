@@ -14,6 +14,7 @@ def existing_path(path: Path, legacy: Path) -> Path:
 
 
 def write_bytes(path: Path, content: bytes) -> None:
+    """Write ``content`` through a sibling temporary file so readers never see partial data."""
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
     try:
@@ -23,12 +24,14 @@ def write_bytes(path: Path, content: bytes) -> None:
         temporary.unlink(missing_ok=True)
 
 
-def write_json(path: Path, value: object, *, indent: int = 2) -> None:
+def write_json(path: Path, value: object, *, indent: int | None = 2) -> None:
+    """Serialize ``value`` as UTF-8 JSON with a trailing newline, written atomically."""
     content = json.dumps(value, ensure_ascii=False, indent=indent) + "\n"
     write_bytes(path, content.encode("utf-8"))
 
 
 def checksum(path: Path) -> str:
+    """Return the lowercase SHA-256 hex digest of the file at ``path``."""
     digest = hashlib.sha256()
     with path.open("rb") as source:
         for block in iter(lambda: source.read(1024 * 1024), b""):

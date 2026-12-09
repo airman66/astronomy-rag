@@ -34,7 +34,7 @@ class _CachedSnapshot(NamedTuple):
 
 class _SnapshotCache:
     def __init__(self) -> None:
-        self._directory: TemporaryDirectory | None = None
+        self._directory: TemporaryDirectory[str] | None = None
         self._entries: OrderedDict[Path, _CachedSnapshot] = OrderedDict()
         self._bytes = 0
         self._lock = Lock()
@@ -87,6 +87,7 @@ _snapshots = _SnapshotCache()
 
 
 def media_not_found(code: str, message: str, version: str | None) -> Response:
+    """Return the media not found for the current media files operation."""
     headers = {"Cache-Control": "no-store"} if version is not None else None
     return error(404, code, message, headers=headers)
 
@@ -144,6 +145,7 @@ class _MutableMediaResponse(Response):
 def media_response(
     request: Request, path: Path, digest: str | None, version: str | None, *, error_code: str,
 ) -> Response:
+    """Return the media response for the current media files operation."""
     if RELEASE_DIR is not None:
         return _file_response(request, path, digest, version, error_code)
     return _MutableMediaResponse(request, path, version, error_code)

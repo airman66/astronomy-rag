@@ -11,6 +11,9 @@ from app.infra.config import data_directory
 from app.infra.files import write_json
 from app.pipeline.importer import digest, write_immutable
 
+MediaRow = dict[str, Any]
+Section = dict[str, Any]
+
 EXOPLANET_DIAGRAMS = {
     2: [(180, 108, 430, 369)],
     4: [(90, 124, 529, 374)],
@@ -21,12 +24,13 @@ EXOPLANET_DIAGRAMS = {
 
 
 def cropped_vector_art(pdf: Any, page: Any, filename: str) -> list[tuple[bytes, str]]:
+    """Return the cropped vector art for the current review figures operation."""
+    rectangles: list[Any] = []
     if filename == "mini-review-exoplanets.pdf":
         rectangles = [
             pdf.Rect(box) for box in EXOPLANET_DIAGRAMS.get(page.number + 1, [])
         ]
     else:
-        rectangles = []
         for box in page.cluster_drawings(x_tolerance=6, y_tolerance=6):
             if (
                 box.width < 35
@@ -45,7 +49,8 @@ def cropped_vector_art(pdf: Any, page: Any, filename: str) -> list[tuple[bytes, 
 
 
 def embedded_images(pdf: Any, page: Any) -> list[tuple[bytes, str]]:
-    result = []
+    """Return embedded raster images as PNG-normalized ``(bytes, ext)`` pairs."""
+    result: list[tuple[bytes, str]] = []
     for block in page.get_text("dict")["blocks"]:
         if block["type"] != 1:
             continue
@@ -62,14 +67,15 @@ def embedded_images(pdf: Any, page: Any) -> list[tuple[bytes, str]]:
     return result
 
 
-def attach_figures(pdf: Any, data: Path, record: dict) -> int:
+def attach_figures(pdf: Any, data: Path, record: dict[str, Any]) -> int:
+    """Attach the figures."""
     original = local_file(data, record["source"]["pdf_path"])
     if not original:
         raise ValueError(f"PDF missing for {record['id']}")
     slug = record["id"].removeprefix("article:oae-document-")
     prefix = f"media:oae-pdf-{slug}-"
-    media = {m["id"]: m for m in record["media"]}
-    sections = {s["id"]: s for s in record["sections"]}
+    media: dict[str, MediaRow] = {m["id"]: m for m in record["media"]}
+    sections: dict[str, Section] = {s["id"]: s for s in record["sections"]}
     for section in sections.values():
         section["media_ids"] = [
             i for i in section["media_ids"] if not i.startswith(prefix)
@@ -87,7 +93,7 @@ def attach_figures(pdf: Any, data: Path, record: dict) -> int:
             section_id = f"page-{number}"
             if section_id not in sections:
                 en, ru = f"Page {number}", f"Страница {number}"
-                section = {
+                section: Section = {
                     "id": section_id,
                     "type": "media_collection",
                     "heading": en,
@@ -145,6 +151,7 @@ def attach_figures(pdf: Any, data: Path, record: dict) -> int:
 
 
 def main() -> None:
+    """Parse options and run the review figures command."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--glob", default="oae-document-*.json")
     args = parser.parse_args()

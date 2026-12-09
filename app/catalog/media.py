@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from typing import Any
 
 from app.catalog.corpus import record_files
 from app.infra.files import checksum
@@ -12,6 +13,7 @@ REVIEW_TRANSLATED_PDFS = Path("media/ru/review-pdf")
 
 
 def local_file(data_root: Path, filename: str | None) -> Path | None:
+    """Resolve an existing media file inside the data directory."""
     if not filename:
         return None
     root = data_root.resolve()
@@ -35,7 +37,8 @@ def local_file(data_root: Path, filename: str | None) -> Path | None:
     return None
 
 
-def review_pdf(root: Path, record: dict, locale: str) -> Path | None:
+def review_pdf(root: Path, record: dict[str, Any], locale: str) -> Path | None:
+    """Find the source or translated PDF for an article."""
     source = record["source"]
     if source.get("type") != "oae_review_document":
         return None
@@ -51,22 +54,25 @@ def review_pdf(root: Path, record: dict, locale: str) -> Path | None:
     return None
 
 
-def localized_filename(item: dict, locale: str) -> str | None:
+def localized_filename(item: dict[str, Any], locale: str) -> str | None:
+    """Choose the requested locale's media file with an original fallback."""
     if locale == "ru" and item.get("ru_path"):
         return item["ru_path"]
     return item.get("original_path")
 
 
-def localized_digest(item: dict, locale: str) -> str | None:
+def localized_digest(item: dict[str, Any], locale: str) -> str | None:
+    """Select the digest corresponding to the file served for this locale."""
     return item.get("ru_sha256") if locale == "ru" and item.get("ru_path") else item.get("sha256")
 
 
 def media_file_url(identifier: str, locale: str, digest: str | None) -> str:
+    """Build the canonical media URL with an optional cache version."""
     url = f"/api/v1/media/{identifier}/file?locale={locale}"
     return f"{url}&v={digest}" if digest else url
 
 
-def inspect_media_files(root: Path, *, verify_hashes: bool = False, require_hashes: bool = False) -> dict:
+def inspect_media_files(root: Path, *, verify_hashes: bool = False, require_hashes: bool = False) -> dict[str, Any]:
     """Check media references, hashing each deployed path at most once."""
     paths: dict[tuple[str, str], Path | None] = {}
     checksums: dict[tuple[str, str], str] = {}

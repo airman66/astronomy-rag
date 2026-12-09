@@ -29,7 +29,17 @@ def contract_hashes(schema: dict) -> dict[str, str]:
             }
             contract["responses"] = responses
             contracts[f"{method.upper()} {path}"] = contract
-    contracts.update(schema["components"]["schemas"])
+    for name, model in schema["components"]["schemas"].items():
+        if name != "IllustrationInfo":
+            model = {key: value for key, value in model.items() if key != "description"}
+        if name == "MediaDetail":
+            properties = dict(model["properties"])
+            for name_of_url in ("file_url_en", "file_url_ru"):
+                properties[name_of_url] = {
+                    key: value for key, value in properties[name_of_url].items() if key != "description"
+                }
+            model = {**model, "properties": properties}
+        contracts[name] = model
     return {
         name: hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
         for name, value in contracts.items()

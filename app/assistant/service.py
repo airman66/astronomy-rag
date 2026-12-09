@@ -6,13 +6,13 @@ import re
 import time
 import uuid
 from collections.abc import Sequence
-from typing import Annotated, Literal, Protocol, cast
+from dataclasses import replace
+from typing import Annotated, Any, Literal, Protocol, cast
 
 import redis
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
-from app.assistant.client import AssistantNotConfigured, AssistantUnavailable, CompletionClient
 from app.assistant.prompts import (
     ANSWER_PROMPT,
     MISSING_EVIDENCE,
@@ -22,9 +22,18 @@ from app.assistant.prompts import (
     PROMPT_VERSION,
 )
 from app.assistant.retrieval import EVIDENCE_LIMIT, Evidence, evidence_for, image_for
-from app.assistant.source_policy import ArticleScope, allows_glossary, explicit_articles, proposed_article, requires_article
+from app.assistant.source_policy import (
+    ArticleScope,
+    allows_glossary,
+    explicit_articles,
+    proposed_article,
+    requires_article,
+)
+from app.catalog import storage
 from app.infra.config import assistant_deadline
 from app.infra.redis_limits import RateLimiter
+from app.llm.client import CompletionClient
+from app.llm.errors import LLMNotConfigured, LLMUnavailable
 
 EvidenceId = Annotated[str, StringConstraints(max_length=64)]
 RequestMode = Literal["auto", "term", "article", "explain", "general"]
@@ -36,6 +45,7 @@ log = logging.getLogger(__name__)
 
 
 class AssistantOverloaded(Exception):
+    """An assistant call was rejected because no concurrency slot was available."""
     pass
 
 
@@ -55,12 +65,14 @@ def _validate_client(client: CompletionClient) -> None:
 
 
 class ModelBlock(BaseModel):
+    """One model-written passage and the evidence IDs it cites."""
     model_config = ConfigDict(extra="forbid", strict=True)
     text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2400)]
     evidence_ids: list[EvidenceId] = Field(max_length=EVIDENCE_LIMIT)
 
 
 class ReplyDecision(BaseModel):
+    """The model's proposed mode, coverage, and article scope."""
     model_config = ConfigDict(extra="forbid", strict=True)
     mode: AnswerMode
     coverage: Coverage
@@ -68,6 +80,7 @@ class ReplyDecision(BaseModel):
 
 
 class ModelReply(ReplyDecision):
+    """Structured model output validated before rendering."""
     article_fallback: ArticleFallback
     article_reference: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)] | None
     blocks: list[ModelBlock] = Field(max_length=8)
@@ -155,7 +168,8 @@ def render(
     locale: str, evidence: dict[str, Evidence], model: str,
     *, question: str = "", article_scope: ArticleScope | None = None, prompt_version: str = PROMPT_VERSION,
     provider: str | None = None, api_type: str | None = None,
-) -> dict:
+) -> dict[str, Any]:
+    """Assemble an answer from validated passages, citations, and frozen images."""
     fallback: ArticleFallback | None = None
     if isinstance(reply, ModelReply) and requested_mode != "general":
         if allows_glossary(question):
@@ -188,9 +202,9 @@ def render(
         if coverage == "partial" and mode != "general":
             text += "\n\n" + PARTIAL_EVIDENCE[locale]
 
-    images_by_url: dict[str, dict] = {}
+    images_by_url: dict[str, dict[str, Any]] = {}
     for item in used:
-        image = image_for(item.record, item.section, locale)
+        image = item.image
         if image:
             images_by_url.setdefault(image["url"], {"record_id": item.record["id"], **image})
 
@@ -221,6 +235,7 @@ def answer_payload(
     question: str, mode: RequestMode, locale: str, evidence: dict[str, Evidence], hint: str | None,
     *, article_scope: ArticleScope | None = None,
 ) -> dict[str, object]:
+    """Build the prompt input from the question and packed evidence."""
     payload: dict[str, object] = {
         "question": question,
         "locale": locale,
@@ -247,10 +262,30 @@ def answer_payload(
     return payload
 
 
+def _resolve_with_one_snapshot(
+    question: str, locale: str, hint: str | None, mode: RequestMode, trace: dict[str, Any] | None,
+    allow_index_load: bool, require_semantic: bool,
+) -> tuple[ArticleScope, dict[str, Evidence]]:
+    """Resolve the article scope and pack evidence from one catalogue snapshot."""
+    with storage.snapshot() as catalogue:
+        scope = explicit_articles(question, hint, catalogue)
+        evidence = evidence_for(
+            question, locale, prefer_article=mode == "article", context_record_id=hint, trace=trace,
+            allow_index_load=allow_index_load, article_scope=scope, require_semantic=require_semantic,
+            snapshot=catalogue,
+        )
+        evidence = {
+            key: replace(item, image=image_for(item.record, item.section, locale, snapshot=catalogue))
+            for key, item in evidence.items()
+        }
+    return scope, evidence
+
+
 async def prepare_answer(
     question: str, mode: RequestMode, locale: str, context: dict[str, object] | None,
-    *, trace: dict | None = None, allow_index_load: bool = True, require_semantic: bool = False,
+    *, trace: dict[str, Any] | None = None, allow_index_load: bool = True, require_semantic: bool = False,
 ) -> tuple[dict[str, object], dict[str, Evidence], ArticleScope | None]:
+    """Resolve scope and collect evidence before the model call."""
     started = time.perf_counter()
     raw_hint = (context or {}).get("record_id")
     hint = raw_hint if isinstance(raw_hint, str) else None
@@ -258,12 +293,8 @@ async def prepare_answer(
     if mode == "general":
         evidence = {}
     else:
-        scope = await asyncio.to_thread(explicit_articles, question, hint)
-        evidence = await asyncio.to_thread(
-            evidence_for, question, locale,
-            prefer_article=mode == "article",
-            context_record_id=hint, trace=trace,
-            allow_index_load=allow_index_load, article_scope=scope, require_semantic=require_semantic,
+        scope, evidence = await asyncio.to_thread(
+            _resolve_with_one_snapshot, question, locale, hint, mode, trace, allow_index_load, require_semantic,
         )
     payload = answer_payload(question, mode, locale, evidence, hint, article_scope=scope)
     if trace is not None:
@@ -277,15 +308,16 @@ async def prepare_answer(
 
 async def answer(
     question: str, mode: RequestMode, locale: str, context: dict[str, object] | None, client: CompletionClient,
-    *, trace: dict | None = None, allow_index_load: bool = True, require_semantic: bool = False,
-) -> dict:
+    *, trace: dict[str, Any] | None = None, allow_index_load: bool = True, require_semantic: bool = False,
+) -> dict[str, Any]:
+    """Complete and validate one answer, recording timings when requested."""
     payload, evidence, scope = await prepare_answer(
         question, mode, locale, context, trace=trace, allow_index_load=allow_index_load, require_semantic=require_semantic,
     )
     started = time.perf_counter()
     try:
         completion = await client.complete(ANSWER_PROMPT, payload)
-    except AssistantUnavailable as exc:
+    except LLMUnavailable as exc:
         if trace is not None:
             trace["usage"] = exc.usage
             if exc.previous_usage is not None:
@@ -305,7 +337,7 @@ async def answer(
     try:
         reply = ModelReply.model_validate(completion.data)
     except ValidationError:
-        raise AssistantUnavailable("Модель вернула ответ вне схемы", usage=completion.usage) from None
+        raise LLMUnavailable("Модель вернула ответ вне схемы", usage=completion.usage) from None
     return render(
         reply, reply.blocks, mode, locale, evidence, completion.model, question=question, article_scope=scope,
         provider=completion.provider, api_type=completion.api_type,
@@ -319,12 +351,13 @@ async def run_answer(
     context: dict[str, object] | None,
     client: CompletionClient,
     limiter: RateLimiter,
-) -> dict:
+) -> dict[str, Any]:
+    """Enforce the deadline and shared Redis lease for an assistant request."""
     _validate_client(client)
     try:
         deadline = assistant_deadline()
     except ValueError:
-        raise AssistantNotConfigured("Некорректный таймаут помощника") from None
+        raise LLMNotConfigured("Некорректный таймаут помощника") from None
 
     token = str(uuid.uuid4())
     if not await run_in_threadpool(limiter.acquire_call, token):

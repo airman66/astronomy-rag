@@ -6,15 +6,10 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
 
-from app.assistant.client import (
-    AssistantNotConfigured,
-    AssistantUnavailable,
-    Completion,
-    LLMClient,
-    ProviderClient,
-)
-from app.assistant.provider_settings import AssistantProfile
-from app.infra.config import LLMSettings
+from app.llm.client import Completion, LLMClient
+from app.llm.errors import LLMNotConfigured, LLMUnavailable
+from app.llm.legacy import LLMSettings
+from app.llm.profiles import LLMProfile
 from app.llm.transport import LLMConfigurationError, LLMTransport
 from tests.support.api import ANSWER_PATH, AssistantApiCase
 from tests.support.catalog import seed_star
@@ -37,7 +32,7 @@ class CompletionTransportTests(unittest.IsolatedAsyncioTestCase):
 
         settings = LLMSettings("runpod", "Qwen/Qwen3-32B-AWQ", "test", "qwen3-32b-awq", thinking="disabled")
         async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
-            model = LLMClient(http, settings)
+            model = LLMClient.from_defaults(http, settings)
             completion = await model.complete("system", {"evidence": []})
             self.assertEqual(completion.data, {"mode": "term"})
             self.assertEqual(completion.model, settings.model)
@@ -50,8 +45,8 @@ class CompletionTransportTests(unittest.IsolatedAsyncioTestCase):
         }))
         settings = LLMSettings("runpod", "glm-5.3", "test", "test-endpoint")
         async with httpx.AsyncClient(transport=transport) as http:
-            with self.assertRaises(AssistantUnavailable) as raised:
-                await LLMClient(http, settings).complete("system", {})
+            with self.assertRaises(LLMUnavailable) as raised:
+                await LLMClient.from_defaults(http, settings).complete("system", {})
         self.assertEqual(raised.exception.usage["completion_tokens"], 1536)
 
     async def test_deepseek_request_disables_thinking(self):
@@ -68,7 +63,7 @@ class CompletionTransportTests(unittest.IsolatedAsyncioTestCase):
 
         settings = LLMSettings("deepseek", "deepseek-flash", "test")
         async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
-            completion = await LLMClient(http, settings).complete("system", {})
+            completion = await LLMClient.from_defaults(http, settings).complete("system", {})
         self.assertEqual(completion.model, "deepseek-test")
         self.assertEqual(completion.usage, {})
 
@@ -85,7 +80,7 @@ class CompletionTransportTests(unittest.IsolatedAsyncioTestCase):
 
         settings = LLMSettings("runpod", "glm-5.3", "test", "test-endpoint")
         async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
-            completion = await LLMClient(http, settings).complete("system", {})
+            completion = await LLMClient.from_defaults(http, settings).complete("system", {})
         self.assertEqual(completion.model, "glm-5.3")
 
 
@@ -96,14 +91,14 @@ def _profile(
     retry_json: bool = False,
     oauth_key: str = "",
     headers: dict[str, str] | None = None,
-) -> AssistantProfile:
+) -> LLMProfile:
     endpoints = {
         "openai_chat": "https://llm.example/v1/chat/completions",
         "openai_responses": "https://llm.example/v1/responses",
         "anthropic_messages": "https://llm.example/v1/messages",
         "ollama_chat": "https://llm.example/api/chat",
     }
-    return AssistantProfile(
+    return LLMProfile(
         provider=provider,
         api_type=api_type,
         endpoint=endpoints[api_type],
@@ -135,7 +130,7 @@ class ProviderClientTests(unittest.IsolatedAsyncioTestCase):
 
         async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
             transport = LLMTransport(provider="custom", api_type="openai_chat", async_client=http)
-            completion = await ProviderClient(_profile(), transport=transport).complete(
+            completion = await LLMClient(_profile(), transport=transport).complete(
                 "system", {"question": "q"},
             )
 
@@ -164,8 +159,8 @@ class ProviderClientTests(unittest.IsolatedAsyncioTestCase):
 
                 async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
                     transport = LLMTransport(provider="custom", api_type="openai_chat", async_client=http)
-                    with self.assertRaises(AssistantNotConfigured) as raised:
-                        await ProviderClient(_profile(), transport=transport).complete("system", {})
+                    with self.assertRaises(LLMNotConfigured) as raised:
+                        await LLMClient(_profile(), transport=transport).complete("system", {})
                 self.assertEqual(raised.exception.status, status)
                 self.assertEqual(raised.exception.usage["prompt_tokens"], 4)
 
@@ -179,8 +174,8 @@ class ProviderClientTests(unittest.IsolatedAsyncioTestCase):
 
         async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
             transport = LLMTransport(provider="ollama", api_type="ollama_chat", async_client=http)
-            with self.assertRaises(AssistantUnavailable):
-                await ProviderClient(
+            with self.assertRaises(LLMUnavailable):
+                await LLMClient(
                     _profile("ollama_chat", provider="ollama", retry_json=True), transport=transport,
                 ).complete("system", {})
         self.assertEqual(calls, 1)
@@ -203,8 +198,8 @@ class ProviderClientTests(unittest.IsolatedAsyncioTestCase):
 
                 async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
                     transport = LLMTransport(provider="custom", api_type=api_type, async_client=http)
-                    with self.assertRaises(AssistantUnavailable):
-                        await ProviderClient(
+                    with self.assertRaises(LLMUnavailable):
+                        await LLMClient(
                             _profile(api_type, retry_json=True), transport=transport,
                         ).complete("system", {})
                 self.assertEqual(calls, 1)
@@ -225,7 +220,7 @@ class ProviderClientTests(unittest.IsolatedAsyncioTestCase):
 
         async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
             transport = LLMTransport(provider="ollama", api_type="ollama_chat", async_client=http)
-            completion = await ProviderClient(
+            completion = await LLMClient(
                 _profile("ollama_chat", provider="ollama", retry_json=True), transport=transport,
             ).complete("system", {"question": "q"})
 
@@ -247,7 +242,7 @@ class ProviderClientTests(unittest.IsolatedAsyncioTestCase):
 
         async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
             transport = LLMTransport(provider="ollama", api_type="ollama_chat", async_client=http)
-            completion = await ProviderClient(
+            completion = await LLMClient(
                 _profile("ollama_chat", provider="ollama", retry_json=True), transport=transport,
             ).complete("system", {})
         self.assertEqual(completion.data, {"unexpected": True})
@@ -263,8 +258,8 @@ class ProviderClientTests(unittest.IsolatedAsyncioTestCase):
 
         async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
             transport = LLMTransport(provider="ollama", api_type="ollama_chat", async_client=http)
-            with self.assertRaises(AssistantUnavailable):
-                await ProviderClient(
+            with self.assertRaises(LLMUnavailable):
+                await LLMClient(
                     _profile("ollama_chat", provider="ollama", retry_json=True), transport=transport,
                 ).complete("system", {})
         self.assertEqual(calls, 1)
@@ -275,8 +270,8 @@ class ProviderClientTests(unittest.IsolatedAsyncioTestCase):
 
         async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
             transport = LLMTransport(provider="custom", api_type="openai_chat", async_client=http)
-            client = ProviderClient(_profile())
-            with patch("app.assistant.client.LLMTransport", return_value=transport):
+            client = LLMClient(_profile())
+            with patch("app.llm.client.build_transport", return_value=transport):
                 completion = await client.complete("system", {})
         self.assertEqual(completion.data, {"mode": "term"})
 
@@ -297,11 +292,11 @@ class ProviderClientTests(unittest.IsolatedAsyncioTestCase):
 
         async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
             transport = LLMTransport(provider="gigachat", api_type="openai_chat", async_client=http)
-            client = ProviderClient(
+            client = LLMClient(
                 _profile(provider="gigachat", oauth_key="basic-key", headers={"Accept": "application/json"}),
                 transport=transport,
             )
-            with patch("app.llm.gigachat.GigaChatOAuth", OAuth):
+            with patch("app.llm.wire.GigaChatOAuth", OAuth):
                 await client.complete("system", {})
 
         self.assertEqual(seen["authorization"], "Bearer bearer-token")
@@ -318,8 +313,8 @@ class ProviderClientTests(unittest.IsolatedAsyncioTestCase):
 
         async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
             transport = LLMTransport(provider="ollama", api_type="ollama_chat", async_client=http)
-            with self.assertRaises(AssistantUnavailable):
-                await ProviderClient(
+            with self.assertRaises(LLMUnavailable):
+                await LLMClient(
                     _profile("ollama_chat", provider="ollama", retry_json=True), transport=transport,
                 ).complete("system", {})
         self.assertEqual(calls, 1)
@@ -334,7 +329,7 @@ class ProviderClientTests(unittest.IsolatedAsyncioTestCase):
 
         async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
             transport = LLMTransport(provider="custom", api_type="openai_chat", async_client=http)
-            client = ProviderClient(_profile(), transport=transport)
+            client = LLMClient(_profile(), transport=transport)
             with self.assertRaises(TimeoutError):
                 await client.complete("system", {}, deadline=asyncio.get_running_loop().time() - 1)
         self.assertEqual(calls, 0)
@@ -346,12 +341,17 @@ class ProviderClientTests(unittest.IsolatedAsyncioTestCase):
 
         async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
             transport = LLMTransport(provider="deepseek", api_type="openai_chat", async_client=http)
-            completion = await LLMClient(
-                settings=LLMSettings("deepseek", "deepseek-flash", "test"), transport=transport,
-            ).complete("system", {})
+            profile = LLMProfile(
+                provider="deepseek", api_type="openai_chat",
+                endpoint="https://api.deepseek.com/chat/completions",
+                model="deepseek-flash", max_tokens=768,
+                params={"response_format": {"type": "json_object"}, "thinking": {"type": "disabled"}},
+                headers={"Authorization": "Bearer test"},
+            )
+            completion = await LLMClient(profile, transport=transport).complete("system", {})
         self.assertEqual(completion.data, {"mode": "term"})
-        self.assertIsNone(completion.provider)
-        self.assertIsNone(completion.api_type)
+        self.assertEqual(completion.provider, "deepseek")
+        self.assertEqual(completion.api_type, "openai_chat")
 
     async def test_non_finite_json_text_is_rejected(self):
         for content in ("NaN", "Infinity", '{"mode":"term","coverage":NaN}'):
@@ -361,22 +361,22 @@ class ProviderClientTests(unittest.IsolatedAsyncioTestCase):
 
                 async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
                     transport = LLMTransport(provider="custom", api_type="openai_chat", async_client=http)
-                    with self.assertRaises(AssistantUnavailable):
-                        await ProviderClient(_profile(), transport=transport).complete("system", {})
+                    with self.assertRaises(LLMUnavailable):
+                        await LLMClient(_profile(), transport=transport).complete("system", {})
 
     async def test_internal_read_budget_maps_to_unavailable(self):
-        profile = AssistantProfile(
+        profile = LLMProfile(
             provider="custom", api_type="openai_chat", endpoint="https://llm.example/v1/chat/completions",
             model="test-model", max_tokens=128, read_timeout=0.01,
         )
-        client = ProviderClient(profile, transport=cast(LLMTransport, SlowTransport()))
-        with self.assertRaises(AssistantUnavailable) as raised:
+        client = LLMClient(profile, transport=cast(LLMTransport, SlowTransport()))
+        with self.assertRaises(LLMUnavailable) as raised:
             await client.complete("system", {})
         self.assertEqual(str(raised.exception), "LLM request failed: Timeout")
 
     async def test_lazy_transport_configuration_maps_to_not_configured(self):
-        client = ProviderClient(_profile(), transport=cast(LLMTransport, BrokenTransport()))
-        with self.assertRaises(AssistantNotConfigured) as raised:
+        client = LLMClient(_profile(), transport=cast(LLMTransport, BrokenTransport()))
+        with self.assertRaises(LLMNotConfigured) as raised:
             await client.complete("system", {})
         self.assertIn("proxy", str(raised.exception))
 

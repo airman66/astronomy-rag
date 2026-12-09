@@ -9,6 +9,7 @@ from typing import Any, Protocol, cast, runtime_checkable
 
 @dataclass(frozen=True)
 class LLMResult:
+    """Normalized model response with usage and protocol diagnostics."""
     text: str
     model: str
     usage: dict[str, Any] = field(default_factory=dict)
@@ -22,13 +23,18 @@ class LLMResponseError(Exception):
     """A response that cannot be decoded; it never carries the raw body."""
 
     def __init__(self, message: str, *, usage: dict[str, Any] | None = None) -> None:
+        """Initialize the llmresponse error with its configured dependencies."""
         super().__init__(message)
         self.usage = usage or {}
 
 
 @runtime_checkable
 class LLMProvider(Protocol):
-    async def complete(self, system: str, user: str) -> LLMResult: ...
+    """The common request interface for a single wire provider."""
+    async def complete(self, system: str, user: str) -> LLMResult:
+        """Return the complete for the current llmprovider operation."""
+        ...
+        """Return the complete for the current llmprovider operation."""
 
 
 # Profile parameters extend requests; protocol identity and budgets stay under adapter control.
@@ -120,7 +126,7 @@ def _ollama_payload(
     fields = _profile_fields(params)
     raw_options = fields.pop("options", None)
     # Native Ollama keeps generation settings under options; num_predict is the budget.
-    options = dict(raw_options) if isinstance(raw_options, dict) else {}
+    options: dict[str, Any] = dict(cast("dict[str, Any]", raw_options)) if isinstance(raw_options, dict) else {}
     options["num_predict"] = max_tokens
     return {
         **fields,
@@ -148,24 +154,44 @@ def build_payload(
     *,
     params: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
+    """Build the request envelope for the selected wire protocol."""
     builder = _PAYLOAD_BUILDERS.get(api_type)
     if builder is None:
         raise ValueError(f"Unsupported API type: {api_type}")
     return builder(model, system, user, max_tokens, params or {})
 
 
+def _obj(value: object) -> dict[str, Any] | None:
+    """Narrow an external JSON value to an object, dropping unknown member types."""
+    if not isinstance(value, dict):
+        return None
+    return {str(key): item for key, item in cast("dict[object, object]", value).items()}
+
+
+def _objects(value: object) -> list[dict[str, Any]] | None:
+    """Narrow external JSON to a list of objects; ``None`` if any item is not one."""
+    if not isinstance(value, list):
+        return None
+    items: list[dict[str, Any]] = []
+    for entry in cast("list[object]", value):
+        obj = _obj(entry)
+        if obj is None:
+            return None
+        items.append(obj)
+    return items
+
+
 def _response_object(body: object) -> dict[str, Any]:
-    if not isinstance(body, dict):
+    data = _obj(body)
+    if data is None:
         raise LLMResponseError("LLM response is not a JSON object")
-    data = cast(dict[str, Any], body)
     if data.get("error"):
         raise LLMResponseError("LLM provider returned an error", usage=_usage(data))
     return data
 
 
 def _usage(data: Mapping[str, Any]) -> dict[str, Any]:
-    usage = data.get("usage")
-    return dict(usage) if isinstance(usage, dict) else {}
+    return _obj(data.get("usage")) or {}
 
 
 def _text(value: object, usage: dict[str, Any]) -> str:
@@ -199,8 +225,8 @@ def _chat_reasoning(message: Mapping[str, Any], usage: Mapping[str, Any]) -> tup
     reasoning = raw_reasoning if isinstance(raw_reasoning, str) else ""
     if not reasoning and isinstance(raw_content, str):
         reasoning = raw_content
-    details = usage.get("completion_tokens_details")
-    tokens = details.get("reasoning_tokens") if isinstance(details, dict) else None
+    details = _obj(usage.get("completion_tokens_details"))
+    tokens = details.get("reasoning_tokens") if details is not None else None
     observed = bool(
         reasoning
         or raw_reasoning
@@ -214,14 +240,12 @@ def _chat_reasoning(message: Mapping[str, Any], usage: Mapping[str, Any]) -> tup
 def _decode_openai_chat(body: object, model: str) -> LLMResult:
     data = _response_object(body)
     usage = _usage(data)
-    choices = data.get("choices")
-    if not isinstance(choices, list) or not choices:
+    choices = _objects(data.get("choices"))
+    if not choices:
         raise LLMResponseError("LLM response envelope is invalid", usage=usage)
     choice = choices[0]
-    if not isinstance(choice, dict):
-        raise LLMResponseError("LLM response envelope is invalid", usage=usage)
-    message = choice.get("message")
-    if not isinstance(message, dict):
+    message = _obj(choice.get("message"))
+    if message is None:
         raise LLMResponseError("LLM response envelope is invalid", usage=usage)
     reasoning_observed, reasoning_chars = _chat_reasoning(message, usage)
     return LLMResult(
@@ -238,12 +262,10 @@ def _decode_openai_chat(body: object, model: str) -> LLMResult:
 def _reasoning_chars(item: Mapping[str, Any]) -> int:
     chars = 0
     for key in ("summary", "content"):
-        parts = item.get(key)
-        if not isinstance(parts, list):
-            continue
-        for part in parts:
-            if isinstance(part, dict) and isinstance(part.get("text"), str):
-                chars += len(part["text"])
+        for part in _objects(item.get(key)) or []:
+            text = part.get("text")
+            if isinstance(text, str):
+                chars += len(text)
     return chars
 
 
@@ -253,23 +275,19 @@ def _decode_openai_responses(body: object, model: str) -> LLMResult:
     status = _optional_str(data, "status", usage)
     if status == "failed":
         raise LLMResponseError("LLM provider returned an error", usage=usage)
-    output = data.get("output")
-    if not isinstance(output, list):
+    output = _objects(data.get("output"))
+    if output is None:
         raise LLMResponseError("LLM response envelope is invalid", usage=usage)
     texts: list[str] = []
     reasoning_observed = False
     reasoning_chars = 0
     for item in output:
-        if not isinstance(item, dict):
-            raise LLMResponseError("LLM response envelope is invalid", usage=usage)
         item_type = item.get("type")
         if item_type == "message":
-            content = item.get("content")
-            if not isinstance(content, list):
+            content = _objects(item.get("content"))
+            if content is None:
                 raise LLMResponseError("LLM response envelope is invalid", usage=usage)
             for part in content:
-                if not isinstance(part, dict):
-                    raise LLMResponseError("LLM response envelope is invalid", usage=usage)
                 if part.get("type") == "output_text":
                     texts.append(_text(part.get("text"), usage))
         elif item_type == "output_text":
@@ -291,15 +309,13 @@ def _decode_openai_responses(body: object, model: str) -> LLMResult:
 def _decode_anthropic(body: object, model: str) -> LLMResult:
     data = _response_object(body)
     usage = _usage(data)
-    content = data.get("content")
-    if not isinstance(content, list):
+    content = _objects(data.get("content"))
+    if content is None:
         raise LLMResponseError("LLM response envelope is invalid", usage=usage)
     texts: list[str] = []
     reasoning_observed = False
     reasoning_chars = 0
     for block in content:
-        if not isinstance(block, dict):
-            raise LLMResponseError("LLM response envelope is invalid", usage=usage)
         block_type = block.get("type")
         if block_type == "text":
             texts.append(_text(block.get("text"), usage))
@@ -329,8 +345,8 @@ def _decode_ollama(body: object, model: str) -> LLMResult:
         for key in ("prompt_eval_count", "prompt_eval_cached_count", "eval_count")
         if key in data
     }
-    message = data.get("message")
-    if not isinstance(message, dict):
+    message = _obj(data.get("message"))
+    if message is None:
         raise LLMResponseError("LLM response envelope is invalid", usage=usage)
     thinking = message.get("thinking")
     if thinking is not None and not isinstance(thinking, str):
@@ -354,6 +370,7 @@ _RESPONSE_DECODERS: dict[str, ResponseDecoder] = {
 
 
 def decode_response(api_type: str, body: object, model: str) -> LLMResult:
+    """Decode the model text and metadata from a wire response."""
     decoder = _RESPONSE_DECODERS.get(api_type)
     if decoder is None:
         raise ValueError(f"Unsupported API type: {api_type}")

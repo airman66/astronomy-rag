@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import time
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol, cast
 
 import redis
 
@@ -14,9 +14,20 @@ RequestCategory = Literal["assistant", "read", "media"]
 
 
 class RateLimiter(Protocol):
-    def check(self, identity: str, ip: str, category: RequestCategory) -> int: ...
-    def acquire_call(self, token: str) -> bool: ...
-    def release_call(self, token: str) -> None: ...
+    """Shared quota and call-lease checks used by the API layers."""
+
+    def check(self, identity: str, ip: str, category: RequestCategory) -> int:
+        """Return 0 when the request may proceed, otherwise the retry delay in seconds."""
+        ...
+
+    def acquire_call(self, token: str) -> bool:
+        """Reserve one concurrent LLM slot for ``token``, returning False when full."""
+        ...
+
+    def release_call(self, token: str) -> None:
+        """Drop the slot held by ``token``; unknown tokens are ignored."""
+        ...
+
 
 # Each rate-limit decision updates the client and shared-IP buckets atomically.
 # Rejected requests must not consume quota from a different bucket.
@@ -67,13 +78,23 @@ return 1
 
 
 class RedisLimiter:
+    """Rate limiter and call lease backed by atomic Lua scripts on one Redis instance."""
+
     def __init__(self, url: str | None = None) -> None:
+        """Connect to ``url`` or the configured Redis URL with short socket timeouts."""
         # Bound network failures so requests cannot hang indefinitely on Redis.
-        self.redis = redis.Redis.from_url(
-            url or redis_url(), decode_responses=True, socket_connect_timeout=2, socket_timeout=2,
+        # ``redis.from_url`` is returning ``Unknown`` with the installed stubs; the attribute
+        # is cast once here so every later call works against the typed ``Redis`` class.
+        client_factory = cast("Any", redis).Redis
+        self.redis = cast(
+            "redis.Redis",
+            client_factory.from_url(
+                url or redis_url(), decode_responses=True, socket_connect_timeout=2, socket_timeout=2,
+            ),
         )
 
     def check(self, identity: str, ip: str, category: RequestCategory) -> int:
+        """Apply the per-identity cooldown and shared-IP ceiling for ``category``."""
         limit = {"assistant": 1, "read": 30, "media": 120}[category]
         key = hashlib.sha256(identity.encode()).hexdigest()
         ip_key = hashlib.sha256(ip.encode()).hexdigest()
@@ -90,10 +111,12 @@ class RedisLimiter:
         ))
 
     def acquire_call(self, token: str, maximum: int = 4) -> bool:
+        """Try to occupy one of ``maximum`` in-flight LLM leases."""
         now = time.time()
         return bool(self.redis.eval(
             _ACQUIRE_CALL, 1, "deepseek:inflight", now, now + CALL_LEASE_SECONDS, maximum, token,
         ))
 
     def release_call(self, token: str) -> None:
+        """Remove the lease entry for ``token`` from the sorted set."""
         self.redis.zrem("deepseek:inflight", token)

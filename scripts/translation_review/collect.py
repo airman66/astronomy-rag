@@ -3,10 +3,12 @@
 from typing import Any
 
 from app.pipeline.translation_fields import fields
-from scripts.translation_review.common import UNITS, digest, now, terms_by_number, write_json
+from scripts.translation_review.common import digest, now, terms_by_number, write_json
+from scripts.translation_review.settings import AuditSettings
 
 
 def definition(record: dict[str, Any], locale: str) -> str:
+    """Return the definition for the current collect operation."""
     blocks = record["locales"][locale].get("blocks", {})
     for section in record["sections"]:
         if section["type"] == "definition":
@@ -14,8 +16,9 @@ def definition(record: dict[str, Any], locale: str) -> str:
     return ""
 
 
-def collect(records: dict[str, dict[str, Any]]) -> dict[str, Any]:
-    by_number = terms_by_number(records)
+def collect(records: dict[str, dict[str, Any]], settings: AuditSettings) -> dict[str, Any]:
+    """Return the collect for the current collect operation."""
+    by_number = terms_by_number(records, settings)
     units: dict[str, dict[str, Any]] = {}
     occurrences = 0
     for record_id, record in records.items():
@@ -40,5 +43,5 @@ def collect(records: dict[str, dict[str, Any]]) -> dict[str, Any]:
                 unit["kinds"].append(field["kind"])
             unit["occurrences"].append([record_id, field["ru_path"]])
     payload = {"generated_at": now(), "records": len(records), "occurrences": occurrences, "units": units}
-    write_json(UNITS, payload)
+    write_json(settings.journal("units.json"), payload)
     return payload

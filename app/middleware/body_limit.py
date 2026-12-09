@@ -1,3 +1,5 @@
+"""Reject oversized assistant request bodies before the route reads them."""
+
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.api.errors import error
@@ -7,10 +9,14 @@ MAX_ANSWER_BODY = 16 * 1024
 
 
 class AssistantBodyLimitMiddleware:
+    """Enforce the assistant body limit for declared and streamed bodies."""
+
     def __init__(self, app: ASGIApp) -> None:
+        """Wrap ``app``; every request except the assistant answer passes through."""
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """Buffer the assistant body up to the limit, then replay it to the route."""
         if scope["type"] != "http" or scope["path"] != API_PREFIX + ASSISTANT_ANSWER_PATH:
             await self.app(scope, receive, send)
             return
@@ -46,6 +52,7 @@ class AssistantBodyLimitMiddleware:
         delivered = False
 
         async def replay_receive() -> Message:
+            # The route sees the buffered body once and then the original stream.
             nonlocal delivered
             if not delivered:
                 delivered = True

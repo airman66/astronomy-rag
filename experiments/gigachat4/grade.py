@@ -5,17 +5,20 @@ import fcntl
 import hashlib
 import json
 from collections import Counter
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, StringConstraints
 
 from app.catalog import storage
+from app.evaluation import matches_source, percentile, valid_sources
+from app.evaluation.artifacts import frozen_digest as digest
+from app.evaluation.artifacts import read_json
+from app.evaluation.metrics import usage_totals
 from app.infra.files import checksum, write_bytes, write_json
 from experiments.gigachat4.providers import MODELS
-from experiments.gigachat4.run import EVAL, QUESTIONS, digest, read_json
-from experiments.rag_ab.live import usage_totals
-from scripts.evaluation.retrieval import matches_source, percentile, valid_sources
+from experiments.gigachat4.run import EVAL, QUESTIONS
 
 RUBRIC = EVAL / "astronomy_v1_rubric.json"
 REVIEW_GUIDE = """Blindly grade the provided astronomy answer, using the rubric only as evaluation data.
@@ -34,12 +37,14 @@ from the requested coverage. If no separate note exists, note_met=true. Judge on
 
 
 class FactGrade(BaseModel):
+    """Structured fields for the fact grade."""
     model_config = ConfigDict(extra="forbid", strict=True)
     correct: bool
     supported: bool
 
 
 class Grade(BaseModel):
+    """Structured fields for the grade."""
     model_config = ConfigDict(extra="forbid", strict=True)
     facts: list[FactGrade]
     language_ok: bool
@@ -50,24 +55,28 @@ class Grade(BaseModel):
     ]
 
 
-def indexed(rows: list[dict]) -> dict[str, dict]:
+def indexed(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Return the indexed for the current grade operation."""
     result = {row["id"]: row for row in rows}
     if len(result) != len(rows):
         raise ValueError("Duplicate IDs")
     return result
 
 
-def matches(item: dict, option: dict) -> bool:
+def matches(item: Mapping[str, Any], option: Mapping[str, Any]) -> bool:
+    """Return the matches for the current grade operation."""
     return matches_source(item, option["source"]) and " ".join(
         option.get("quote", "").split()
     ) in " ".join(item["text"].split())
 
 
-def reference_key(item: dict) -> tuple[str, str, str | None]:
+def reference_key(item: Mapping[str, Any]) -> tuple[str, str, str | None]:
+    """Return the reference key for the current grade operation."""
     return item["record_id"], item["section_id"], item.get("chunk_id")
 
 
-def validate_suite() -> tuple[dict[str, dict], dict[str, dict]]:
+def validate_suite() -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
+    """Validate the suite."""
     question_file = read_json(QUESTIONS)
     rubric_file = read_json(RUBRIC)
     questions = indexed(question_file["questions"])
@@ -103,7 +112,7 @@ def validate_suite() -> tuple[dict[str, dict], dict[str, dict]]:
                 texts = [
                     section.get("body_ru" if case["locale"] == "ru" else "body", "")
                     for section in (record or {}).get("sections", [])
-                    if section["id"] == section_id
+                    if section.get("id") == section_id
                 ]
                 if not any(
                     text
@@ -121,7 +130,10 @@ def validate_suite() -> tuple[dict[str, dict], dict[str, dict]]:
     return questions, rubrics
 
 
-def first_rank(sources: list[dict], options: list[dict]) -> int | None:
+def first_rank(
+    sources: list[dict[str, Any]], options: list[dict[str, Any]]
+) -> int | None:
+    """Return the first rank for the current grade operation."""
     return next(
         (
             rank
@@ -132,7 +144,8 @@ def first_rank(sources: list[dict], options: list[dict]) -> int | None:
     )
 
 
-def retrieval_row(snapshot: dict, rule: dict) -> dict:
+def retrieval_row(snapshot: dict[str, Any], rule: dict[str, Any]) -> dict[str, Any]:
+    """Return the retrieval row for the current grade operation."""
     ranks = [
         first_rank(snapshot["evidence"], fact["sources"])
         for fact in rule["facts"]
@@ -150,24 +163,29 @@ def retrieval_row(snapshot: dict, rule: dict) -> dict:
 
 
 def citation_checks(
-    result: dict, evidence: list[dict], rule: dict
-) -> tuple[dict, list[dict]]:
-    by_ref = {reference_key(item): item for item in evidence}
-    cited = [by_ref.get(reference_key(item)) for item in result["sources"]]
-    prompt_blocks = [
-        {
-            "text": block["text"],
-            "passages": [
-                {
-                    "source": f"{item['record_id']}#{item['section_id']}",
-                    "text": item["text"],
-                }
-                for index in block["source_indices"]
-                if 0 <= index < len(cited) and (item := cited[index]) is not None
-            ],
-        }
-        for block in result["blocks"]
-    ]
+    result: dict[str, Any], evidence: list[dict[str, Any]], rule: dict[str, Any]
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Return the citation checks for the current grade operation."""
+    by_ref: dict[tuple[str, str, str | None], dict[str, Any]] = {
+        reference_key(item): item for item in evidence
+    }
+    cited: list[dict[str, Any] | None] = []
+    for source in result["sources"]:
+        cited.append(by_ref.get(reference_key(source)))
+    prompt_blocks: list[dict[str, Any]] = []
+    for block in result["blocks"]:
+        passages: list[dict[str, str]] = []
+        for index in block["source_indices"]:
+            source_index = int(index)
+            cited_item = cited[source_index] if 0 <= source_index < len(cited) else None
+            if cited_item is not None:
+                passages.append(
+                    {
+                        "source": f"{cited_item['record_id']}#{cited_item['section_id']}",
+                        "text": cited_item["text"],
+                    }
+                )
+        prompt_blocks.append({"text": block["text"], "passages": passages})
     source_kind = rule.get("source_kind")
     actual_sources = [item for item in cited if item is not None]
     return {
@@ -186,7 +204,13 @@ def citation_checks(
 
 def prepare_grading(
     out: Path, *, partial: bool = False
-) -> tuple[dict, list[dict], dict[str, dict], dict[str, dict]]:
+) -> tuple[
+    dict[str, Any],
+    list[dict[str, Any]],
+    dict[str, dict[str, Any]],
+    dict[str, dict[str, Any]],
+]:
+    """Prepare the grading."""
     questions, rubric = validate_suite()
     inputs_file = out / "inputs.json"
     frozen = read_json(inputs_file)
@@ -201,9 +225,9 @@ def prepare_grading(
         retrieval_row(snapshot, rubric[case_id])
         for case_id, snapshot in snapshots.items()
     ]
-    by_label: dict[str, dict] = {}
-    audit: dict[str, dict] = {}
-    providers: dict[str, dict] = {}
+    by_label: dict[str, dict[str, Any]] = {}
+    audit: dict[str, dict[str, Any]] = {}
+    providers: dict[str, dict[str, Any]] = {}
     for provider in MODELS:
         answers = out / f"{provider}-answers.jsonl"
         if not answers.exists():
@@ -297,11 +321,12 @@ def prepare_grading(
 
 
 def summarize(
-    retrieval: list[dict],
-    audit: dict[str, dict],
-    grades: dict[str, dict],
-    configuration: dict,
-) -> dict:
+    retrieval: list[dict[str, Any]],
+    audit: dict[str, dict[str, Any]],
+    grades: dict[str, dict[str, Any]],
+    configuration: dict[str, Any],
+) -> dict[str, Any]:
+    """Return the summarize for the current grade operation."""
     retrieval_by_id = indexed(retrieval)
     expected = [row for row in retrieval if row["retrieved_all"] is not None]
     results = list(audit.values())
@@ -410,6 +435,7 @@ def summarize(
 
 
 def main() -> None:
+    """Parse options and run the grade command."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("validate", "audit", "judge"))
     parser.add_argument("--out", type=Path)
@@ -447,7 +473,7 @@ def main() -> None:
         )
         write_json(args.out / "blind-packet.json", dict(sorted(packet.items())))
         write_bytes(args.out / "review-instructions.txt", REVIEW_GUIDE.encode("utf-8"))
-        grades = {}
+        grades: dict[str, dict[str, Any]] = {}
         if args.manual:
             reviewed = read_json(args.manual)
             if (

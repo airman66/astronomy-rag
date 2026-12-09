@@ -17,11 +17,11 @@ from threading import local
 from unittest.mock import patch
 
 from app.assistant.service import prepare_answer
-from app.catalog import storage
+from app.catalog import reader, storage
 from app.infra import metrics
 from app.infra.config import ROOT
 from app.infra.files import checksum
-from scripts.evaluation.retrieval import matches_source, percentile
+from app.evaluation import matches_source, percentile
 
 
 def load_questions(*suites: str) -> tuple[list[dict], dict[str, str]]:
@@ -98,9 +98,9 @@ def search_variant(variant: str):
     def exact_only(query, locale, _limit, *, record_id=None, include_exact=False):
         with closing(storage.connection()) as db:
             db.execute("BEGIN")
-            corpus = storage._corpus_version(db)
+            corpus = reader._stored_corpus(db)
             return (
-                storage._exact_terms(db, query, locale)
+                reader._exact_terms(db, query, locale)
                 if include_exact and record_id is None
                 else []
             ), corpus
@@ -144,7 +144,7 @@ def search_variant(variant: str):
                     "AND EXISTS (SELECT 1 FROM terms)",
                     (storage.SCHEMA_VERSION,),
                 ).fetchone()
-                return storage._corpus_version(db) if compatible else None
+                return reader._stored_corpus(db) if compatible else None
 
             stack.enter_context(
                 patch.object(storage, "_ready_corpus", no_fts_ready_corpus)

@@ -1,7 +1,7 @@
 """Build the public Astronomy Glossary FastAPI application."""
 
 import mimetypes
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, Response
@@ -13,9 +13,9 @@ from app.api.errors import http_error, validation_error
 from app.api.paths import API_PREFIX
 from app.api.routes import articles, assistant, health, media, search, terms
 from app.api.schemas.common import ErrorResponse
-from app.assistant.client import CompletionClient, ProviderClient
 from app.infra.config import RELEASE_DIR, cors_origins
 from app.infra.redis_limits import RateLimiter, RedisLimiter
+from app.llm.client import CompletionClient, LLMClient
 from app.middleware.body_limit import AssistantBodyLimitMiddleware
 from app.middleware.request_limits import request_limits
 from app.runtime import SemanticReadiness
@@ -23,7 +23,7 @@ from app.runtime.service import service_lifetime
 
 
 @asynccontextmanager
-async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+async def lifespan(application: FastAPI) -> AsyncGenerator[None, None]:
     """Bind the started service to the application for its FastAPI lifespan."""
     async with service_lifetime(RELEASE_DIR, application.state.llm_client) as readiness:
         application.state.semantic_readiness = readiness
@@ -45,7 +45,7 @@ def create_app(
         exception_handlers={RequestValidationError: validation_error, HTTPException: http_error},
     )
     application.state.rate_limiter = RedisLimiter() if rate_limiter is None else rate_limiter
-    application.state.llm_client = ProviderClient() if llm_client is None else llm_client
+    application.state.llm_client = LLMClient() if llm_client is None else llm_client
 
     origins = cors_origins()
     if origins:

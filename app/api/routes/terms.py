@@ -1,3 +1,5 @@
+"""Term listings, facets, record details, and illustrations."""
+
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Path, Query, Request, Response
@@ -57,6 +59,7 @@ def term_facets(locale: Literal["ru", "en"] = "ru") -> FacetsResponse:
     "/{term_number}", response_model=RecordDetail, responses={404: {"model": ErrorResponse}, **RATE_LIMITED}
 )
 def term_detail(term_number: TermNumber) -> RecordDetail | JSONResponse:
+    """Return the term detail for the current terms operation."""
     record = storage.get_term(term_number)
     if not record:
         return error(404, "term_not_found", "Термин не найден")

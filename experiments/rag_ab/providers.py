@@ -13,14 +13,16 @@ from app.assistant.prompts import ANSWER_PROMPT, PROMPT_VERSION
 from app.assistant.retrieval import CONTEXT_LIMIT, EVIDENCE_LIMIT, PACKING_VERSION
 from app.assistant.service import ModelReply
 from app.catalog import storage
-from app.infra.config import LLMSettings, assistant_deadline, load_env
+from app.infra.config import assistant_deadline, load_env
+from app.llm.legacy import LLMSettings
 from app.infra.files import checksum, write_json
 from app.llm.transport import LLMTransport
 from experiments.rag_ab import baseline
 from experiments.rag_ab.gigachat import MODEL, RESPONSE_FORMAT, GigaChatClient, tls_context
 from experiments.rag_ab.live import open_checkpoint, run_batches, trial, usage_totals
 from experiments.rag_ab.retrieval import OLD, OUT, questions_with_sha
-from scripts.evaluation.retrieval import evaluate_response, percentile, summarize
+from app.evaluation import percentile
+from scripts.evaluation.retrieval import evaluate_response, summarize
 
 PHASE = "providers"
 
@@ -92,7 +94,7 @@ async def compare(variant: str) -> None:
     ):
         gigachat = GigaChatClient(giga_transport, key, budget, response_format=response_format)
         clients = {
-            "deepseek": LLMClient(deepseek_transport, settings),
+            "deepseek": LLMClient.from_defaults(deepseek_transport, settings),
             "gigachat": gigachat,
         }
         # Resuming can leave only one response of a pair in the checkpoint.

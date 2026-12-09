@@ -5,6 +5,7 @@ import json
 import os
 import re
 from pathlib import Path
+from typing import Any
 
 from app.catalog import storage
 from app.catalog.corpus import corpus_digest
@@ -35,7 +36,7 @@ def _illustrations_digest(root: Path) -> str | None:
 
 
 def _review_pdf_digests(root: Path) -> dict[str, str]:
-    digests = {}
+    digests: dict[str, str] = {}
     for file in sorted((root / "processed" / "articles").glob("*.json")):
         record = json.loads(file.read_bytes())
         if record["source"].get("type") != "oae_review_document":
@@ -64,7 +65,7 @@ def _index_digests(root: Path, corpus: str) -> dict[str, str]:
     return digests
 
 
-def _catalog_manifest(root: Path, schema_version: int) -> dict:
+def _catalog_manifest(root: Path, schema_version: int) -> dict[str, Any]:
     digest = corpus_digest(root)
     if storage.database_corpus(root / "glossary.db") != digest:
         raise ValueError("Release catalogue must match the canonical corpus")
@@ -83,7 +84,8 @@ def _catalog_manifest(root: Path, schema_version: int) -> dict:
     return manifest
 
 
-def release_manifest(root: Path, *, schema_version: int = RELEASE_SCHEMA_VERSION) -> dict:
+def release_manifest(root: Path, *, schema_version: int = RELEASE_SCHEMA_VERSION) -> dict[str, Any]:
+    """Describe the files and hashes of a ready-to-publish release."""
     root = root.resolve()
     manifest = _catalog_manifest(root, schema_version)
     manifest["index_sha256"] = _index_digests(root, manifest["corpus_sha256"])
@@ -91,6 +93,7 @@ def release_manifest(root: Path, *, schema_version: int = RELEASE_SCHEMA_VERSION
 
 
 def verify_release(root: Path, *, expected_id: str | None = None, allow_unavailable_index: bool = False) -> bool:
+    """Verify release identity, catalogue integrity, and linked artifacts."""
     root = root.resolve(strict=True)
     content = (root / RELEASE_MANIFEST).read_bytes()
     expected = json.loads(content)
@@ -119,6 +122,7 @@ def verify_release(root: Path, *, expected_id: str | None = None, allow_unavaila
 
 
 def verify_media_files(root: Path) -> None:
+    """Check that each released media path exists and matches its recorded digest."""
     report = inspect_media_files(root, require_hashes=True)
     if report["missing"]:
         raise ValueError(f"Published media file is missing: {report['missing'][0]['path']}")

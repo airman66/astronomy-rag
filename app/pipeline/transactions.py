@@ -3,12 +3,15 @@
 import fcntl
 import json
 import os
-from collections.abc import Iterator
+import stat
+from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from uuid import uuid4
+
+from app.infra.json_types import object_list, object_mapping
 
 LOCK_FILE = ".canonical-write.lock"
 INTENT_FILE = ".canonical-intent.json"
@@ -63,7 +66,7 @@ class CanonicalCommit:
 
 
 @contextmanager
-def canonical_commit(data_root: Path) -> Iterator[CanonicalCommit]:
+def canonical_commit(data_root: Path) -> Generator[CanonicalCommit, None, None]:
     """Recover pending history before taking a new canonical write snapshot."""
     root = data_root.resolve()
     root.mkdir(parents=True, exist_ok=True)
@@ -93,27 +96,27 @@ def _recover(root: Path) -> None:
     intent = _read(pending)
     if intent is None:
         return
-    if not isinstance(intent, dict) or intent.get("version") != 1:
+    document = object_mapping(intent)
+    if document.get("version") != 1:
         raise ValueError(f"Invalid canonical commit intent: {pending}")
-    operation_id: object = intent.get("id")
-    entries: object = intent.get("entries")
-    if not isinstance(operation_id, str) or not isinstance(entries, list):
+    operation_id = document.get("id")
+    entries = object_list(document.get("entries"))
+    if not isinstance(operation_id, str):
         raise ValueError(f"Invalid canonical commit intent: {pending}")
     outstanding: list[tuple[Path, object, int]] = []
     for entry in entries:
-        if not isinstance(entry, dict):
-            raise ValueError(f"Invalid canonical commit entry: {pending}")
-        relative: object = entry.get("path")
-        record_id: object = entry.get("record_id")
-        indent: object = entry.get("indent")
+        replacement = object_mapping(entry)
+        relative = replacement.get("path")
+        record_id = replacement.get("record_id")
+        indent = replacement.get("indent")
         if not isinstance(relative, str) or not isinstance(record_id, str) or not isinstance(indent, int):
             raise ValueError(f"Invalid canonical commit entry: {pending}")
         path = (root / relative).resolve()
         if root not in path.parents or path == pending:
             raise ValueError(f"Invalid canonical commit path: {relative}")
         actual = _read(path)
-        new: object = entry["new"]
-        old: object = entry["old"]
+        new = replacement["new"]
+        old = replacement["old"]
         if actual == new:
             continue
         if actual != old:
@@ -134,6 +137,8 @@ def _write_json(path: Path, value: object, indent: int = 2) -> None:
     ) as stream:
         temporary = Path(stream.name)
         try:
+            mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else (0o600 if path.name == INTENT_FILE else 0o644)
+            os.fchmod(stream.fileno(), mode)
             json.dump(value, stream, ensure_ascii=False, indent=indent)
             stream.write("\n")
             stream.flush()

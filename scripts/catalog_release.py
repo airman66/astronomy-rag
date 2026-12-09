@@ -7,15 +7,18 @@ import shutil
 import tempfile
 import uuid
 from pathlib import Path
+from typing import Any, cast
 
+from app.catalog import release as release_store
 from app.catalog import storage
 from app.catalog.index import INDEX_FILES
-from app.catalog.release import RELEASE_MANIFEST, release_manifest, verify_media_files, verify_release
+from app.catalog.release import RELEASE_MANIFEST
 from app.infra.config import data_directory
 from app.infra.files import checksum, write_json
 
 
 def prepare_catalog() -> None:
+    """Ensure the working glossary database exists and is current for a release."""
     storage.DB.parent.mkdir(parents=True, exist_ok=True)
     with storage.DB.with_name(f".{storage.DB.name}.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -23,6 +26,7 @@ def prepare_catalog() -> None:
 
 
 def publish(source: Path, releases: Path) -> Path:
+    """Assemble, verify and atomically point ``current`` at a checksum-named release."""
     from scripts.index.verify import verify_index
 
     releases.mkdir(parents=True, exist_ok=True)
@@ -42,10 +46,14 @@ def publish(source: Path, releases: Path) -> Path:
         (stage / "index").mkdir()
         for name in INDEX_FILES:
             shutil.copy2(source / "index" / name, stage / "index" / name)
+        # Shared release helpers return plain ``dict``/``Any`` values. Going through a
+        # casted module object keeps that unknown surface at this one boundary instead
+        # of spreading ``Any`` through the rest of the publish flow.
+        shared = cast("Any", release_store)
         verify_index(stage / "index", require_current_chunking=True)
-        verify_media_files(stage)
+        shared.verify_media_files(stage)
         storage.build_database(stage, stage / "glossary.db", immutable=True)
-        write_json(stage / RELEASE_MANIFEST, release_manifest(stage))
+        write_json(stage / RELEASE_MANIFEST, shared.release_manifest(stage))
         release = releases / checksum(stage / RELEASE_MANIFEST)
         if not release.exists():
             try:
@@ -54,7 +62,7 @@ def publish(source: Path, releases: Path) -> Path:
                 if not release.is_dir():
                     raise
         if stage.exists():  # The version already existed and may have changed since it was built.
-            verify_release(release, expected_id=release.name)
+            shared.verify_release(release, expected_id=release.name)
         link = releases / f".current-{uuid.uuid4().hex}"
         try:
             link.symlink_to(release.name, target_is_directory=True)
@@ -65,6 +73,7 @@ def publish(source: Path, releases: Path) -> Path:
 
 
 def main() -> None:
+    """Dispatch the ``prepare``, ``publish`` and ``verify`` release subcommands."""
     cli = argparse.ArgumentParser(description=__doc__)
     commands = cli.add_subparsers(dest="command", required=True)
     commands.add_parser("prepare")
@@ -77,7 +86,7 @@ def main() -> None:
     if args.command == "publish":
         print(json.dumps({"release": str(publish(args.source, args.releases))}))
     elif args.command == "verify":
-        verify_release(args.release)
+        cast("Any", release_store).verify_release(args.release)
     else:
         prepare_catalog()
 

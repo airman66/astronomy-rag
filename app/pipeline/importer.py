@@ -1,7 +1,5 @@
 """Resumable mirror of the Astro4Edu English glossary and linked media."""
 
-from __future__ import annotations
-
 import argparse
 import hashlib
 import json
@@ -11,6 +9,7 @@ import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
+from typing import Any, cast
 from urllib.parse import urlparse
 
 import requests
@@ -22,17 +21,31 @@ from app.infra.files import checksum, write_bytes, write_json
 from app.pipeline.records import (
     API,
     BASE,
+    JsonObject,
     TermSources,
+    as_object,
+    as_objects,
+    as_text,
     merge_term,
     normalize_media,
+    opt_text,
     page_sections,
     snapshot_hash,
 )
 
 DATA = data_directory()
 HEADERS = {"User-Agent": "glossary-rag-import/1.0 (+https://astro4edu.org/)"}
+# Data-driven switch set by the CLI: re-fetch raw sources instead of reusing snapshots.
 REFRESH = False
-SOURCE_IMAGE_CHANGED_REVIEW = {
+
+
+def refreshing() -> bool:
+    """Return whether raw snapshots should be re-fetched instead of reused."""
+    return bool(REFRESH)
+
+# One paginated API envelope as recorded by Astro4Edu.
+ApiEnvelope = dict[str, Any]
+SOURCE_IMAGE_CHANGED_REVIEW: JsonObject = {
     "status": "draft",
     "reviewer": None,
     "notes": "Source image changed; localization requires review",
@@ -40,10 +53,17 @@ SOURCE_IMAGE_CHANGED_REVIEW = {
 
 
 def digest(content: bytes) -> str:
+    """Return the hex SHA-256 digest of raw file content."""
     return hashlib.sha256(content).hexdigest()
 
 
 def fetch(url: str, *, binary: bool = False) -> bytes:
+    """Retrieve ``url`` with bounded exponential backoff and HTTP hard links on BASE.
+
+    JSON endpoints are parsed to reject truncated payloads that arrive as
+    success; diagrams are allowed to fail early because the page fallback is
+    more reliable for them.
+    """
     url = url.replace("http://www.astro4edu.org", BASE).replace(
         "http://astro4edu.org", BASE
     )
@@ -64,6 +84,7 @@ def fetch(url: str, *, binary: bool = False) -> bytes:
 
 
 def current_snapshot(path: Path) -> Path:
+    """Resolve a ``.current`` pointer to the immutable raw snapshot it names."""
     pointer = path.with_suffix(path.suffix + ".current")
     if not pointer.exists():
         return path
@@ -75,6 +96,7 @@ def current_snapshot(path: Path) -> Path:
 
 
 def write_immutable(target: Path, content: bytes) -> None:
+    """Store ``content`` at ``target`` only if neither file exists with other bytes."""
     target.parent.mkdir(parents=True, exist_ok=True)
     if target.exists():
         if target.read_bytes() != content:
@@ -109,39 +131,46 @@ def save_snapshot(path: Path, content: bytes) -> Path:
 
 
 def raw_bytes(path: Path, url: str) -> bytes:
+    """Return cached snapshot bytes, fetching and recording a new one if needed."""
     current = current_snapshot(path)
-    if current.exists() and not REFRESH:
+    if current.exists() and not refreshing():
         return current.read_bytes()
     content = fetch(url, binary=True)
     save_snapshot(path, content)
     return content
 
 
-def raw_json(path: Path, url: str) -> dict:
+def raw_json(path: Path, url: str) -> ApiEnvelope:
+    """Return a cached JSON snapshot, validating that it is a JSON object."""
     current = current_snapshot(path)
-    if current.exists() and not REFRESH:
-        return json.loads(current.read_bytes())
+    if current.exists() and not refreshing():
+        return as_object(json.loads(current.read_bytes()))
     content = fetch(url)
-    value = json.loads(content)
+    value = as_object(json.loads(content))
     save_snapshot(path, content)
     return value
 
 
 def load_term_sources(number: int) -> TermSources | None:
+    """Load and snapshot everything needed to normalize one glossary term.
+
+    Returns ``None`` when the term does not exist upstream. Media and diagram
+    listings that the API truncates are rebuilt from the page's link slugs.
+    """
     raw = DATA / "raw" / "terms" / f"{number}.json"
     envelope = raw_json(raw, f"{API}/glossary-terms/?language=en&term-number={number}")
-    rows = envelope.get("results", [])
+    rows = as_objects(envelope.get("results", []))
     if not rows:
         return None
     if len(rows) != 1 or rows[0].get("term_number") != number:
         raise ValueError(f"Unexpected term response for {number}")
     term = rows[0]
-    page_url = term.get("url") or f"{BASE}/resources/glossary/term/{number}/"
+    page_url = opt_text(term.get("url")) or f"{BASE}/resources/glossary/term/{number}/"
     page_path = DATA / "raw" / "pages" / f"{number}.html"
     raw_bytes(page_path, page_url)
     page_path = current_snapshot(page_path)
-    media_rows = []
-    media_paths = []
+    media_rows: list[JsonObject] = []
+    media_paths: list[Path] = []
     for endpoint, kind in (("multimedia", "media"), ("diagrams", "diagram")):
         media_path = DATA / "raw" / endpoint / f"{number}.json"
         try:
@@ -163,51 +192,67 @@ def load_term_sources(number: int) -> TermSources | None:
                     if slug not in seen_slugs:
                         seen_slugs.add(slug)
                         slugs.append(slug)
-            rows = []
+            fallback_rows: list[JsonObject] = []
             for slug in slugs:
                 single = raw_json(
                     DATA / "raw" / endpoint / "by_slug" / f"{slug}.json",
                     f"{API}/{endpoint}/?slug={slug}&language=en",
                 )
-                rows.extend(single.get("results", []))
-            media_envelope = {"count": len(rows), "next": None, "results": rows, "source": "page_slugs"}
+                fallback_rows.extend(as_objects(single.get("results", [])))
+            media_envelope = ApiEnvelope(
+                count=len(fallback_rows), next=None, results=fallback_rows, source="page_slugs"
+            )
             save_snapshot(media_path, (json.dumps(media_envelope, ensure_ascii=False, indent=2) + "\n").encode())
         if media_envelope.get("next"):
             raise ValueError(f"Media pagination needed for term {number}: {endpoint}")
         media_paths.append(current_snapshot(media_path))
-        media_rows.extend(normalize_media(row, kind) for row in media_envelope.get("results", []))
-    media_rows = list({row["id"]: row for row in media_rows}.values())
+        media_rows.extend(normalize_media(row, kind) for row in as_objects(media_envelope.get("results", [])))
+    media_rows = list({as_text(row["id"]): row for row in media_rows}.values())
     sections = page_sections(page_path.read_text(), media_rows)
     raw_paths = [current_snapshot(raw), page_path, *media_paths]
     return TermSources(term, page_url, sections, media_rows, raw_paths, snapshot_hash(raw_paths))
 
 
 def import_term(number: int) -> tuple[int, str]:
+    """Normalize one term and merge it over the previously processed record."""
     sources = load_term_sources(number)
     if sources is None:
         return number, "missing"
     path = DATA / "processed" / "terms" / f"{number}.json"
-    prior = json.loads(path.read_text()) if path.exists() else {}
-    write_json(path, merge_term(number, sources, prior, refresh=REFRESH))
+    prior = as_object(json.loads(path.read_text())) if path.exists() else {}
+    write_json(path, merge_term(number, sources, prior, refresh=refreshing()))
     return number, "imported"
 
 
-def download_media(workers: int = 8, refresh: bool = False, preferred_ids: set[int] | None = None) -> tuple[int, int]:
+def download_media(
+    workers: int = 8,
+    *,
+    refresh: bool = False,
+    preferred_ids: set[int] | None = None,
+) -> tuple[int, int]:
+    """Mirror every referenced media file into ``data/media/original``.
+
+    Returns the number of newly stored files and of failures. A restored file
+    whose bytes no longer match the recorded checksum is reported rather than
+    silently accepted, and content changes reset localization review state.
+    """
     files = sorted((DATA / "processed" / "terms").glob("*.json"))
-    entries: dict[str, dict] = {}
+    entries: dict[str, JsonObject] = {}
     for path in files:
-        record = json.loads(path.read_text())
-        preferred = preferred_ids is not None and record.get("source", {}).get("term_number") in preferred_ids
-        for item in record["media"]:
-            if item["id"] not in entries or preferred_ids is None or preferred:
-                entries[item["id"]] = item
+        record = as_object(json.loads(path.read_text()))
+        source = as_object(record.get("source", {}))
+        preferred = preferred_ids is not None and source.get("term_number") in preferred_ids
+        for item in as_objects(record.get("media", [])):
+            identifier = as_text(item["id"])
+            if identifier not in entries or preferred_ids is None or preferred:
+                entries[identifier] = item
     downloaded = 0
     failed = 0
     changed_media: set[str] = set()
 
-    def one(entry: tuple[str, dict]) -> tuple[str, bool, str | None, bool]:
+    def one(entry: tuple[str, JsonObject]) -> tuple[str, bool, str | None, bool]:
         identifier, item = entry
-        url = item.get("source_url")
+        url = opt_text(item.get("source_url"))
         if not url:
             return identifier, False, None, False
         matches = re.findall(r"\.(png|jpe?g|webp|gif|svg|tiff?)(?:/|$)", urlparse(url).path, re.I)
@@ -268,11 +313,11 @@ def download_media(workers: int = 8, refresh: bool = False, preferred_ids: set[i
             if (downloaded + failed) % 25 == 0 and (downloaded or failed):
                 print(f"media downloaded={downloaded} failed={failed}", flush=True)
     for path in files:
-        record = json.loads(path.read_text())
+        record = as_object(json.loads(path.read_text()))
         changed = False
         source_changed = False
-        for item in record["media"]:
-            source = entries[item["id"]]
+        for item in as_objects(record.get("media", [])):
+            source = entries[as_text(item["id"])]
             if item.get("source_url") != source.get("source_url"):
                 item["source_url"] = source.get("source_url")
                 item["review"] = SOURCE_IMAGE_CHANGED_REVIEW.copy()
@@ -282,7 +327,7 @@ def download_media(workers: int = 8, refresh: bool = False, preferred_ids: set[i
                 if item.get(field) != source.get(field):
                     item[field] = source.get(field)
                     changed = True
-        if source_changed or any(item["id"] in changed_media for item in record["media"]):
+        if source_changed or any(as_text(item["id"]) in changed_media for item in as_objects(record.get("media", []))):
             record["review"] = SOURCE_IMAGE_CHANGED_REVIEW.copy()
             changed = True
         if changed:
@@ -293,16 +338,17 @@ def download_media(workers: int = 8, refresh: bool = False, preferred_ids: set[i
 def discover_max_id() -> tuple[int, int]:
     """Read current API pagination and use its count as a coverage gate."""
     first = raw_json(DATA / "raw" / "glossary_pages" / "1.json", f"{API}/glossary-terms/?language=en&page=1")
-    count = int(first["count"])
-    size = len(first["results"])
+    first_rows = as_objects(first["results"])
+    count = int(cast(int | str, first["count"]))
+    size = len(first_rows)
     if not size:
         raise ValueError("Glossary API returned an empty first page")
-    max_id = max(int(row["term_number"]) for row in first["results"])
+    max_id = max(int(cast(int, row["term_number"])) for row in first_rows)
     pages = (count + size - 1) // size
     for page in range(2, pages + 1):
         try:
             envelope = raw_json(DATA / "raw" / "glossary_pages" / f"{page}.json", f"{API}/glossary-terms/?language=en&page={page}")
-            max_id = max(max_id, *(int(row["term_number"]) for row in envelope["results"]))
+            max_id = max(max_id, *(int(cast(int, row["term_number"])) for row in as_objects(envelope["results"])))
         except RuntimeError:
             # Per-ID fetching below is resilient to large truncated pages.
             pass
@@ -310,7 +356,13 @@ def discover_max_id() -> tuple[int, int]:
     return max(max_id, *(prior or [0]), count + 100), count
 
 
+def configure(refresh_requested: bool) -> None:
+    """Apply the CLI ``--refresh`` switch for the helpers below."""
+    globals()["REFRESH"] = refresh_requested
+
+
 def main() -> None:
+    """Mirror the glossary and optionally its media from the command line."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--max-id", type=int)
     parser.add_argument("--workers", type=int, default=8)
@@ -319,8 +371,7 @@ def main() -> None:
     parser.add_argument("--ids", nargs="*", type=int)
     parser.add_argument("--refresh", action="store_true")
     args = parser.parse_args()
-    global REFRESH
-    REFRESH = args.refresh
+    configure(args.refresh)
     preferred_ids = set(args.ids) if args.ids is not None else None
     if args.media_only:
         media_summary = download_media(args.workers, refresh=args.refresh, preferred_ids=preferred_ids)
@@ -334,10 +385,10 @@ def main() -> None:
         maximum = args.max_id or maximum
         numbers = range(1, maximum + 1)
     else:
-        numbers = args.ids
+        numbers = cast(list[int], args.ids)
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
         futures = {pool.submit(import_term, number): number for number in numbers}
-        counts = {"imported": 0, "missing": 0, "failed": 0}
+        counts: dict[str, int] = {"imported": 0, "missing": 0, "failed": 0}
         for future in as_completed(futures):
             number = futures[future]
             try:

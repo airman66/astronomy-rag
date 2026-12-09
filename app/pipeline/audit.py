@@ -1,27 +1,37 @@
 """Validate source IDs, translation coverage, links, and local image hashes."""
-from __future__ import annotations
 
 import argparse
 import json
 from collections import Counter
 from pathlib import Path
+from typing import Any, cast
+from urllib.parse import urlsplit
 
 from app.catalog.media import local_file
 from app.infra.config import data_directory
 from app.infra.files import checksum
 from app.pipeline.importer import current_snapshot
 from app.pipeline.translation_fields import fields
-from urllib.parse import urlsplit
 
 DATA = data_directory()
 
+# A loosely typed canonical record as read back from disk during a check.
+JsonRecord = dict[str, Any]
+AuditReport = dict[str, Any]
 
-def check(*, skip_original_media: bool = False) -> dict:
+
+def _read_record(path: Path) -> JsonRecord:
+    """Load one canonical JSON record without asserting its shape up front."""
+    return cast(JsonRecord, json.loads(path.read_text()))
+
+
+def check(*, skip_original_media: bool = False) -> AuditReport:
+    """Audit a fresh Git checkout without downloaded originals."""
     files = sorted((DATA / "processed" / "terms").glob("*.json"))
-    records = [json.loads(path.read_text()) for path in files]
+    records = [_read_record(path) for path in files]
     ids = {record["source"]["term_number"] for record in records}
-    errors = [] if records else ["catalog: no canonical terms found"]
-    media: dict[str, dict] = {}
+    errors: list[str] = [] if records else ["catalog: no canonical terms found"]
+    media: dict[str, JsonRecord] = {}
     for record in records:
         number = record["source"]["term_number"]
         if record["id"] != f"term:{number}" or not record["source"]["url"].rstrip("/").endswith(f"/{number}"):
@@ -62,21 +72,22 @@ def check(*, skip_original_media: bool = False) -> dict:
     return {"records": len(records), "unique_ids": len(ids), "unique_media": len(media), "image_files": sum(bool(item.get("original_path")) for item in media.values()), "translated_titles": sum(bool(record["locales"]["ru"]["title"]) for record in records), "errors": errors, "error_counts": dict(Counter(error.split(":")[-1].strip() for error in errors))}
 
 
-def check_reviews(*, skip_original_media: bool = False) -> dict:
+def check_reviews(*, skip_original_media: bool = False) -> AuditReport:
+    """Audit extracted review articles: sources, cross-references and media."""
     terms = {int(path.stem) for path in (DATA / "processed" / "terms").glob("*.json")}
     records = {
-        f"article:{path.stem}": json.loads(path.read_bytes())
+        f"article:{path.stem}": _read_record(path)
         for path in (DATA / "processed" / "articles").glob("oae-*.json")
     }
-    errors = [] if records else ["reviews: no review records found"]
-    media_checked = set()
+    errors: list[str] = [] if records else ["reviews: no review records found"]
+    media_checked: set[str] = set()
     missing = 0
-    types = Counter()
+    types: Counter[str] = Counter()
     for record_id, record in records.items():
         source = record["source"]
         kind = source["type"]
         types[kind] += 1
-        snapshot_url = source.get("pdf_url") or source["url"]
+        snapshot_url = str(source.get("pdf_url") or source["url"])
         filename = Path(urlsplit(snapshot_url).path).name
         if kind == "oae_review_topic":
             filename += ".html"
@@ -127,12 +138,12 @@ def check_reviews(*, skip_original_media: bool = False) -> dict:
 
 
 def main() -> None:
+    """Run term or review checks and fail with the first errors if any exist."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--skip-original-media", action="store_true", help="Check a fresh Git checkout without downloaded originals")
     parser.add_argument("--reviews", action="store_true")
     args = parser.parse_args()
-    run = check_reviews if args.reviews else check
-    report = run(skip_original_media=args.skip_original_media)
+    report = (check_reviews if args.reviews else check)(skip_original_media=args.skip_original_media)
     print(json.dumps({key: value for key, value in report.items() if key != "errors"}, ensure_ascii=False, indent=2))
     if report["errors"]:
         print("first errors:", *report["errors"][:30], sep="\n")
