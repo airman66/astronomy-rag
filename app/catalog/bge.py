@@ -6,10 +6,9 @@ import threading
 import time
 from typing import Any
 
+import httpx
 import numpy as np
-import requests
 from numpy.typing import NDArray
-from requests.adapters import HTTPAdapter
 
 from app.catalog.embedding import ENCODING, RERANKER, RERANKER_REVISION
 from app.infra.metrics import count
@@ -35,26 +34,28 @@ class EmbeddingBusy(EmbeddingUnavailable):
 class Client:
     """HTTP client for the internal BGE service that keeps connections alive between calls."""
 
-    def __init__(self) -> None:
+    def __init__(self, base_url: str | None = None) -> None:
         """Initialize the client with its configured dependencies."""
         self._lock = threading.Lock()
-        self._closing = False
-        self.session: requests.Session | None = None
-        self._closed = threading.Event()
+        self._base_url = base_url
+        self._closed = False
+        self._http: httpx.Client | None = None
 
     @property
     def closed(self) -> bool:
         """Whether the client was closed and has not been reopened since."""
-        return self._closed.is_set()
+        with self._lock:
+            return self._closed
 
     def post(self, path: str, payload: dict[str, Any], timeout: float) -> dict[str, Any]:
         """Send one JSON request, reusing the pooled connection when possible."""
-        session = self._reusable()
-        base_url = (os.getenv("BGE_URL") or "http://bge:8080").rstrip("/")
+        client = self._reusable()
+        base_url = (self._base_url or os.getenv("BGE_URL") or "http://bge:8080").rstrip("/")
         try:
-            response = session.post(f"{base_url}/{path}", json=payload, timeout=timeout)
-        except requests.ConnectionError:
-            self._discard(session)
+            response = client.post(f"{base_url}/{path}", json=payload, timeout=timeout)
+        except RuntimeError as exc:
+            if client.is_closed:
+                raise EmbeddingUnavailable("BGE client is closing") from exc
             raise
         if path == "embeddings" and response.status_code == 429:
             raise EmbeddingBusy("BGE encoder is busy")
@@ -62,37 +63,27 @@ class Client:
         body: dict[str, Any] = response.json()
         return body
 
-    def _reusable(self) -> requests.Session:
+    def _reusable(self) -> httpx.Client:
         with self._lock:
-            if self._closing:
+            if self._closed:
                 raise EmbeddingUnavailable("BGE client is closing")
-            session = self.session
-            if session is None:
-                session = self.session = requests.Session()
-                session.trust_env = False
-                adapter = HTTPAdapter(pool_connections=1, pool_maxsize=POOL_SIZE)
-                session.mount("http://", adapter)
-                session.mount("https://", adapter)
-            return session
-
-    def _discard(self, session: requests.Session) -> None:
-        # A stale pooled socket may be the cause; the next call dials a fresh connection.
-        with self._lock:
-            if self.session is session:
-                self.session = None
-        try:
-            session.close()
-        except OSError:
-            pass
+            if self._http is None:
+                self._http = httpx.Client(
+                    trust_env=False,
+                    follow_redirects=True,
+                    limits=httpx.Limits(
+                        max_connections=POOL_SIZE, max_keepalive_connections=POOL_SIZE, keepalive_expiry=30
+                    ),
+                )
+            return self._http
 
     def close(self) -> None:
-        """Close pooled connections; calls that start afterwards open a new session."""
+        """Close pooled connections and reject further calls until reopened."""
         with self._lock:
-            self._closing = True
-            session, self.session = self.session, None
-        self._closed.set()
-        if session is not None:
-            session.close()
+            self._closed = True
+            client, self._http = self._http, None
+        if client is not None:
+            client.close()
 
     def __exit__(self, *_exc: object) -> None:
         """Release the client resources when the scope exits."""
@@ -101,8 +92,7 @@ class Client:
     def reopen(self) -> None:
         """Allow calls again after ``close``."""
         with self._lock:
-            self._closing = False
-        self._closed.clear()
+            self._closed = False
 
     def __enter__(self) -> "Client":
         """Enter the managed client scope."""
@@ -170,7 +160,7 @@ def encode_with(
         if not np.allclose(np.linalg.norm(vectors, axis=1), 1.0, atol=1e-4):
             raise SemanticUnavailable("BGE returned a non-unit embedding")
         return vectors
-    except (requests.RequestException, ValueError, KeyError, TypeError) as exc:
+    except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
         count("astronomy_embedding_errors_total")
         if isinstance(exc, SemanticUnavailable):
             raise
@@ -209,7 +199,7 @@ def rerank_with(
         ):
             raise ValueError("Invalid BGE reranker response")
         return scores
-    except (requests.RequestException, ValueError, KeyError, TypeError):
+    except (httpx.HTTPError, ValueError, KeyError, TypeError):
         count("astronomy_rerank_errors_total")
         return None
     finally:

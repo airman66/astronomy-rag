@@ -4,7 +4,7 @@ import logging
 import sqlite3
 import threading
 from collections.abc import Callable, Generator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from types import TracebackType
 from typing import Self
@@ -25,18 +25,21 @@ class SemanticReadiness:
         root: Path | None = None,
         corpus_reader: Callable[[], str | None] | None = None,
         encoder: bge.Client | None = None,
+        catalogue: storage.CatalogueConfig | None = None,
     ) -> None:
         """Bind the catalogue, artifacts and HTTP client once for this lifetime."""
         self._index_allowed = index_allowed
         self.index = vector.VectorReadiness((root if root is not None else storage.DATA) / "index")
         self._corpus_reader = corpus_reader
+        self._catalogue = catalogue
         self.encoder = encoder if encoder is not None else bge.Client()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
     def corpus(self) -> str | None:
         """Read the identity of the catalogue visible to this service."""
-        return self._corpus_reader() if self._corpus_reader is not None else storage.corpus_version()
+        with self.request():
+            return self._corpus_reader() if self._corpus_reader is not None else storage.corpus_version()
 
     def ready(self, corpus: str | None) -> bool:
         """Report whether a confirmed generation matches the catalogue."""
@@ -45,8 +48,9 @@ class SemanticReadiness:
 
     @contextmanager
     def request(self) -> Generator[None, None, None]:
-        """Scope semantic reads to the live service instance."""
-        with vector.use_runtime(self.index, self.encoder):
+        """Scope catalogue and semantic reads to the live service instance."""
+        catalogue = storage.use_catalogue(self._catalogue) if self._catalogue is not None else nullcontext()
+        with catalogue, vector.use_runtime(self.index, self.encoder):
             yield
 
     def start(self) -> None:

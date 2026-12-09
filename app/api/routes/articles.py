@@ -51,7 +51,7 @@ def article_source_pdf(article_id: str) -> Response:
     record = storage.get_article(article_id)
     if not record:
         return error(404, "article_not_found", "Статья не найдена")
-    path = review_pdf(storage.DATA, cast("dict[str, Any]", record), "en")
+    path = review_pdf(storage.catalogue().data, cast("dict[str, Any]", record), "en")
     if path is None:
         return error(404, "article_file_not_found", "Оригинальный PDF не найден")
     return FileResponse(path, media_type="application/pdf", filename=path.name)
@@ -67,7 +67,7 @@ def article_translation_pdf(article_id: str) -> Response:
     record = storage.get_article(article_id)
     if not record:
         return error(404, "article_not_found", "Статья не найдена")
-    path = review_pdf(storage.DATA, cast("dict[str, Any]", record), "ru")
+    path = review_pdf(storage.catalogue().data, cast("dict[str, Any]", record), "ru")
     if path:
         filename = record["id"].removeprefix("article:") + ".pdf"
         return FileResponse(path, media_type="application/pdf", filename=filename)

@@ -72,10 +72,15 @@ def _generation(root: Path) -> IndexGeneration:
     return _absolute(root), artifact_generation(root)
 
 
+def _catalogue_index() -> Path:
+    config = storage.bound_catalogue()
+    return (config.data if config is not None else DATA) / "index"
+
+
 def bound_generation() -> IndexGeneration | None:
     """Return the generation the active index is pinned to, if it is loaded and present."""
     loaded = _loaded
-    if loaded is not None and loaded.generation == _generation(DATA / "index"):
+    if loaded is not None and loaded.generation == _generation(_catalogue_index()):
         return loaded.generation
     return None
 
@@ -86,9 +91,10 @@ loaded_generation = bound_generation
 def load() -> VectorIndex | None:
     """Load verified files for the default CLI index when their generation changes."""
     global _loaded, _failure
-    root = DATA / "index"
+    root = _catalogue_index()
     if not _lock.acquire(blocking=False):
-        return _loaded
+        loaded = _loaded
+        return loaded if loaded is not None and loaded.generation == _generation(root) else None
     try:
         if not (root / MANIFEST_NAME).is_file():
             return None
@@ -171,7 +177,7 @@ class VectorReadiness:
         return loaded if loaded.generation == _generation(self._root()) else None
 
     def _root(self) -> Path:
-        return self.root if self.root is not None else DATA / "index"
+        return self.root if self.root is not None else _catalogue_index()
 
     def _load(self, root: Path) -> VectorIndex | None:
         if self.root is None:

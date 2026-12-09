@@ -116,14 +116,9 @@ def explicit_articles(question: str, page: str | None, snapshot: Catalogue | Non
     ``snapshot`` is the catalogue connection the caller already owns. When it
     is omitted, a short-lived reader snapshot is opened for this call.
     """
-    from app.catalog import reader
-
     if snapshot is None:
-        opened = reader.open_for_reads(storage.DB, storage.READ_ONLY, storage.ensure_database)
-        try:
+        with storage.snapshot() as opened:
             return explicit_articles(question, page, opened)
-        finally:
-            opened.close()
     ids = [match[0].casefold() for match in ARTICLE_ID.finditer(question)]
     explicit_ids = set(ids)
     unresolved = False

@@ -3,6 +3,7 @@
 import json
 import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from unittest.mock import patch
@@ -21,6 +22,7 @@ class PostHandler(BaseHTTPRequestHandler):
     requests = 0
     busy = False
     failing = False
+    gate: threading.Barrier | None = None
     lock = threading.Lock()
 
     def do_POST(self) -> None:
@@ -29,6 +31,9 @@ class PostHandler(BaseHTTPRequestHandler):
         with self.lock:
             type(self).requests += 1
             type(self).ports.add(self.client_address[1])
+        gate = type(self).gate
+        if gate is not None:
+            gate.wait(timeout=5)
         if type(self).busy:
             status, payload = 429, b'{"detail": "busy"}'
         elif type(self).failing:
@@ -54,9 +59,12 @@ class BgeClientTests(unittest.TestCase):
             False,
         )
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), PostHandler)
+        PostHandler.gate = None
+        self.addCleanup(setattr, PostHandler, "gate", None)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
+        self.addCleanup(bge.close)
         self.enterContext(
             patch.dict("os.environ", {"BGE_URL": f"http://127.0.0.1:{self.server.server_address[1]}"})
         )
@@ -67,7 +75,17 @@ class BgeClientTests(unittest.TestCase):
                 self.assertEqual(bge.encode_with(client, ["star"]).shape, (1, ENCODING["dimension"]))
             self.assertEqual(PostHandler.requests, 8)
             self.assertEqual(len(PostHandler.ports), 1)
-        self.assertIsNone(client.session)
+        self.assertTrue(client.closed)
+
+    def test_parallel_encodes_reuse_the_same_pool(self):
+        size = 4
+        PostHandler.gate = threading.Barrier(size)
+        with bge.Client() as client, ThreadPoolExecutor(size) as workers:
+            for _ in range(2):
+                shapes = list(workers.map(lambda _: bge.encode_with(client, ["star"]).shape, range(size)))
+                self.assertEqual(shapes, [(1, ENCODING["dimension"])] * size)
+            self.assertEqual(len(PostHandler.ports), size)
+            self.assertEqual(PostHandler.requests, size * 2)
 
     def test_busy_and_failures_surface_without_reopening_per_call(self):
         with bge.Client() as client:

@@ -13,7 +13,8 @@ from app.api.errors import http_error, validation_error
 from app.api.paths import API_PREFIX
 from app.api.routes import articles, assistant, health, media, search, terms
 from app.api.schemas.common import ErrorResponse
-from app.infra.config import RELEASE_DIR, cors_origins
+from app.catalog import bge, storage
+from app.infra.config import cors_origins, release_directory
 from app.infra.redis_limits import RateLimiter, RedisLimiter
 from app.llm.client import CompletionClient, LLMClient
 from app.middleware.body_limit import AssistantBodyLimitMiddleware
@@ -25,7 +26,12 @@ from app.runtime.service import service_lifetime
 @asynccontextmanager
 async def lifespan(application: FastAPI) -> AsyncGenerator[None, None]:
     """Bind the started service to the application for its FastAPI lifespan."""
-    async with service_lifetime(RELEASE_DIR, application.state.llm_client) as readiness:
+    config: storage.CatalogueConfig | None = application.state.catalogue
+    if config is None:
+        config = storage.CatalogueConfig.from_environment(release_directory())
+    async with service_lifetime(
+        config, application.state.llm_client, encoder=application.state.bge_client
+    ) as readiness:
         application.state.semantic_readiness = readiness
         try:
             yield
@@ -37,8 +43,10 @@ def create_app(
     *,
     rate_limiter: RateLimiter | None = None,
     llm_client: CompletionClient | None = None,
+    catalogue: storage.CatalogueConfig | None = None,
+    bge_client: bge.Client | None = None,
 ) -> FastAPI:
-    """Construct an independent ASGI application with injectable provider and limiter."""
+    """Construct an ASGI application with its own catalogue, providers and limiter."""
     application = FastAPI(
         title="Astronomy Glossary and RAG",
         version="1.1.0",
@@ -48,6 +56,8 @@ def create_app(
     )
     application.state.rate_limiter = RedisLimiter() if rate_limiter is None else rate_limiter
     application.state.llm_client = LLMClient() if llm_client is None else llm_client
+    application.state.catalogue = catalogue
+    application.state.bge_client = bge_client
 
     origins = cors_origins()
     if origins:

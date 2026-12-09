@@ -23,6 +23,7 @@ from app.assistant.client import AssistantNotConfigured, AssistantUnavailable, C
 from app.assistant.prompts import PROMPT_VERSION
 from app.assistant.retrieval import evidence_for
 from app.assistant.service import answer
+from app.catalog import storage
 from app.evaluation import (
     covers,
     env_path,
@@ -35,7 +36,7 @@ from app.evaluation import (
     valid_sources,
 )
 from app.evaluation.response import evaluate_response as evaluate_response
-from app.infra.config import assistant_deadline, data_directory, load_env
+from app.infra.config import assistant_deadline, load_env, release_directory
 from app.infra.files import write_json
 from app.llm.client import LLMClient
 from app.llm.errors import LLMNotConfigured
@@ -60,8 +61,8 @@ EVALUATION = env_path("eval", "assistant")
 def _workspace() -> Path:
     """Local evaluation workspace: ``DATA_DIR``, never the read-only release.
 
-    Reports, suites and the index hash describe the checked-out workspace, so
-    ``DATA_RELEASE`` (a mounted release) is deliberately not consulted.
+    Reports and default suites live in the workspace even when the catalogue
+    and index are read from a published release.
     """
     return Path(os.getenv("DATA_DIR", "data"))
 
@@ -349,6 +350,12 @@ async def main() -> None:
     ):
         parser.error("Provide both non-negative finite input and output prices")
     load_env(args.env_file)
+    config = storage.CatalogueConfig.from_environment(release_directory())
+    with storage.use_catalogue(config):
+        await _run(args, parser)
+
+
+async def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
     evaluation = _workspace() / "eval" / "assistant"
     suite = args.suite or evaluation / "full_questions.json"
     source = suite.read_bytes()
@@ -366,7 +373,7 @@ async def main() -> None:
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "prompt_version": PROMPT_VERSION,
         "suite_sha256": suite_sha256(source),
-        "index_sha256": index_manifest_sha256(data_directory()),
+        "index_sha256": index_manifest_sha256(storage.catalogue().data),
     }
     rows: list[dict[str, Any]] = []
     run_metrics: dict[str, Any]

@@ -83,7 +83,7 @@ def term_illustration(
     item = storage.get_illustration(term_number)
     if not item:
         return media_not_found("illustration_not_found", "Иллюстрация ещё не готова", v)
-    path = local_file(storage.DATA, item["path"])
+    path = local_file(storage.catalogue().data, item["path"])
     if path is None:
         return media_not_found("illustration_not_found", "Файл иллюстрации не найден", v)
     digest = item.get("sha256")

@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -10,6 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from scripts.evaluation import retrieval
+from tests.support.catalog import make_term, write_term
 
 
 class EvalConfigTests(unittest.TestCase):
@@ -101,6 +103,49 @@ class EvalConfigTests(unittest.TestCase):
         ):
             asyncio.run(retrieval.main())
         self.assertTrue((process_data / "eval/assistant/full_retrieval_report.json").is_file())
+
+    def test_env_file_selects_the_corpus_used_for_search(self):
+        data = self.root / "corpus"
+        write_term(data, make_term(9001, "Unusual Star", "Звезда", "A particular star.", "Звезда."))
+        self.suite.write_text(
+            json.dumps(
+                {
+                    "questions": [
+                        {
+                            "id": "local",
+                            "question": "Unusual Star",
+                            "locale": "en",
+                            "evidence": [["term:9001#definition"]],
+                        }
+                    ]
+                }
+            )
+        )
+        env_file = self.root / "custom.env"
+        env_file.write_text(f"DATA_DIR={data}\n")
+        root = Path(__file__).resolve().parents[2]
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "scripts.evaluate",
+                "--retrieval-only",
+                "--check",
+                "--require-search-mode",
+                "lexical",
+                "--env-file",
+                str(env_file),
+                "--suite",
+                str(self.suite),
+            ],
+            cwd=self.root,
+            env={"PYTHONPATH": str(root)},
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue((data / "glossary.db").is_file())
 
 
 if __name__ == "__main__":

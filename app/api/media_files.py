@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse
 from starlette.types import Receive, Scope, Send
 
 from app.api.errors import error
-from app.infra.config import RELEASE_DIR
+from app.catalog.storage import catalogue
 
 MAX_CACHED_BYTES = 256 * 1024 * 1024
 MAX_CACHED_FILES = 128
@@ -158,6 +158,6 @@ def media_response(
     error_code: str,
 ) -> Response:
     """Return the media response for the current media files operation."""
-    if RELEASE_DIR is not None:
+    if catalogue().release is not None:
         return _file_response(request, path, digest, version, error_code)
     return _MutableMediaResponse(request, path, version, error_code)

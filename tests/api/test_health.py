@@ -5,17 +5,18 @@ from contextlib import closing
 from threading import Event
 from unittest.mock import Mock, patch
 
-import requests
+import httpx
 from fastapi.testclient import TestClient
 
 from app.catalog import bge, storage, vector
 from app.catalog.corpus import corpus_digest
 from app.infra.files import checksum
+from app.main import create_app
 from app.runtime import SemanticReadiness
 from scripts.catalog_release import publish
 from tests.catalog.fixtures import bind_vector_index, embedding_payload, seed_vector_index
-from tests.support.api import ANSWER_PATH, ApiCase
-from tests.support.catalog import seed_star, write_term
+from tests.support.api import ANSWER_PATH, ApiCase, FakeModel
+from tests.support.catalog import make_term, seed_star, write_term
 
 
 def check_once(probe: SemanticReadiness) -> None:
@@ -31,6 +32,7 @@ class ReadinessTests(ApiCase):
         seed_vector_index(self.root)
         bind_vector_index(self.root, corpus_digest(self.root))
         self.probe = SemanticReadiness()
+        self.addCleanup(self.probe.close)
         self.app.state.semantic_readiness = self.probe
 
     def test_wrong_embedding_configuration_fails_readiness_and_search(self):
@@ -87,7 +89,7 @@ class ReadinessTests(ApiCase):
             check_once(self.probe)
             self.assertEqual(self.client.get("/ready").status_code, 200)
             self.assertEqual(self.client.get("/api/v1/search", params={"q": "звезда"}).status_code, 200)
-        with patch.object(bge.Client, "post", side_effect=requests.ConnectionError("BGE stopped")):
+        with patch.object(bge.Client, "post", side_effect=httpx.ConnectError("BGE stopped")):
             check_once(self.probe)
             self.assertEqual(self.client.get("/health").status_code, 200)
             self.assertEqual(self.client.get("/ready").status_code, 503)
@@ -95,15 +97,13 @@ class ReadinessTests(ApiCase):
             self.assertEqual(self.client.get("/api/v1/search", params={"q": "звезда"}).status_code, 503)
 
     def test_busy_probe_keeps_confirmation_only_until_it_expires(self):
-        busy = requests.Response()
-        busy.status_code = 429
-        healthy = requests.Response()
-        healthy.status_code = 200
-        healthy._content = json.dumps(embedding_payload(1)).encode()
+        request = httpx.Request("POST", "http://127.0.0.1:8082/embeddings")
+        busy = httpx.Response(429, request=request)
+        healthy = httpx.Response(200, json=embedding_payload(1), request=request)
         with (
             patch.dict("os.environ", {"BGE_URL": "http://127.0.0.1:8082/"}),
             patch.object(
-                requests.Session, "post", side_effect=[busy, healthy, busy, healthy, healthy, busy]
+                httpx.Client, "post", side_effect=[busy, healthy, busy, healthy, healthy, busy]
             ) as post,
             patch.object(vector, "time", wraps=time) as clock,
         ):
@@ -165,11 +165,9 @@ class ReadinessTests(ApiCase):
             path.write_text(content)
             with (
                 self.subTest(label=label),
-                patch("app.main.RELEASE_DIR", release),
-                patch.multiple(storage, DATA=release, DB=release / "glossary.db", READ_ONLY=True),
-                patch.object(vector, "DATA", release),
+                patch.dict("os.environ", {"DATA_RELEASE": str(release)}),
                 patch.object(bge.Client, "post") as post,
-                TestClient(self.app) as client,
+                TestClient(create_app(rate_limiter=self.limiter, llm_client=FakeModel())) as client,
             ):
                 self.assertEqual(client.get("/health").status_code, 200)
                 ready = client.get("/ready")
@@ -180,6 +178,31 @@ class ReadinessTests(ApiCase):
                 result = client.get("/api/v1/search", params={"q": "звезда"})
                 self.assertEqual(result.status_code, 503)
                 post.assert_not_called()
+
+    def test_api_pins_release_once_for_each_lifespan(self):
+        release_root = self.root / "releases"
+        releases = []
+        for number in (10, 20):
+            root = self.root / str(number)
+            write_term(root, make_term(number, f"Star {number}", "Звезда", "A star.", "Звезда."))
+            seed_vector_index(root)
+            bind_vector_index(root, corpus_digest(root))
+            releases.append(publish(root, release_root))
+        first, second = releases
+        current = release_root / "current"
+        current.unlink()
+        current.symlink_to(first.name)
+        with (
+            patch.dict("os.environ", {"DATA_RELEASE": str(current)}),
+            patch.object(bge.Client, "post", return_value=embedding_payload(1)),
+            TestClient(create_app(rate_limiter=self.limiter, llm_client=FakeModel())) as first_api,
+        ):
+            current.unlink()
+            current.symlink_to(second.name)
+            with TestClient(create_app(rate_limiter=self.limiter, llm_client=FakeModel())) as second_api:
+                for api, present, missing in ((first_api, 10, 20), (second_api, 20, 10)):
+                    self.assertEqual(api.get(f"/api/v1/terms/{present}").status_code, 200)
+                    self.assertEqual(api.get(f"/api/v1/terms/{missing}").status_code, 404)
 
     def test_public_search_and_catalogue_assistant_require_a_ready_index(self):
         started, unblock = Event(), Event()

@@ -54,7 +54,7 @@ def _image_for(
     if not caption and illustration and illustration.get("url"):
         full_illustration = _illustration(catalogue, int(record["source"]["term_number"]))
         filename = full_illustration.get("path") if full_illustration else None
-        path = local_file(storage.DATA, filename if isinstance(filename, str) else None)
+        path = local_file(storage.catalogue().data, filename if isinstance(filename, str) else None)
         if path:
             source = object_mapping((full_illustration or {}).get("source") or {})
             return {
@@ -71,7 +71,7 @@ def _image_for(
     media_ids = set(section.get("media_ids", []))
     media_items = [item for item in record.get("media", []) if not caption or item["id"] in media_ids]
     for media in sorted(media_items, key=lambda item: item["id"] not in media_ids):
-        path = local_file(storage.DATA, localized_filename(media, locale))
+        path = local_file(storage.catalogue().data, localized_filename(media, locale))
         if path and path.suffix.lower() in IMAGE_SUFFIXES:
             return {
                 "url": media_file_url(media["id"], locale, localized_digest(media, locale)),

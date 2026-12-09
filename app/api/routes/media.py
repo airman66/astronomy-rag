@@ -47,7 +47,7 @@ def media_file(
     item = storage.get_media(media_id)
     if not item:
         return media_not_found("media_not_found", "Медиа не найдено", v)
-    path = local_file(storage.DATA, localized_filename(item, locale))
+    path = local_file(storage.catalogue().data, localized_filename(item, locale))
     if path is None:
         return media_not_found("media_file_not_found", "Файл медиа не найден", v)
     digest = localized_digest(item, locale)
