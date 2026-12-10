@@ -14,6 +14,7 @@ from app.api.schemas.assistant import AnswerRequest, AnswerResponse
 from app.api.schemas.common import ErrorResponse
 from app.assistant.service import AssistantOverloaded, run_answer
 from app.catalog.bge import SemanticUnavailable
+from app.catalog.reader import CatalogueUnavailable
 from app.infra.metrics import count
 from app.llm.errors import LLMNotConfigured, LLMUnavailable
 
@@ -132,7 +133,7 @@ async def assistant_answer(
         count("astronomy_assistant_errors_total")
         details = {"upstream_status": exc.status} if exc.status is not None else None
         return error(503, "assistant_unavailable", str(exc), details)
-    except (SemanticUnavailable, sqlite3.Error):
+    except (CatalogueUnavailable, SemanticUnavailable, sqlite3.Error):
         count("astronomy_assistant_errors_total")
         return error(503, "search_unavailable", "Семантический поиск временно недоступен")
     except LLMUnavailable as exc:

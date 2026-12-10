@@ -31,6 +31,10 @@ _ARTICLE_PREFIX = "article:"
 _TERM_PREFIX = "term:"
 
 
+class CatalogueUnavailable(ValueError):
+    """The configured catalogue cannot provide a readable snapshot."""
+
+
 class Reader:
     """One read-only connection and the corpus identity read inside it.
 
@@ -217,16 +221,16 @@ def open_for_reads(
 
     ``ensure`` runs before the snapshot is opened for a writable catalogue and
     is skipped in read-only deployments. A missing or incompatible database
-    raises a SQLite operational error instead of returning ``None``.
+    raises ``CatalogueUnavailable`` instead of returning ``None``.
     """
     try:
         if not read_only and ensure is not None:
             ensure()
         opened = Reader.open(path)
     except (OSError, ValueError) as exc:
-        raise sqlite3.OperationalError("Could not open the catalogue") from exc
+        raise CatalogueUnavailable("Could not open the catalogue") from exc
     if opened is None:
-        raise sqlite3.OperationalError("Catalogue is missing or incompatible")
+        raise CatalogueUnavailable("Catalogue is missing or incompatible")
     return opened
 
 
