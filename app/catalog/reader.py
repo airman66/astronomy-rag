@@ -217,13 +217,16 @@ def open_for_reads(
 
     ``ensure`` runs before the snapshot is opened for a writable catalogue and
     is skipped in read-only deployments. A missing or incompatible database
-    raises ``ValueError`` instead of returning ``None``.
+    raises a SQLite operational error instead of returning ``None``.
     """
-    if not read_only and ensure is not None:
-        ensure()
-    opened = Reader.open(path)
+    try:
+        if not read_only and ensure is not None:
+            ensure()
+        opened = Reader.open(path)
+    except (OSError, ValueError) as exc:
+        raise sqlite3.OperationalError("Could not open the catalogue") from exc
     if opened is None:
-        raise ValueError("Read-only catalogue is missing or incompatible")
+        raise sqlite3.OperationalError("Catalogue is missing or incompatible")
     return opened
 
 

@@ -56,6 +56,18 @@ class ReadinessTests(ApiCase):
         self.assertEqual(response.status_code, 503)
         self.assertEqual(response.json()["catalogue"], "unavailable")
 
+    def test_assistant_reports_missing_catalogue_after_startup(self):
+        config = storage.CatalogueConfig(self.root, storage.DB, read_only=True)
+        storage.build_database(config.data, config.database)
+        app = create_app(rate_limiter=self.limiter, llm_client=FakeModel(), catalogue=config)
+        with patch.object(bge.Client, "post", return_value=embedding_payload(1)), TestClient(app) as client:
+            config.database.unlink()
+            response = client.post(
+                ANSWER_PATH, json={"question": "Что такое звезда?", "mode": "explain", "locale": "ru"}
+            )
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json()["code"], "search_unavailable")
+
     def test_slow_initial_probe_does_not_block_health_or_readiness(self):
         started, unblock = Event(), Event()
 

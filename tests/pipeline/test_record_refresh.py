@@ -1,9 +1,13 @@
 import json
 import shutil
+from copy import deepcopy
 from pathlib import Path
 from unittest.mock import patch
 
-from app.pipeline import importer
+from app.pipeline import importer, transactions
+from app.pipeline.records import TermSources
+from scripts.translation_review.apply import sync_editorial
+from scripts.translation_review.settings import AuditSettings
 from tests.pipeline.fixtures import ImporterCase
 from tests.support.catalog import make_term, write_term
 
@@ -46,6 +50,36 @@ class RecordRefreshTests(ImporterCase):
             [(item["id"], item["term_numbers"], item["credit"]) for item in current["media"]],
             [(item["id"], item["term_numbers"], item["credit"]) for item in previous["media"]],
         )
+
+    def test_reimport_recovers_editorial_write_before_merging(self):
+        settings = AuditSettings(self.root)
+        record = make_term(1, "Star", "Звезда", "A star.", "Черновик.")
+        record["sections"][0]["body_ru"] = "Правка редактора."
+        write_term(self.root, record)
+        path = settings.terms / "1.json"
+        source = TermSources(
+            {"term_name": "Star"}, record["source"]["url"], deepcopy(record["sections"]), [], [], "fixture"
+        )
+        original_write = transactions._write_json
+
+        def interrupt_record_write(destination, value, indent=2, **options):
+            if destination == path.resolve():
+                raise OSError("interrupted editorial write")
+            original_write(destination, value, indent, **options)
+
+        with (
+            patch.object(transactions, "_write_json", side_effect=interrupt_record_write),
+            self.assertRaisesRegex(OSError, "interrupted editorial write"),
+        ):
+            sync_editorial({record["id"]: record}, settings)
+
+        with patch.object(importer, "load_term_sources", return_value=source):
+            self.assertEqual(importer.import_term(1), (1, "imported"))
+        updated = json.loads(path.read_text())
+        self.assertEqual(updated["locales"]["ru"]["blocks"]["definition"]["body"], "Правка редактора.")
+        journal = json.loads(settings.journal("editorial_sync.json").read_text())
+        self.assertEqual(len(journal["changes"]), 1)
+        self.assertFalse((self.root / transactions.INTENT_FILE).exists())
 
     def test_removed_section_and_media_reset_review_without_losing_translation(self):
         raw_term = self.root / "raw/terms/1.json"

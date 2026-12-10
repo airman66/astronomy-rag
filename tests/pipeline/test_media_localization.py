@@ -103,6 +103,27 @@ class LocalizationRegistrationTests(unittest.TestCase):
         self.assertEqual(self.register()["linked"], 0)
         self.assertEqual(json.loads(self.journal.read_text())["items"][0]["operation_id"], operation)
 
+    def test_reregister_preserves_reviewed_labels_of_unchanged_files(self):
+        self.register()
+        journal = json.loads(self.journal.read_text())
+        item = journal["items"][0]
+        item["source_labels"] = ["Reviewed source label"]
+        item["ru_labels"] = ["Вычитанная подпись"]
+        self.journal.write_text(json.dumps(journal))
+        before = self.journal.read_bytes()
+
+        with patch.object(edits, "labels", side_effect=AssertionError("unchanged image must not use OCR")):
+            self.assertEqual(self.register()["linked"], 0)
+        self.assertEqual(self.journal.read_bytes(), before)
+
+        (self.russian / "diagram_ABC.png").write_bytes(b"new localized image")
+        with patch.object(edits, "labels", return_value=["Новая подпись"]) as scan:
+            self.assertEqual(self.register()["linked"], 2)
+        scan.assert_called_once_with(self.russian / "diagram_ABC.png", "rus+eng")
+        updated = json.loads(self.journal.read_text())["items"][0]
+        self.assertEqual(updated["source_labels"], ["Reviewed source label"])
+        self.assertEqual(updated["ru_labels"], ["Новая подпись"])
+
     def test_external_edit_stops_without_overwriting(self):
         with self.fail_before_links(), self.assertRaises(OSError):
             self.register()

@@ -30,7 +30,7 @@ def recorded_path(path: Path) -> str:
     return path.as_posix()
 
 
-def localized_entries() -> dict[str, dict[str, Any]]:
+def localized_entries(previous: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """Describe every localized file and the records that refer to its media ID."""
     processed = sorted((DATA / "processed" / "terms").glob("*.json"))
     records = {path: json.loads(path.read_text()) for path in processed}
@@ -52,15 +52,23 @@ def localized_entries() -> dict[str, dict[str, Any]]:
         original_matches = list((DATA / "media" / "original").glob(ru_path.stem + ".*"))
         if len(original_matches) != 1:
             raise FileNotFoundError(f"Expected one original for {ru_path.stem}: {original_matches}")
+        original = original_matches[0]
+        original_path = recorded_path(original)
+        ru_digest = checksum(ru_path)
+        saved = previous.get(media_id, {})
         entries[media_id] = {
             "media_id": media_id,
             "record_ids": sorted({record_id for _, record_id, _ in matches}),
             "source_url": matches[-1][2]["source_url"],
-            "original_path": recorded_path(original_matches[0]),
+            "original_path": original_path,
             "ru_path": recorded_path(ru_path),
-            "ru_sha256": checksum(ru_path),
-            "source_labels": labels(original_matches[0], "eng"),
-            "ru_labels": labels(ru_path, "rus+eng"),
+            "ru_sha256": ru_digest,
+            "source_labels": saved["source_labels"]
+            if saved.get("original_path") == original_path and "source_labels" in saved
+            else labels(original, "eng"),
+            "ru_labels": saved["ru_labels"]
+            if saved.get("ru_sha256") == ru_digest and "ru_labels" in saved
+            else labels(ru_path, "rus+eng"),
         }
     if unregistered:
         raise ValueError(f"Localized files without a referring record: {unregistered[:5]}")
@@ -139,7 +147,7 @@ def register(journal: dict[str, Any] | None = None, *, operation_id: str | None 
     with canonical_commit(DATA) as transaction:
         on_disk = load_journal(JOURNAL)
         previous = {item["media_id"]: item for item in (on_disk or {}).get("items", [])}
-        entries = localized_entries()
+        entries = localized_entries(previous)
         items = journal_items(previous, entries)
         records = read_records()
         updated = link_records(records, entries)

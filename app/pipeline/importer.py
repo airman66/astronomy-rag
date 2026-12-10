@@ -32,6 +32,7 @@ from app.pipeline.records import (
     page_sections,
     snapshot_hash,
 )
+from app.pipeline.transactions import Replacement, canonical_commit
 
 DATA = data_directory()
 HEADERS = {"User-Agent": "glossary-rag-import/1.0 (+https://astro4edu.org/)"}
@@ -220,8 +221,11 @@ def import_term(number: int) -> tuple[int, str]:
     if sources is None:
         return number, "missing"
     path = DATA / "processed" / "terms" / f"{number}.json"
-    prior = as_object(json.loads(path.read_text())) if path.exists() else {}
-    write_json(path, merge_term(number, sources, prior, refresh=refreshing()))
+    with canonical_commit(DATA) as transaction:
+        prior = as_object(json.loads(path.read_text())) if path.exists() else None
+        merged = merge_term(number, sources, prior or {}, refresh=refreshing())
+        if merged != prior:
+            transaction.write([Replacement(path, f"term:{number}", prior, merged)])
     return number, "imported"
 
 
