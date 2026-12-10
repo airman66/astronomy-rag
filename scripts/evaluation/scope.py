@@ -138,14 +138,15 @@ class ScopeRunner:
     async def run(self, selected: Sequence[Case]) -> list[Outcome]:
         """Keep completed outcomes and identify the active case if the run times out."""
         outcomes: list[Outcome] = []
-        current: Case | None = None
         try:
             async with asyncio.timeout_at(self._clock() + self._deadline):
-                for current in selected:
-                    outcomes.append(await self._one(current))
+                for case in selected:
+                    outcomes.append(await self._one(case))
         except TimeoutError:
-            if current is not None:
-                outcomes.append(Outcome(current, error=f"deadline ({self._deadline:g}s) exceeded"))
+            remaining = selected[len(outcomes) :]
+            if remaining:
+                outcomes.append(Outcome(remaining[0], error=f"deadline ({self._deadline:g}s) exceeded"))
+                outcomes.extend(Outcome(case, error="not run after deadline") for case in remaining[1:])
         return outcomes
 
     async def _one(self, case: Case) -> Outcome:

@@ -19,7 +19,7 @@ from scripts.translation_review.common import (
     read_jsonl,
     write_json,
 )
-from scripts.translation_review.proposals import latest_decisions
+from scripts.translation_review.proposals import independent, latest_decisions, verification_item
 from scripts.translation_review.settings import AuditSettings
 
 
@@ -31,12 +31,23 @@ def run_report(
     reviews = latest(read_jsonl(settings.journal("review.jsonl")), REVIEW_VERSIONS)
     verifier_rows = read_jsonl(settings.journal("verify.jsonl"))
     bound = latest_decisions(verifier_rows, VERIFY_VERSIONS)
-    bound_units = {unit for unit, _ in bound}
+    current_decisions: dict[tuple[str, str], dict[str, Any]] = {}
+    for unit_id, review in reviews.items():
+        unit = units.get(unit_id)
+        if not unit or unit["context_record"] not in records or review["verdict"] != "fix":
+            continue
+        proposal = verification_item(review, units, records)
+        key = (unit_id, proposal["proposal_sha256"])
+        if key in bound and independent(bound[key], review):
+            current_decisions[key] = bound[key]
     historical = latest(
-        [row for row in verifier_rows if not row.get("proposal_sha256") and row["unit"] not in bound_units],
+        [row for row in verifier_rows if not row.get("proposal_sha256") and isinstance(row.get("unit"), str)],
         VERIFY_VERSIONS,
     )
-    verifications = [*historical.values(), *bound.values()]
+    historical_verifications = [
+        *historical.values(),
+        *(row for key, row in bound.items() if key not in current_decisions),
+    ]
     applied_path = settings.journal("applied.json")
     runs: list[dict[str, Any]] = (
         json.loads(applied_path.read_text(encoding="utf-8"))["runs"] if applied_path.exists() else []
@@ -212,7 +223,7 @@ def run_report(
             "deterministic": deterministic,
         }
     review_models = Counter(row.get("model", "?") for row in reviews.values())
-    verify_models = Counter(row.get("model", "?") for row in verifications)
+    verify_models = Counter(row.get("model", "?") for row in current_decisions.values())
     for counter in ("fields", "fixed", "disputed", "source_errors"):
         totals.setdefault(counter, 0)
     report: dict[str, Any] = {
@@ -229,6 +240,9 @@ def run_report(
         "models_used": {
             "review_units_by_model": dict(review_models),
             "verified_proposals_by_model": dict(verify_models),
+            "historical_verifications_by_model": dict(
+                Counter(row.get("model", "?") for row in historical_verifications)
+            ),
         },
         "prompt_versions": {"review": REVIEW_PROMPT_VERSION, "verify": VERIFY_PROMPT_VERSION},
         "field_columns": ["ru_path", "review_unit", "verdict"],
@@ -236,7 +250,8 @@ def run_report(
         | {
             "records": len(report_records),
             "review_units": len(units),
-            "verified_proposals": len(verifications),
+            "verified_proposals": len(current_decisions),
+            "historical_verifications": len(historical_verifications),
         },
         "records": report_records,
     }
@@ -261,6 +276,7 @@ def write_summary(report: dict[str, Any], settings: AuditSettings) -> None:
         f"- Учтено {totals['records']} записей, {totals['fields']} полей и {totals['review_units']} уникальных пар EN/RU.",
         f"- Вердикты по полям: сверено вручную {totals.get('verdict_manual_ok', 0)}, ok {totals.get('verdict_ok', 0)}, исправить {totals.get('verdict_fix', 0)}, ошибка оригинала {totals.get('verdict_source_error', 0)}, спорно {totals.get('verdict_uncertain', 0)}, не проверено {totals.get('verdict_pending', 0) + totals.get('not_covered', 0)}.",
         f"- Исправлено полей: {totals['fixed']}, из них без независимой проверки (решение заказчика, второй проход рецензента): {totals.get('fixed_without_verification', 0)}; спорных мест: {totals['disputed']}; замечаний к английскому оригиналу: {totals['source_errors']}.",
+        f"- Актуальных решений независимой проверки — {totals['verified_proposals']}. Исторических решений — {totals['historical_verifications']}.",
         "- Типы исправлений: " + ", ".join(f"{name} {count}" for name, count in types.most_common()) + ".",
         "",
         "Модели по фактическим записям журналов: рецензент — "

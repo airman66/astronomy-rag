@@ -112,6 +112,13 @@ class ExperimentTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(system, ANSWER_PROMPT)
         self.assertNotIn("validated_plan", payload)
 
+    async def test_trial_passes_the_answer_locale_to_evidence_hydration(self) -> None:
+        snapshot: PackedContext = {"evidence": [], "ranks": [], "retrieval_ms": 0.0, "chars": 0}
+        case = {"id": "star", "question": "Что такое звезда?", "locale": "ru"}
+        with patch.object(live, "hydrate", return_value={}) as hydrate:
+            await trial(case, snapshot, "direct", AsyncMock(), AsyncMock(), version="direct")
+        hydrate.assert_called_once_with(snapshot["evidence"], locale="ru")
+
     async def test_resume_only_runs_missing_keys(self) -> None:
         checkpoint = temporary_dir(self) / "responses.jsonl"
         first = {"id": "a", "answer": "saved"}

@@ -12,7 +12,7 @@ from typing import Any, cast
 from app.catalog import release as release_store
 from app.catalog import storage
 from app.catalog.index import INDEX_FILES
-from app.catalog.media import cover_file, cover_versions
+from app.catalog.media import cover_file, cover_versions, recorded_file
 from app.catalog.release import RELEASE_MANIFEST
 from app.infra.config import data_directory
 from app.infra.files import checksum, write_json
@@ -90,15 +90,32 @@ def copy_media(source: Path, stage: Path) -> None:
         return
     snapshot = manifest.read_bytes()
     (stage / relative).parent.mkdir(parents=True, exist_ok=True)
-    (stage / relative).write_bytes(snapshot)
-    for item in json.loads(snapshot).get("items", []):
+    document = json.loads(snapshot)
+    relocated = False
+    for item in document.get("items", []):
         for version in cover_versions(item):
-            path = cover_file(source, version.get("path"))
+            filename = version.get("path")
+            path = cover_file(source, filename) if isinstance(filename, str) else None
             if path is None:
                 raise ValueError(f"Published cover for term {item['term_number']} is missing")
-            destination = stage / path.relative_to(source.resolve())
+            assert isinstance(filename, str)
+            recorded = recorded_file(source, filename).absolute()
+            source_root = (
+                source.absolute() if recorded.is_relative_to(source.absolute()) else source.resolve()
+            )
+            cover_path = recorded.relative_to(source_root)
+            if not cover_path.is_relative_to(Path("media/illustrations")) or ".." in cover_path.parts:
+                raise ValueError(f"Invalid cover path for term {item['term_number']}: {filename}")
+            destination = stage / cover_path
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(path, destination)
+            if recorded_file(stage, filename) != destination:
+                version["path"] = cover_path.as_posix()
+                relocated = True
+    if relocated:
+        write_json(stage / relative, document, indent=1)
+    else:
+        (stage / relative).write_bytes(snapshot)
 
 
 def main() -> None:

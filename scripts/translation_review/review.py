@@ -4,13 +4,16 @@ import json
 import os
 import time
 from collections import defaultdict
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import replace
+from threading import Event
 from typing import Any
 
 from app.infra.json_types import object_list, object_mapping
-from app.llm.client import decode_json
-from app.llm.profiles import LLMProfile, local_profile, profile_from_env
+from app.llm.client import decode_json, retryable
+from app.llm.errors import LLMUnavailable
+from app.llm.profiles import LLMProfile, ProviderSettingsError, local_profile, profile_from_env
 from app.llm.transport import LLMTransport
 from app.llm.wire import SyncWireProvider
 from scripts.translation_review.collect import definition
@@ -32,6 +35,62 @@ from scripts.translation_review.proposals import verification_item as verificati
 from scripts.translation_review.settings import AuditSettings
 
 API_URL = "https://api.deepseek.com/chat/completions"
+
+
+class AuditIncomplete(RuntimeError):
+    """The audit stopped with fields that lack a durable checkpoint."""
+
+
+def _process_batches(
+    phase: str,
+    batches: list[list[dict[str, Any]]],
+    store: Callable[[list[dict[str, Any]]], int],
+    workers: int,
+    done: int,
+    total: int,
+) -> None:
+    stopped = Event()
+
+    def work(batch: list[dict[str, Any]]) -> int:
+        last: Exception | None = None
+        for attempt in range(4):
+            if stopped.is_set():
+                return 0
+            try:
+                return store(batch)
+            except ProviderSettingsError as exc:
+                stopped.set()
+                raise AuditIncomplete(f"{phase}: {exc}") from exc
+            except LLMUnavailable as exc:
+                if not retryable(exc):
+                    stopped.set()
+                    raise AuditIncomplete(f"{phase}: {exc}") from exc
+                last = exc
+            except (OSError, ValueError) as exc:
+                last = exc
+            if attempt < 3:
+                time.sleep(4 * 2**attempt)
+        if len(batch) > 1:
+            middle = len(batch) // 2
+            return work(batch[:middle]) + work(batch[middle:])
+        item = batch[0].get("unit", batch[0].get("id"))
+        print(f"{phase} failed for unit {item}: {last}", flush=True)
+        return 0
+
+    completed = 0
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = [pool.submit(work, batch) for batch in batches]
+        try:
+            for future in as_completed(futures):
+                completed += future.result()
+                print(f"{phase}: {done + completed}/{total}", flush=True)
+        except AuditIncomplete:
+            for future in futures:
+                future.cancel()
+            raise
+    missing = sum(map(len, batches)) - completed
+    if missing:
+        raise AuditIncomplete(f"{phase}: {missing} fields have no checkpoint")
 
 
 def _json_completion(profile: LLMProfile, system: str, payload: object) -> dict[str, Any]:
@@ -208,48 +267,32 @@ def run_review(
         flush=True,
     )
 
-    def work(batch: list[dict[str, Any]]) -> int:
-        last: Exception | None = None
-        for attempt in range(4):
-            try:
-                result = complete(
-                    REVIEW_SYSTEM,
-                    review_payload(batch, records),
-                    settings.review_model,
-                    key,
-                    settings.review_backend,
-                    16000,
-                )
-                rows = validate_review(result, batch)
-                stamp = now()
-                append_jsonl(
-                    settings.journal("review.jsonl"),
-                    [
-                        {
-                            **row,
-                            "model": settings.review_model,
-                            "prompt_version": REVIEW_PROMPT_VERSION,
-                            "reviewed_at": stamp,
-                        }
-                        for row in rows
-                    ],
-                )
-                return len(rows)
-            except Exception as exc:  # network, JSON and contract errors are retried
-                last = exc
-                time.sleep(min(4 * 2**attempt, 60))
-        if len(batch) > 1:  # isolate a problematic item instead of failing the whole package
-            middle = len(batch) // 2
-            return work(batch[:middle]) + work(batch[middle:])
-        print(f"review failed for unit {batch[0]['id'][:12]}: {type(last).__name__}: {last}", flush=True)
-        return 0
+    def store(batch: list[dict[str, Any]]) -> int:
+        result = complete(
+            REVIEW_SYSTEM,
+            review_payload(batch, records),
+            settings.review_model,
+            key,
+            settings.review_backend,
+            16000,
+        )
+        rows = validate_review(result, batch)
+        stamp = now()
+        append_jsonl(
+            settings.journal("review.jsonl"),
+            [
+                {
+                    **row,
+                    "model": settings.review_model,
+                    "prompt_version": REVIEW_PROMPT_VERSION,
+                    "reviewed_at": stamp,
+                }
+                for row in rows
+            ],
+        )
+        return len(rows)
 
-    completed = len(done)
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        futures = [pool.submit(work, batch) for batch in batches]
-        for future in as_completed(futures):
-            completed += future.result()
-            print(f"reviewed {completed}/{len(units)}", flush=True)
+    _process_batches("review", batches, store, workers, len(done & units.keys()), len(units))
 
 
 def run_verify(
@@ -294,49 +337,29 @@ def run_verify(
         flush=True,
     )
 
-    def work(batch: list[dict[str, Any]]) -> int:
+    def store(batch: list[dict[str, Any]]) -> int:
         items = [verification_item(row, units, records) for row in batch]
         expected = {item["id"]: item["proposal_sha256"] for item in items}
-        last: Exception | None = None
-        for attempt in range(4):
-            try:
-                result = complete(
-                    VERIFY_SYSTEM,
-                    {"items": items},
-                    settings.verify_model,
-                    key,
-                    settings.verify_backend,
-                    12000,
-                )
-                decisions = validate_verification(result.get("results"), expected)
-                stamp = now()
-                append_jsonl(
-                    settings.journal("verify.jsonl"),
-                    [
-                        {
-                            "unit": row["unit"],
-                            "proposal_sha256": item["proposal_sha256"],
-                            "decision": decisions[item["id"]]["decision"],
-                            "reason": str(decisions[item["id"]].get("reason") or "")[:800],
-                            "model": settings.verify_model,
-                            "prompt_version": VERIFY_PROMPT_VERSION,
-                            "verified_at": stamp,
-                        }
-                        for row, item in zip(batch, items)
-                    ],
-                )
-                return len(decisions)
-            except Exception as exc:
-                last = exc
-                time.sleep(min(4 * 2**attempt, 60))
-        if len(batch) > 1:
-            middle = len(batch) // 2
-            return work(batch[:middle]) + work(batch[middle:])
-        print(f"verify failed for unit {batch[0]['unit'][:12]}: {type(last).__name__}: {last}", flush=True)
-        return 0
+        result = complete(
+            VERIFY_SYSTEM, {"items": items}, settings.verify_model, key, settings.verify_backend, 12000
+        )
+        decisions = validate_verification(result.get("results"), expected)
+        stamp = now()
+        append_jsonl(
+            settings.journal("verify.jsonl"),
+            [
+                {
+                    "unit": row["unit"],
+                    "proposal_sha256": item["proposal_sha256"],
+                    "decision": decisions[item["id"]]["decision"],
+                    "reason": str(decisions[item["id"]].get("reason") or "")[:800],
+                    "model": settings.verify_model,
+                    "prompt_version": VERIFY_PROMPT_VERSION,
+                    "verified_at": stamp,
+                }
+                for row, item in zip(batch, items, strict=True)
+            ],
+        )
+        return len(decisions)
 
-    completed = covered
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        for future in as_completed([pool.submit(work, batch) for batch in batches]):
-            completed += future.result()
-            print(f"verified {completed}/{len(proposals)}", flush=True)
+    _process_batches("verify", batches, store, workers, covered, len(proposals))

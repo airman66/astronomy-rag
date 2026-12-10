@@ -104,6 +104,34 @@ assert vector.load().corpus == storage.corpus_version()
         self.assertEqual((self.target / "current").resolve(), first)
         verify_release(second)
 
+    def test_publication_keeps_the_cover_name_from_the_manifest(self):
+        media = self.source / "media/illustrations"
+        media.mkdir(parents=True)
+        actual = media / "actual.webp"
+        actual.write_bytes(b"cover bytes")
+        (media / "alias.webp").symlink_to(actual.name)
+        manifest = self.source / "illustrations/manifest.json"
+        manifest.parent.mkdir()
+        referenced = "media/illustrations/alias.webp"
+        manifest.write_text(
+            json.dumps(
+                {
+                    "items": [
+                        {
+                            "status": "approved",
+                            "term_number": 1,
+                            "path": referenced,
+                            "sha256": checksum(actual),
+                        }
+                    ]
+                }
+            )
+        )
+        release = publish(self.source, self.target)
+        self.assertEqual((release / referenced).read_bytes(), actual.read_bytes())
+        self.assertEqual((release / "illustrations/manifest.json").read_bytes(), manifest.read_bytes())
+        verify_release(release)
+
     def test_republication_rejects_another_valid_release_under_the_same_id(self):
         first = publish(self.source, self.target)
         term = self.source / "processed/terms/1.json"

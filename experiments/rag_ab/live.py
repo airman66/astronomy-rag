@@ -199,7 +199,7 @@ async def trial(
     }
     try:
         async with asyncio.timeout(assistant_deadline()):
-            evidence = hydrate(snapshot["evidence"])
+            evidence = hydrate(snapshot["evidence"], locale=case["locale"])
             if variant == "direct":
                 row["result"] = direct_catalog(case, evidence)
                 return row

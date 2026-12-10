@@ -1,12 +1,15 @@
 """Translation cache must not conflate identical strings in different contexts."""
 
 import json
+import tempfile
 import unittest
+from pathlib import Path
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import httpx
 
+from app.llm.client import Completion
 from app.llm.transport import LLMTransport
 from app.pipeline import translate
 
@@ -14,6 +17,8 @@ from app.pipeline import translate
 class ScopedTranslationCacheTests(unittest.TestCase):
     def setUp(self) -> None:
         self.cache: dict[str, str] = {}
+        self.cache_path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "cache.json"
+        self.enterContext(patch.object(translate, "TRANSLATION_CACHE", self.cache_path))
         self.enterContext(patch.object(translate, "CACHE", self.cache))
         self.enterContext(patch.object(translate, "write_json"))
         self.sleeps: list[float] = []
@@ -84,4 +89,26 @@ class ScopedTranslationCacheTests(unittest.TestCase):
         self.assertNotEqual(
             translate.translation_cache_key("Star", "term:1"),
             translate.translation_cache_key("Star", "term:2"),
+        )
+
+    def test_batch_merges_two_independently_loaded_caches(self):
+        caches = [translate.load_cache(self.cache_path) for _ in range(2)]
+        client = Mock()
+        client.complete_sync.side_effect = [
+            Completion({"u0": "Звезда"}, "fixture"),
+            Completion({"u0": "Луна"}, "fixture"),
+        ]
+        from app.infra.files import write_json
+
+        with patch.object(translate, "write_json", write_json):
+            for source, cache in zip(("Star", "Moon"), caches, strict=True):
+                translate.translate_batch(
+                    [{"id": "a", "text": source}], client=client, cache=cache, cache_path=self.cache_path
+                )
+        self.assertEqual(
+            translate.load_cache(self.cache_path),
+            {
+                translate.translation_cache_key("Star", ""): "Звезда",
+                translate.translation_cache_key("Moon", ""): "Луна",
+            },
         )

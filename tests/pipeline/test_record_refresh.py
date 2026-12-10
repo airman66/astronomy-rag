@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from app.pipeline import importer, transactions
-from app.pipeline.records import TermSources
+from app.pipeline.records import TermSources, normalize_media
 from scripts.translation_review.apply import sync_editorial
 from scripts.translation_review.settings import AuditSettings
 from tests.pipeline.fixtures import ImporterCase
@@ -13,6 +13,11 @@ from tests.support.catalog import make_term, write_term
 
 
 class RecordRefreshTests(ImporterCase):
+    def test_missing_or_invalid_source_id_is_rejected(self):
+        for kind, item in (("media", {}), ("diagram", {}), ("diagram", {"diagram_slug": 1})):
+            with self.subTest(kind=kind, item=item), self.assertRaisesRegex(ValueError, "stable identifier"):
+                normalize_media(item, kind)
+
     def reimport_snapshot(self, number: int) -> tuple[dict, dict]:
         data = Path(__file__).resolve().parents[2] / "data"
         relative_files = (

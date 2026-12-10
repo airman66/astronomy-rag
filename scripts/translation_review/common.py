@@ -1,13 +1,13 @@
 """Canonical inputs, review checkpoints, and report paths."""
 
+import fcntl
 import hashlib
 import json
 import os
-import threading
 from collections.abc import Iterator
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 from app.infra.config import ROOT, data_directory
 from app.infra.files import existing_path
@@ -46,7 +46,6 @@ ISSUE_TYPES = {
     "other",
 }
 VERDICTS = {"ok", "fix", "source_error", "uncertain"}
-LOCK = threading.Lock()
 NL = "\n"
 
 
@@ -237,27 +236,57 @@ def write_json(path: Path, value: Any) -> None:
 
 def read_jsonl(path: Path) -> list[dict[str, Any]]:
     """Read complete checkpoint rows and tolerate a torn last append."""
-    if not path.exists():
+    try:
+        with path.open("rb") as source:
+            fcntl.flock(source, fcntl.LOCK_SH)
+            lines = source.readlines()
+    except FileNotFoundError:
         return []
     rows: list[dict[str, Any]] = []
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in lines:
         if line.strip():
             try:
                 rows.append(object_mapping(json.loads(line)))
-            except json.JSONDecodeError:
-                continue  # a torn last line after a crash
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                continue  # also tolerate earlier damaged lines from legacy writers
     return rows
 
 
+def _repair_tail(target: BinaryIO) -> None:
+    end = target.seek(0, os.SEEK_END)
+    if not end:
+        return
+    target.seek(end - 1)
+    if target.read(1) == b"\n":
+        return
+    position = end
+    while position:
+        start = max(0, position - 8192)
+        target.seek(start)
+        newline = target.read(position - start).rfind(b"\n")
+        if newline >= 0:
+            position = start + newline + 1
+            break
+        position = start
+    target.seek(position)
+    try:
+        object_mapping(json.loads(target.read()))
+    except (ValueError, UnicodeDecodeError):
+        target.truncate(position)
+    else:
+        target.write(b"\n")
+
+
 def append_jsonl(path: Path, rows: list[dict[str, Any]]) -> None:
-    """Append and flush one batch of review checkpoint rows."""
-    with LOCK:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a", encoding="utf-8", newline="\n") as target:
-            for row in rows:
-                target.write(json.dumps(row, ensure_ascii=False) + "\n")
-            target.flush()
-            os.fsync(target.fileno())
+    """Recover the last row, then append and sync the batch under a process lock."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a+b") as target:
+        fcntl.flock(target, fcntl.LOCK_EX)
+        _repair_tail(target)
+        for row in rows:
+            target.write((json.dumps(row, ensure_ascii=False) + "\n").encode())
+        target.flush()
+        os.fsync(target.fileno())
 
 
 def latest(rows: list[dict[str, Any]], version: str | set[str]) -> dict[str, dict[str, Any]]:

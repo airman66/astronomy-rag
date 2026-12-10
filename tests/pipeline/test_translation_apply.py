@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from app.pipeline import transactions
-from scripts.translation_review import apply, common, packages
+from scripts.translation_review import apply, common, packages, report
 from scripts.translation_review.common import (
     REVIEW_PROMPT_VERSION,
     VERIFY_PROMPT_VERSION,
@@ -278,6 +278,36 @@ class CanonicalRecoveryTests(unittest.TestCase):
         self.approve(new)
         self.assertEqual(len(apply.run_apply(self.units, self.records, self.settings)["applied"]), 1)
 
+    def test_removed_media_becomes_a_dispute(self):
+        self.units["unit"]["occurrences"] = [("term:1", "/media/0/caption_ru")]
+        self.record["media"] = []
+        self.path.write_text(json.dumps(self.record))
+        self.approve(self.proposal("Звезда"))
+        result = apply.run_apply(self.units, self.records, self.settings)
+        self.assertFalse(result["applied"])
+        self.assertEqual(result["disputed"][0]["reason"], "source_changed_since_review")
+
+    def test_report_counts_only_current_independent_decisions(self):
+        self.units["unit"]["id"] = "unit"
+        old = self.proposal("Светило")
+        self.approve(old)
+        previous = self.verify.read_text()
+        self.approve(self.proposal("Звезда"), model="current verifier")
+        self.verify.write_text(previous + self.verify.read_text())
+        result = report.run_report(self.records, {"units": self.units}, self.settings)
+        self.assertEqual(result["totals"]["verified_proposals"], 1)
+        self.assertEqual(result["totals"]["historical_verifications"], 1)
+        self.assertEqual(result["models_used"]["verified_proposals_by_model"], {"current verifier": 1})
+
+    def test_append_recovers_torn_and_unterminated_rows(self):
+        first = {"unit": "first"}
+        self.review.write_bytes(b'{"unit":"first"}\n{"unit":"\xd0')
+        common.append_jsonl(self.review, [{"unit": "second"}])
+        self.assertEqual(common.read_jsonl(self.review), [first, {"unit": "second"}])
+        self.review.write_bytes(b'{"unit":"first"}')
+        common.append_jsonl(self.review, [{"unit": "second"}])
+        self.assertEqual(common.read_jsonl(self.review), [first, {"unit": "second"}])
+
     def test_import_only_accepts_a_full_current_package(self):
         first = self.proposal("Звезда")
         (request,) = packages.export_verify(
@@ -356,3 +386,48 @@ class CanonicalRecoveryTests(unittest.TestCase):
         self.assertEqual(json.loads(self.path.read_text()), record)
         self.assertEqual(pending["entries"][0]["record_id"], "term:1")
         self.assertFalse(self.editorial.exists())
+
+    def test_atomic_editor_save_after_check_is_kept_on_disk(self):
+        self.approve(self.proposal("Звезда"))
+        editor_version = json.loads(self.path.read_text())
+        editor_version["locales"]["ru"]["title"] = "Ручной перевод"
+        temporary = self.path.with_suffix(".editing")
+        temporary.write_text(json.dumps(editor_version))
+        exchange = transactions._exchange_paths
+
+        def race(staged, actual):
+            if temporary.exists():
+                temporary.replace(actual)
+            exchange(staged, actual)
+
+        with (
+            patch.object(transactions, "_exchange_paths", side_effect=race),
+            self.assertRaisesRegex(transactions.CommitConflict, "changed during replacement"),
+        ):
+            apply.run_apply(self.units, self.records, self.settings)
+        self.assertEqual(json.loads(self.path.read_text()), editor_version)
+        self.assertTrue((self.data / transactions.INTENT_FILE).exists())
+        self.assertFalse(self.history.exists())
+
+    def test_recovery_keeps_a_displaced_editor_save_after_interrupted_exchange(self):
+        self.approve(self.proposal("Звезда"))
+        editor_version = json.loads(self.path.read_text())
+        editor_version["locales"]["ru"]["title"] = "Ручной перевод"
+        exchange = transactions._exchange_paths
+
+        def interrupt_after_exchange(staged, actual):
+            other = actual.with_suffix(".editing")
+            other.write_text(json.dumps(editor_version))
+            other.replace(actual)
+            exchange(staged, actual)
+            raise OSError("interrupted exchange")
+
+        with (
+            patch.object(transactions, "_exchange_paths", side_effect=interrupt_after_exchange),
+            self.assertRaisesRegex(OSError, "interrupted exchange"),
+        ):
+            apply.run_apply(self.units, self.records, self.settings)
+        with self.assertRaisesRegex(transactions.CommitConflict, "changed during replacement"):
+            apply.run_apply(self.units, self.records, self.settings)
+        self.assertEqual(json.loads(self.path.read_text()), editor_version)
+        self.assertFalse(self.history.exists())

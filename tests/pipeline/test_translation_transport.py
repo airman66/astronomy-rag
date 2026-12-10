@@ -5,7 +5,9 @@ local mock transport, never a provider or a credential.
 """
 
 import json
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import httpx
@@ -14,10 +16,13 @@ from app.llm.errors import LLMNotConfigured, LLMUnavailable, ResponseFormatError
 from app.llm.transport import LLMTransport
 from app.pipeline import translate
 from scripts.translation_review import review
+from scripts.translation_review.settings import AuditSettings
 
 
 class TranslationTransportTests(unittest.TestCase):
     def setUp(self):
+        cache = Path(self.enterContext(tempfile.TemporaryDirectory())) / "cache.json"
+        self.enterContext(patch.object(translate, "TRANSLATION_CACHE", cache))
         self.enterContext(patch.object(translate, "CACHE", {}))
         self.enterContext(patch.object(translate, "write_json"))
         self.attempts: list[float] = []
@@ -222,6 +227,34 @@ class ReviewTransportTests(unittest.TestCase):
 
         http = self.enterContext(httpx.Client(transport=httpx.MockTransport(handler)))
         return LLMTransport(provider=provider, api_type=api_type, sync_client=http)
+
+    def test_permanent_failure_stops_review_without_splitting_batch(self):
+        settings = AuditSettings(Path(self.enterContext(tempfile.TemporaryDirectory())))
+        records = {
+            "term:1": {
+                "locales": {"en": {"title": "Star"}, "ru": {"title": "Звезда"}},
+                "sections": [],
+            }
+        }
+        units = {
+            str(index): {
+                "id": f"unit-{index}",
+                "context_record": "term:1",
+                "kinds": ["title"],
+                "en": "Star",
+                "ru": "Звезда",
+            }
+            for index in range(2)
+        }
+        with (
+            patch.object(review, "complete", side_effect=LLMUnavailable("HTTP 400", status=400)) as request,
+            patch.object(review.time, "sleep") as sleep,
+            self.assertRaisesRegex(review.AuditIncomplete, "HTTP 400"),
+        ):
+            review.run_review(units, records, "unused", 1, 9000, settings=settings)
+        request.assert_called_once()
+        sleep.assert_not_called()
+        self.assertFalse(settings.journal("review.jsonl").exists())
 
     def test_deepseek_review_keeps_thinking_enabled(self):
         with patch.object(

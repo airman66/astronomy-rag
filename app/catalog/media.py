@@ -31,21 +31,25 @@ def cover_versions(item: dict[str, Any]) -> Iterator[dict[str, Any]]:
     yield from previous_covers(item)
 
 
+def recorded_file(data_root: Path, filename: str) -> Path:
+    """Interpret a stored media name without following symbolic links."""
+    stored = Path(filename)
+    if stored.is_absolute():
+        return stored
+    if stored.parts[:1] == ("data",):
+        return data_root.joinpath(*stored.parts[1:])
+    if data_root.parts and stored.parts[: len(data_root.parts)] == data_root.parts:
+        return stored
+    return data_root / stored
+
+
 def local_file(data_root: Path, filename: str | None) -> Path | None:
     """Resolve an existing media file inside the data directory."""
     if not filename:
         return None
     root = data_root.resolve()
     stored = Path(filename)
-    if stored.is_absolute():
-        path = stored
-    elif stored.parts[:1] == ("data",):
-        path = root.joinpath(*stored.parts[1:])
-    elif data_root.parts and stored.parts[: len(data_root.parts)] == data_root.parts:
-        path = stored
-    else:
-        path = root / stored
-    path = path.resolve()
+    path = recorded_file(data_root, filename).resolve()
     if path.is_relative_to(root) and path.is_file():
         return path
     # Older imports sometimes recorded the path with the original DATA_DIR prefix.

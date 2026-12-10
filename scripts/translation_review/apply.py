@@ -205,8 +205,8 @@ def _apply(
     applied: list[dict[str, Any]] = []
     disputed: list[dict[str, Any]] = []
     changed: set[str] = set()
-    source_fields = {
-        record_id: {field["ru_path"]: field["en"] for field in fields(record)}
+    current_fields = {
+        record_id: {field["ru_path"]: field for field in fields(record)}
         for record_id, record in records.items()
     }
     for unit_id, review in reviews.items():
@@ -256,14 +256,15 @@ def _apply(
             if record.get("review", {}).get("status") == "reviewed":
                 disputed.append({**entry, "reason": "record_already_reviewed"})
                 continue
-            if ru_path.startswith("/media/"):
-                media: dict[str, Any] = record["media"][int(ru_path.split("/")[2])]
-                review_state: dict[str, object] = media.get("review", {})
-                if review_state.get("status") == "reviewed":
-                    disputed.append({**entry, "reason": "media_already_reviewed"})
-                    continue
-            if source_fields[record_id].get(ru_path) != unit["en"]:
+            field = current_fields[record_id].get(ru_path)
+            if field is None or field["en"] != unit["en"]:
                 disputed.append({**entry, "reason": "source_changed_since_review"})
+                continue
+            if field.get("media_reviewed"):
+                disputed.append({**entry, "reason": "media_already_reviewed"})
+                continue
+            if not field["ru"]:
+                disputed.append({**entry, "reason": "changed_since_review"})
                 continue
             current = get_path(record, ru_path)
             if current == proposal:

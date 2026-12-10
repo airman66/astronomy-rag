@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from app.catalog.media import local_file
 from app.infra.config import ROOT, data_directory
 from app.infra.files import checksum
 from app.pipeline.transactions import Replacement, canonical_commit
@@ -27,17 +28,43 @@ def recorded_path(path: Path) -> str:
     """Return the journal path, relative to the data root when the file lives inside it."""
     if path.is_relative_to(DATA):
         return (Path("data") / path.relative_to(DATA)).as_posix()
+    root = DATA.resolve()
+    if path.is_relative_to(root):
+        return (Path("data") / path.relative_to(root)).as_posix()
     return path.as_posix()
 
 
-def localized_entries(previous: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+def _original_for(stem: str, items: list[dict[str, Any]]) -> tuple[Path, str]:
+    directory = DATA / "media" / "original"
+    recorded = {item["original_path"] for item in items if item.get("original_path")}
+    if recorded:
+        paths = {local_file(DATA, name) for name in recorded}
+        if None in paths:
+            raise FileNotFoundError(f"Missing canonical original for {stem}: {sorted(recorded)}")
+        if len(paths) != 1:
+            raise ValueError(f"Conflicting canonical originals for {stem}: {sorted(recorded)}")
+        original = next(path for path in paths if path is not None)
+    else:
+        candidates = list(directory.glob(stem + ".*"))
+        if len(candidates) != 1:
+            raise FileNotFoundError(f"Expected one original for {stem}: {candidates}")
+        original = candidates[0].resolve()
+    if not original.is_relative_to(directory.resolve()):
+        raise ValueError(f"Original for {stem} is outside {directory}")
+    sha256 = checksum(original)
+    if any(item.get("sha256") not in (None, sha256) for item in items):
+        raise ValueError(f"Canonical original checksum mismatch for {stem}")
+    return original, sha256
+
+
+def localized_entries(
+    previous: dict[str, dict[str, Any]], records: dict[Path, dict[str, Any]]
+) -> dict[str, dict[str, Any]]:
     """Describe every localized file and the records that refer to its media ID."""
-    processed = sorted((DATA / "processed" / "terms").glob("*.json"))
-    records = {path: json.loads(path.read_text()) for path in processed}
-    media_by_id: dict[str, list[tuple[Path, str, dict[str, Any]]]] = defaultdict(list)
-    for path, record in records.items():
+    media_by_id: dict[str, list[tuple[str, dict[str, Any]]]] = defaultdict(list)
+    for record in records.values():
         for item in record.get("media", []):
-            media_by_id[item["id"]].append((path, record["id"], item))
+            media_by_id[item["id"]].append((record["id"], item))
 
     entries: dict[str, dict[str, Any]] = {}
     unregistered: list[str] = []
@@ -48,23 +75,30 @@ def localized_entries(previous: dict[str, dict[str, Any]]) -> dict[str, dict[str
         if not matches:
             unregistered.append(ru_path.stem)
             continue
-        media_id = matches[0][2]["id"]
-        original_matches = list((DATA / "media" / "original").glob(ru_path.stem + ".*"))
-        if len(original_matches) != 1:
-            raise FileNotFoundError(f"Expected one original for {ru_path.stem}: {original_matches}")
-        original = original_matches[0]
+        media_id = matches[0][1]["id"]
+        original, original_digest = _original_for(ru_path.stem, [item for _, item in matches])
         original_path = recorded_path(original)
         ru_digest = checksum(ru_path)
         saved = previous.get(media_id, {})
+        previous_digest = saved.get("original_sha256")
+        same_original = (
+            previous_digest == original_digest
+            if previous_digest
+            else local_file(DATA, saved.get("original_path")) == original
+        )
+        if saved and not same_original and saved.get("ru_sha256") == ru_digest:
+            # Keep the older localization in the journal until its new version arrives.
+            continue
         entries[media_id] = {
             "media_id": media_id,
-            "record_ids": sorted({record_id for _, record_id, _ in matches}),
-            "source_url": matches[-1][2]["source_url"],
+            "record_ids": sorted({record_id for record_id, _ in matches}),
+            "source_url": matches[-1][1]["source_url"],
             "original_path": original_path,
+            "original_sha256": original_digest,
             "ru_path": recorded_path(ru_path),
             "ru_sha256": ru_digest,
             "source_labels": saved["source_labels"]
-            if saved.get("original_path") == original_path and "source_labels" in saved
+            if same_original and "source_labels" in saved
             else labels(original, "eng"),
             "ru_labels": saved["ru_labels"]
             if saved.get("ru_sha256") == ru_digest and "ru_labels" in saved
@@ -147,9 +181,9 @@ def register(journal: dict[str, Any] | None = None, *, operation_id: str | None 
     with canonical_commit(DATA) as transaction:
         on_disk = load_journal(JOURNAL)
         previous = {item["media_id"]: item for item in (on_disk or {}).get("items", [])}
-        entries = localized_entries(previous)
-        items = journal_items(previous, entries)
         records = read_records()
+        entries = localized_entries(previous, records)
+        items = journal_items(previous, entries)
         updated = link_records(records, entries)
         changed = {path: record for path, record in updated.items() if record != records[path]}
         stamp = operation_id or transaction.operation_id

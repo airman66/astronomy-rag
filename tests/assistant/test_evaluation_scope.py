@@ -117,10 +117,13 @@ class ScopeCaseTests(unittest.TestCase):
             runner = scope.ScopeRunner(slow, deadline=0.05, clock=asyncio.get_running_loop().time)
             return await runner.run(scope.cases(("A?", "B?", "C?"), ()))
 
-        first, timed_out = asyncio.run(main())
+        first, timed_out, skipped = asyncio.run(main())
         self.assertTrue(first.passed)
         self.assertEqual(timed_out.case.id, "in-2")
         self.assertEqual(timed_out.error, "deadline (0.05s) exceeded")
+        self.assertEqual(skipped.case.id, "in-3")
+        self.assertEqual(skipped.error, "not run after deadline")
+        self.assertEqual(scope.report([first, timed_out, skipped])[0], "Scope evaluation: 1/3 correct")
         self.assertEqual(called, ["A?", "B?"])
 
 

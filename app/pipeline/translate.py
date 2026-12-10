@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import fcntl
 import hashlib
 import json
 import os
@@ -256,13 +257,29 @@ def translate_batch(
         finally:
             transport.close()
     checked = cast(dict[str, str], completion.data)
-    with CACHE_LOCK:
-        for (source, context), identifier in unique.items():
-            cache[translation_cache_key(source, context)] = checked[identifier]
-        write_json(cache_path, cache)
+    new_entries = {
+        translation_cache_key(source, context): checked[identifier]
+        for (source, context), identifier in unique.items()
+    }
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
+    with CACHE_LOCK, cache_path.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        on_disk = load_cache(cache_path)
+        # Keep the first published answer if two processes translate the same field.
+        merged = {**cache, **new_entries, **on_disk}
+        write_json(cache_path, merged)
+        cache.update(merged)
         return {
-            item["id"]: cache[translation_cache_key(item["text"], item.get("context", ""))] for item in items
+            item["id"]: merged[translation_cache_key(item["text"], item.get("context", ""))] for item in items
         }
+
+
+def load_cache(path: Path) -> dict[str, str]:
+    """Read the published translation cache snapshot."""
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
 
 
 def build_transport(profile: LLMProfile) -> LLMTransport:
@@ -409,7 +426,7 @@ def main(argv: list[str] | None = None) -> None:
     directory = (args.dir or data / "processed/terms").resolve()
     write_root = data if directory.is_relative_to(data) else directory
     cache_path = data / TRANSLATION_CACHE
-    cache: dict[str, str] = json.loads(cache_path.read_text()) if cache_path.exists() else {}
+    cache = load_cache(cache_path)
     env = dict(os.environ)
     provider = args.provider or env.get("ASSISTANT_PROVIDER") or "deepseek"
     env["ASSISTANT_PROVIDER"] = provider

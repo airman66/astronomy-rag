@@ -32,7 +32,7 @@ from scripts.translation_review.packages import (
     import_verify,
 )
 from scripts.translation_review.report import run_report
-from scripts.translation_review.review import run_review, run_verify
+from scripts.translation_review.review import AuditIncomplete, run_review, run_verify
 from scripts.translation_review.settings import AuditSettings
 
 
@@ -134,10 +134,15 @@ def main() -> None:
             raise SystemExit("RUNPOD_API_KEY and RUNPOD_ENDPOINT_ID required")
         if backend not in ("deepseek", "runpod", "ollama"):
             raise SystemExit(f"Unknown audit backend: {backend}")
-    if args.phase in ("review", "all"):
-        run_review(units, records, key, args.workers, args.max_chars, args.limit_batches, settings=settings)
-    if args.phase in ("verify", "all"):
-        run_verify(units, records, key, args.workers, settings=settings)
+    try:
+        if args.phase in ("review", "all"):
+            run_review(
+                units, records, key, args.workers, args.max_chars, args.limit_batches, settings=settings
+            )
+        if args.phase in ("verify", "all"):
+            run_verify(units, records, key, args.workers, settings=settings)
+    except AuditIncomplete as exc:
+        parser.exit(1, f"{exc}\n")
     if args.phase in ("apply", "all"):
         run_apply(units, records, settings)
         records = load_records(settings)

@@ -124,9 +124,13 @@ def find_index(collection: Iterable[JsonObject], target: JsonObject) -> int:
 def media_id(item: JsonObject, kind: str) -> str:
     """Build a stable identifier for a media or diagram payload."""
     if kind == "diagram":
-        return f"diagram:{as_text(item.get('diagram_slug'))}"
-    slug = urlparse(as_text(item.get("record_url"))).path.rstrip("/").split("/")[-1]
-    return f"media:{slug}"
+        slug = item.get("diagram_slug")
+    else:
+        url = item.get("record_url")
+        slug = urlparse(url).path.rstrip("/").rsplit("/", 1)[-1] if isinstance(url, str) else None
+    if not isinstance(slug, str) or not slug.strip():
+        raise ValueError(f"Astro4Edu {kind} has no stable identifier")
+    return f"{kind}:{slug}"
 
 
 def select_caption(item: JsonObject) -> JsonObject:

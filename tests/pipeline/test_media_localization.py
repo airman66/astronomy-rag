@@ -3,6 +3,7 @@
 import json
 import tempfile
 import unittest
+from hashlib import sha256
 from pathlib import Path
 from unittest.mock import patch
 
@@ -161,6 +162,29 @@ class LocalizationRegistrationTests(unittest.TestCase):
         with self.assertRaisesRegex(FileNotFoundError, "diagram_ABC"):
             self.register()
         self.assertFalse(self.journal.exists())
+
+    def test_registration_uses_canonical_version_after_original_refresh(self):
+        self.register()
+        previous = json.loads(self.journal.read_text())["items"][0]
+        newer = self.original / "diagram_ABC.version.png"
+        newer.write_bytes(b"new source")
+        for path in (self.record_one, self.record_two):
+            record = json.loads(path.read_text())
+            record["media"][0].update(
+                original_path="media/original/diagram_ABC.version.png",
+                sha256=sha256(b"new source").hexdigest(),
+                ru_path=None,
+                ru_sha256=None,
+            )
+            path.write_text(json.dumps(record))
+
+        self.assertEqual(self.register()["linked"], 0)
+        self.assertEqual(json.loads(self.journal.read_text())["items"][0], previous)
+        (self.russian / "diagram_ABC.png").write_bytes(b"new localization")
+        self.assertEqual(self.register()["linked"], 2)
+        item = json.loads(self.journal.read_text())["items"][0]
+        self.assertEqual(item["original_path"], "data/media/original/diagram_ABC.version.png")
+        self.assertEqual(item["original_sha256"], sha256(b"new source").hexdigest())
 
 
 def pending_operation(root: Path) -> str:

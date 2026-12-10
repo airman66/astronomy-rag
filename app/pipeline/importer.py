@@ -8,6 +8,7 @@ import re
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from copy import deepcopy
 from pathlib import Path
 from typing import Any, cast
 from urllib.parse import urlparse
@@ -17,7 +18,7 @@ from bs4 import BeautifulSoup
 
 from app.catalog.media import local_file
 from app.infra.config import data_directory
-from app.infra.files import checksum, write_bytes, write_json
+from app.infra.files import checksum, write_bytes
 from app.pipeline.records import (
     API,
     BASE,
@@ -241,29 +242,32 @@ def download_media(
     whose bytes no longer match the recorded checksum is reported rather than
     silently accepted, and content changes reset localization review state.
     """
-    files = sorted((DATA / "processed" / "terms").glob("*.json"))
     entries: dict[str, JsonObject] = {}
-    for path in files:
-        record = as_object(json.loads(path.read_text()))
-        source = as_object(record.get("source", {}))
-        preferred = preferred_ids is not None and source.get("term_number") in preferred_ids
-        for item in as_objects(record.get("media", [])):
-            identifier = as_text(item["id"])
-            if identifier not in entries or preferred_ids is None or preferred:
-                entries[identifier] = item
+    sources: dict[Path, dict[str, tuple[object, object, object]]] = {}
+    with canonical_commit(DATA):
+        for path in sorted((DATA / "processed" / "terms").glob("*.json")):
+            record = as_object(json.loads(path.read_text()))
+            source = as_object(record.get("source", {}))
+            preferred = preferred_ids is not None and source.get("term_number") in preferred_ids
+            sources[path] = {}
+            for item in as_objects(record.get("media", [])):
+                identifier = as_text(item["id"])
+                sources[path][identifier] = _media_version(item)
+                if identifier not in entries or preferred_ids is None or preferred:
+                    entries[identifier] = item
     downloaded = 0
     failed = 0
-    changed_media: set[str] = set()
+    unavailable: set[str] = set()
 
-    def one(entry: tuple[str, JsonObject]) -> tuple[str, bool, str | None, bool]:
+    def one(entry: tuple[str, JsonObject]) -> tuple[str, bool, str | None]:
         identifier, item = entry
         url = opt_text(item.get("source_url"))
         if not url:
-            return identifier, False, None, False
+            return identifier, False, None
         matches = re.findall(r"\.(png|jpe?g|webp|gif|svg|tiff?)(?:/|$)", urlparse(url).path, re.I)
         # Animated GIFs are typed "vid" by the source API but are still image files to mirror.
         if item.get("file_type") not in (None, "img") and not matches:
-            return identifier, False, None, False
+            return identifier, False, None
         extension = "." + matches[-1].lower() if matches else ".bin"
         root = DATA.resolve()
         base_path = root / "media" / "original" / f"{identifier.replace(':', '_')}{extension}"
@@ -273,10 +277,10 @@ def download_media(
         try:
             recorded_path = local_file(DATA, item.get("original_path"))
             if recorded_path and expected and checksum(recorded_path) != expected:
-                return identifier, False, f"local file differs from recorded checksum {expected[:12]}", False
+                return identifier, False, f"local file differs from recorded checksum {expected[:12]}"
             if recorded_path and not refresh:
                 item["size"] = recorded_path.stat().st_size
-                return identifier, False, None, False
+                return identifier, False, None
             content = fetch(url, binary=True)
             actual = digest(content)
             if expected and actual != expected and not refresh:
@@ -285,7 +289,6 @@ def download_media(
                     False,
                     f"checksum mismatch: source changed since import "
                     f"(recorded {expected[:12]}, downloaded {actual[:12]}); file not stored",
-                    False,
                 )
             if recorded_path and checksum(recorded_path) == actual:
                 path = recorded_path
@@ -298,53 +301,70 @@ def download_media(
                     else base_path.with_name(f"{base_path.stem}.{actual}{extension}")
                 )
                 write_immutable(path, content)
-            content_changed = bool(expected and actual != expected)
             if path != recorded_path:
                 item["original_path"] = path.relative_to(root).as_posix()
             item["sha256"] = actual
             item["size"] = path.stat().st_size
-            if content_changed:
-                item["ru_path"] = None
-                item["ru_sha256"] = None
-                item["review"] = SOURCE_IMAGE_CHANGED_REVIEW.copy()
-            return identifier, path != recorded_path, None, content_changed
+            return identifier, path != recorded_path, None
         except Exception as exc:
-            return identifier, False, str(exc), False
+            return identifier, False, str(exc)
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
         for future in as_completed([pool.submit(one, entry) for entry in entries.items()]):
-            identifier, created, problem, content_changed = future.result()
+            identifier, created, problem = future.result()
             downloaded += int(created)
             failed += int(problem is not None)
-            if content_changed:
-                changed_media.add(identifier)
             if problem:
+                unavailable.add(identifier)
                 print(f"media {identifier}: {problem}", flush=True)
             if (downloaded + failed) % 25 == 0 and (downloaded or failed):
                 print(f"media downloaded={downloaded} failed={failed}", flush=True)
-    for path in files:
-        record = as_object(json.loads(path.read_text()))
-        changed = False
-        source_changed = False
-        for item in as_objects(record.get("media", [])):
-            source = entries[as_text(item["id"])]
-            if item.get("source_url") != source.get("source_url"):
-                item["source_url"] = source.get("source_url")
-                item["review"] = SOURCE_IMAGE_CHANGED_REVIEW.copy()
-                source_changed = True
-                changed = True
-            for field in ("original_path", "sha256", "size", "ru_path", "ru_sha256", "review"):
-                if item.get(field) != source.get(field):
-                    item[field] = source.get(field)
-                    changed = True
-        if source_changed or any(
-            as_text(item["id"]) in changed_media for item in as_objects(record.get("media", []))
-        ):
-            record["review"] = SOURCE_IMAGE_CHANGED_REVIEW.copy()
-            changed = True
-        if changed:
-            write_json(path, record)
-    return downloaded, failed
+    conflicts = _publish_media(sources, entries, unavailable)
+    return downloaded, failed + len(conflicts)
+
+
+def _media_version(item: JsonObject) -> tuple[object, object, object]:
+    return item.get("source_url"), item.get("sha256"), item.get("original_path")
+
+
+def _publish_media(
+    snapshots: dict[Path, dict[str, tuple[object, object, object]]],
+    entries: dict[str, JsonObject],
+    unavailable: set[str],
+) -> set[str]:
+    conflicts: set[str] = set()
+    replacements: list[Replacement] = []
+    with canonical_commit(DATA) as transaction:
+        for path, versions in snapshots.items():
+            if not path.is_file():
+                continue
+            before = as_object(json.loads(path.read_text(encoding="utf-8")))
+            record = deepcopy(before)
+            for item in as_objects(record.get("media", [])):
+                identifier = as_text(item["id"])
+                source = entries.get(identifier)
+                if identifier in unavailable or source is None or identifier not in versions:
+                    continue
+                current = _media_version(item)
+                if current != versions[identifier]:
+                    if current != _media_version(source):
+                        conflicts.add(identifier)
+                    continue
+                original_changed = current[0] != source.get("source_url") or (
+                    current[1] is not None and current[1] != source.get("sha256")
+                )
+                for field in ("source_url", "original_path", "sha256", "size"):
+                    if field in source:
+                        item[field] = source[field]
+                if original_changed:
+                    item.update(ru_path=None, ru_sha256=None, review=SOURCE_IMAGE_CHANGED_REVIEW.copy())
+                    record["review"] = SOURCE_IMAGE_CHANGED_REVIEW.copy()
+            if record != before:
+                replacements.append(Replacement(path, record["id"], before, record))
+        transaction.write(replacements)
+    for identifier in sorted(conflicts):
+        print(f"media {identifier}: original changed during download; retry against the current record")
+    return conflicts
 
 
 def discover_max_id() -> tuple[int, int]:

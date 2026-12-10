@@ -1,13 +1,15 @@
 """Recoverable commits for canonical JSON and their existing audit ledgers."""
 
+import ctypes
 import fcntl
+import hashlib
 import json
 import os
 import stat
-from collections.abc import Callable, Generator
+import sys
+from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from functools import partial
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from uuid import uuid4
@@ -104,6 +106,7 @@ def _recover(root: Path) -> None:
     entries = object_list(document.get("entries"))
     if not isinstance(operation_id, str):
         raise ValueError(f"Invalid canonical commit intent: {pending}")
+    replacements: list[Replacement] = []
     outstanding: list[Replacement] = []
     for entry in entries:
         replacement = object_mapping(entry)
@@ -116,6 +119,8 @@ def _recover(root: Path) -> None:
         if root not in path.parents or path == pending:
             raise ValueError(f"Invalid canonical commit path: {relative}")
         item = Replacement(path, record_id, replacement["old"], replacement["new"], indent)
+        replacements.append(item)
+        _recover_swap(item, pending, operation_id)
         if _needs_write(item, pending, operation_id):
             outstanding.append(item)
     for item in outstanding:
@@ -123,8 +128,15 @@ def _recover(root: Path) -> None:
             item.path,
             item.new,
             item.indent,
-            replace_if=partial(_needs_write, item, pending, operation_id),
+            replacement=item,
+            operation_id=operation_id,
+            pending=pending,
         )
+    for item in replacements:
+        if _needs_write(item, pending, operation_id):
+            raise CommitConflict(
+                f"{operation_id}: {item.record_id} changed after publication; intent remains at {pending}"
+            )
     pending.unlink()
     _sync_directory(root)
 
@@ -143,12 +155,96 @@ def _needs_write(item: Replacement, pending: Path, operation_id: str) -> bool:
     return True
 
 
+def _swap_path(item: Replacement, operation_id: str) -> Path:
+    identifier = hashlib.sha256(operation_id.encode()).hexdigest()[:24]
+    return item.path.with_name(f".{item.path.name}.{identifier}.canonical-swap")
+
+
+def _contains(path: Path, value: object) -> bool:
+    try:
+        return _read(path) == value
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return False
+
+
+def _exchange_paths(first: Path, second: Path) -> None:
+    """Atomically exchange two files, keeping the displaced inode accessible."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    if sys.platform == "darwin":
+        exchange = libc.renamex_np
+        exchange.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint]
+        result: int = exchange(os.fsencode(first), os.fsencode(second), 0x2)  # RENAME_SWAP
+    elif sys.platform == "linux":
+        exchange = libc.renameat2
+        exchange.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+        at_fdcwd = -100
+        result = exchange(at_fdcwd, os.fsencode(first), at_fdcwd, os.fsencode(second), 0x2)  # RENAME_EXCHANGE
+    else:
+        raise OSError("Canonical file exchange requires Linux or macOS")
+    if result:
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code), str(second))
+
+
+def _recover_swap(item: Replacement, pending: Path, operation_id: str) -> None:
+    swap = _swap_path(item, operation_id)
+    if not os.path.lexists(swap):
+        return
+    if _contains(swap, item.new) or _contains(swap, item.old):
+        # A staged proposal or a displaced, expected version can be recreated from the intent.
+        swap.unlink()
+        _sync_directory(swap.parent)
+        return
+    if _contains(item.path, item.new):
+        # Restore the editor's version. If another save lands during restoration,
+        # the second exchange preserves that newer file under the swap name too.
+        try:
+            _exchange_paths(swap, item.path)
+        except FileNotFoundError:
+            pass
+        else:
+            _sync_directory(swap.parent)
+            if _contains(swap, item.new):
+                swap.unlink()
+                _sync_directory(swap.parent)
+    conflict = f"{operation_id}: {item.record_id} changed during replacement; intent remains at {pending}"
+    if os.path.lexists(swap):
+        conflict += f"; displaced file saved at {swap}"
+    raise CommitConflict(conflict)
+
+
+def _install(temporary: Path, item: Replacement, pending: Path, operation_id: str) -> None:
+    if not _needs_write(item, pending, operation_id):
+        return
+    if item.old is None:
+        try:
+            os.link(temporary, item.path)
+        except FileExistsError as exc:
+            if _needs_write(item, pending, operation_id):
+                raise CommitConflict(f"{operation_id}: {item.record_id} appeared during creation") from exc
+        _sync_directory(item.path.parent)
+        return
+    swap = _swap_path(item, operation_id)
+    temporary.rename(swap)
+    _sync_directory(swap.parent)
+    try:
+        _exchange_paths(swap, item.path)
+    except FileNotFoundError as exc:
+        raise CommitConflict(
+            f"{operation_id}: {item.record_id} disappeared; intent remains at {pending}"
+        ) from exc
+    _sync_directory(swap.parent)
+    _recover_swap(item, pending, operation_id)
+
+
 def _write_json(
     path: Path,
     value: object,
     indent: int = 2,
     *,
-    replace_if: Callable[[], bool] | None = None,
+    replacement: Replacement | None = None,
+    operation_id: str | None = None,
+    pending: Path | None = None,
 ) -> None:
     if not path.parent.exists():
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -174,10 +270,12 @@ def _write_json(
             stream.flush()
             os.fsync(stream.fileno())
             stream.close()
-            # Check this target again after staging, immediately before replacing it.
-            if replace_if is None or replace_if():
+            if replacement is None:
                 temporary.replace(path)
                 _sync_directory(path.parent)
+            else:
+                assert pending is not None and operation_id is not None
+                _install(temporary, replacement, pending, operation_id)
         finally:
             temporary.unlink(missing_ok=True)
 

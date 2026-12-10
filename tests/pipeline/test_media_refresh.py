@@ -5,10 +5,40 @@ from pathlib import Path
 from unittest.mock import patch
 
 from app.pipeline import importer
+from app.pipeline.transactions import Replacement, canonical_commit
 from tests.pipeline.fixtures import ImporterCase
 
 
 class MediaRefreshTests(ImporterCase):
+    def test_download_preserves_editorial_changes_during_fetch(self):
+        path = self.root / "processed/terms/1.json"
+        path.parent.mkdir(parents=True)
+        item = {
+            "id": "media:example",
+            "source_url": "https://example.test/image.png",
+            "file_type": "img",
+            "review": {"status": "draft"},
+        }
+        record = {"id": "term:1", "source": {"term_number": 1}, "media": [item]}
+        path.write_text(json.dumps(record))
+        edited = copy.deepcopy(record)
+        edited["media"][0].update(
+            ru_path="media/ru/editor.png", ru_sha256="editor", review={"status": "reviewed"}
+        )
+
+        def finish_download(*_args, **_kwargs):
+            with canonical_commit(self.root) as transaction:
+                transaction.write([Replacement(path, record["id"], record, edited)])
+            return b"original"
+
+        with patch.object(importer, "fetch", side_effect=finish_download):
+            self.assertEqual(importer.download_media(workers=1), (1, 0))
+        result = json.loads(path.read_text())["media"][0]
+        self.assertEqual(result["ru_path"], "media/ru/editor.png")
+        self.assertEqual(result["ru_sha256"], "editor")
+        self.assertEqual(result["review"], {"status": "reviewed"})
+        self.assertEqual(result["sha256"], hashlib.sha256(b"original").hexdigest())
+
     def test_changed_image_gets_new_file_and_invalidates_russian_version(self):
         processed = self.root / "processed/terms/1.json"
         processed.parent.mkdir(parents=True)
