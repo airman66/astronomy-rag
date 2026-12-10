@@ -258,10 +258,10 @@ class CanonicalRecoveryTests(unittest.TestCase):
     def fail_before_ledger(self, ledger):
         original = transactions._write_json
 
-        def write(path, value, indent=2):
+        def write(path, value, indent=2, **options):
             if path == ledger.resolve():
                 raise OSError("simulated write failure")
-            original(path, value, indent)
+            original(path, value, indent, **options)
 
         return patch.object(transactions, "_write_json", side_effect=write)
 

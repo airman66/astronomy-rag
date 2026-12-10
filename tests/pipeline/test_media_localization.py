@@ -56,10 +56,10 @@ class LocalizationRegistrationTests(unittest.TestCase):
     def fail_before_links(self):
         original = transactions._write_json
 
-        def write(path, value, indent=2):
+        def write(path, value, indent=2, **options):
             if path not in (self.journal.resolve(), self.data.resolve() / transactions.INTENT_FILE):
                 raise OSError("simulated interruption")
-            original(path, value, indent)
+            original(path, value, indent, **options)
 
         return patch.object(transactions, "_write_json", side_effect=write)
 
@@ -113,6 +113,27 @@ class LocalizationRegistrationTests(unittest.TestCase):
             self.register()
         self.assertEqual(json.loads(self.record_one.read_text()), record)
         self.assertTrue((self.data / transactions.INTENT_FILE).exists())
+
+    def test_editor_save_between_replacements_keeps_the_intent(self):
+        edited = json.loads(self.record_two.read_text())
+        edited["review"]["notes"] = "Added by the editor"
+        original = transactions._write_json
+
+        def write(path, value, indent=2, **options):
+            original(path, value, indent, **options)
+            if path == self.record_one.resolve():
+                self.record_two.write_text(json.dumps(edited))
+
+        with patch.object(transactions, "_write_json", side_effect=write):
+            with self.assertRaisesRegex(transactions.CommitConflict, "term:2"):
+                self.register()
+
+        self.assertIsNotNone(json.loads(self.record_one.read_text())["media"][0]["ru_path"])
+        self.assertEqual(json.loads(self.record_two.read_text()), edited)
+        operation = pending_operation(self.data)
+        with self.assertRaisesRegex(transactions.CommitConflict, f"{operation}: term:2"):
+            self.register()
+        self.assertEqual(json.loads(self.record_two.read_text()), edited)
 
     def test_missing_original_is_reported(self):
         (self.original / "diagram_ABC.png").unlink()

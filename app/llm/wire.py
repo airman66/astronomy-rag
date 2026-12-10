@@ -116,7 +116,7 @@ def _oauth_failure(exc: Exception) -> LLMUnavailable:
         except LLMUnavailable as mapped:
             return mapped
     if isinstance(exc, LLMTransportError):
-        return LLMUnavailable(f"LLM request failed: {exc.error_class}")
+        return LLMUnavailable(f"LLM request failed: {exc.error_class}", status=exc.status)
     return LLMUnavailable("LLM request failed: invalid OAuth response")
 
 
@@ -155,7 +155,7 @@ class WireProvider(LLMProvider):
         except LLMConfigurationError as exc:
             raise LLMNotConfigured(str(exc)) from None
         except LLMTransportError as exc:
-            raise LLMUnavailable(f"LLM request failed: {exc.error_class}") from None
+            raise LLMUnavailable(f"LLM request failed: {exc.error_class}", status=exc.status) from None
         return _decode(self.profile, response)
 
     async def _headers(self, headers: dict[str, str]) -> dict[str, str]:
@@ -204,7 +204,7 @@ class SyncWireProvider:
         except LLMConfigurationError as exc:
             raise LLMNotConfigured(str(exc)) from None
         except LLMTransportError as exc:
-            raise LLMUnavailable(f"LLM request failed: {exc.error_class}") from None
+            raise LLMUnavailable(f"LLM request failed: {exc.error_class}", status=exc.status) from None
         return _decode(self.profile, response, allow_missing_finish=allow_missing_finish)
 
     def _headers(self, headers: dict[str, str]) -> dict[str, str]:

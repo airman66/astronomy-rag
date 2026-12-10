@@ -95,16 +95,14 @@ class RetryPolicy:
         return min(self.base_delay * 2**attempt, self.max_delay)
 
 
-def retryable(error: BaseException) -> bool:
+def retryable(error: LLMUnavailable | ResponseFormatError) -> bool:
     """Transient problems only: network failures, timeouts and 5xx/429."""
     if isinstance(error, LLMNotConfigured):
         return False
     if isinstance(error, ResponseFormatError):
         return True
-    status = getattr(error, "status", None)
-    if isinstance(status, int):
-        return status >= 500 or status == 429
-    return True
+    status = error.status
+    return status is None or status >= 500 or status == 429
 
 
 @dataclass(frozen=True)
@@ -287,27 +285,21 @@ class LLMClient:
         The request goes through the same payload builder and decoder as the
         async call and never starts an event loop. The scenario's
         :class:`RetryPolicy` uses the blocking sleep; authentication errors are
-        raised and other 4xx responses are not retried, exactly like the async path.
+        raised and of the 4xx responses only 429 can be retried.
         """
         scene = self.scene(spec) if spec is not None else self
         provider = scene._sync_provider_or_raise()  # noqa: SLF001
         user = encode_json(payload)
         retry = scene._spec.retry if scene._spec and scene._spec.retry else RetryPolicy()  # noqa: SLF001
-        last: BaseException | None = None
-        for attempt in range(max(retry.attempts, 1)):
+        attempts = max(retry.attempts, 1)
+        for attempt in range(attempts):
             try:
                 return scene._complete_sync_once(provider, system, user)  # noqa: SLF001
-            except ResponseFormatError as exc:
-                last = exc
-            except LLMUnavailable as exc:
-                if isinstance(exc, LLMNotConfigured) or not retryable(exc):
+            except (LLMUnavailable, ResponseFormatError) as exc:
+                if attempt + 1 == attempts or not retryable(exc):
                     raise
-                last = exc
-            if attempt + 1 < max(retry.attempts, 1):
                 self._sleep(retry.delay(attempt))
-        if isinstance(last, ResponseFormatError):
-            raise last
-        raise LLMUnavailable(f"LLM request failed: {_describe(last)}") from None
+        raise AssertionError("LLM retry loop exhausted")
 
     def _complete_sync_once(self, provider: SyncWireProvider, system: str, user: str) -> Completion:
         result = provider.complete(system, user)
@@ -425,13 +417,6 @@ def _replace(diagnostics: WireDiagnostics, **changes: Any) -> WireDiagnostics:
 
 def _diag(provider: WireProvider | SyncWireProvider) -> WireDiagnostics:
     return WireDiagnostics(provider=provider.profile.provider, api_type=provider.profile.api_type)
-
-
-def _describe(error: BaseException | None) -> str:
-    if error is None:
-        return "UnknownError"
-    text = str(error)
-    return text.split(": ", 1)[-1] if text else type(error).__name__
 
 
 def _remaining(deadline: float) -> float:

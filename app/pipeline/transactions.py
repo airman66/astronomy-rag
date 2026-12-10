@@ -4,9 +4,10 @@ import fcntl
 import json
 import os
 import stat
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from uuid import uuid4
@@ -103,7 +104,7 @@ def _recover(root: Path) -> None:
     entries = object_list(document.get("entries"))
     if not isinstance(operation_id, str):
         raise ValueError(f"Invalid canonical commit intent: {pending}")
-    outstanding: list[tuple[Path, object, int]] = []
+    outstanding: list[Replacement] = []
     for entry in entries:
         replacement = object_mapping(entry)
         relative = replacement.get("path")
@@ -114,23 +115,41 @@ def _recover(root: Path) -> None:
         path = (root / relative).resolve()
         if root not in path.parents or path == pending:
             raise ValueError(f"Invalid canonical commit path: {relative}")
-        actual = _read(path)
-        new = replacement["new"]
-        old = replacement["old"]
-        if actual == new:
-            continue
-        if actual != old:
-            raise CommitConflict(
-                f"{operation_id}: {record_id} changed at {relative}; intent remains at {pending}"
-            )
-        outstanding.append((path, new, indent))
-    for path, data, indent in outstanding:
-        _write_json(path, data, indent)
+        item = Replacement(path, record_id, replacement["old"], replacement["new"], indent)
+        if _needs_write(item, pending, operation_id):
+            outstanding.append(item)
+    for item in outstanding:
+        _write_json(
+            item.path,
+            item.new,
+            item.indent,
+            replace_if=partial(_needs_write, item, pending, operation_id),
+        )
     pending.unlink()
     _sync_directory(root)
 
 
-def _write_json(path: Path, value: object, indent: int = 2) -> None:
+def _needs_write(item: Replacement, pending: Path, operation_id: str) -> bool:
+    relative = item.path.relative_to(pending.parent)
+    conflict = f"{operation_id}: {item.record_id} changed at {relative}; intent remains at {pending}"
+    try:
+        actual = _read(item.path)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise CommitConflict(conflict) from exc
+    if actual == item.new:
+        return False
+    if actual != item.old:
+        raise CommitConflict(conflict)
+    return True
+
+
+def _write_json(
+    path: Path,
+    value: object,
+    indent: int = 2,
+    *,
+    replace_if: Callable[[], bool] | None = None,
+) -> None:
     if not path.parent.exists():
         path.parent.mkdir(parents=True, exist_ok=True)
         _sync_directory(path.parent.parent)
@@ -155,8 +174,10 @@ def _write_json(path: Path, value: object, indent: int = 2) -> None:
             stream.flush()
             os.fsync(stream.fileno())
             stream.close()
-            temporary.replace(path)
-            _sync_directory(path.parent)
+            # Check this target again after staging, immediately before replacing it.
+            if replace_if is None or replace_if():
+                temporary.replace(path)
+                _sync_directory(path.parent)
         finally:
             temporary.unlink(missing_ok=True)
 

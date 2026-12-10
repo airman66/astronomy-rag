@@ -17,9 +17,12 @@ import httpx
 class LLMUnavailable(Exception):
     """A request failed after it was made; usage is what the provider reported."""
 
-    def __init__(self, message: str, *, usage: dict[str, Any] | None = None) -> None:
-        """Initialize the llmunavailable with its configured dependencies."""
+    def __init__(
+        self, message: str, *, usage: dict[str, Any] | None = None, status: int | None = None
+    ) -> None:
+        """Keep the upstream status and usage with the public error message."""
         super().__init__(message)
+        self.status = status
         self.usage: dict[str, Any] = usage or {}
         self.previous_usage: dict[str, Any] | None = None
         self.diagnostics: WireDiagnostics | None = None
@@ -36,8 +39,7 @@ class LLMNotConfigured(LLMUnavailable):
         usage: dict[str, Any] | None = None,
     ) -> None:
         """Initialize the llmnot configured with its configured dependencies."""
-        super().__init__(message, usage=usage)
-        self.status = status
+        super().__init__(message, usage=usage, status=status)
 
 
 def body_usage(response: httpx.Response) -> dict[str, Any]:
@@ -62,7 +64,7 @@ def raise_status(response: httpx.Response, *, usage: dict[str, Any] | None = Non
         raise LLMNotConfigured("На аккаунте провайдера LLM закончился баланс", status, usage=usage) from None
     if status in (401, 403):
         raise LLMNotConfigured("Провайдер LLM отклонил ключ API", status, usage=usage) from None
-    raise LLMUnavailable(f"LLM request failed: HTTP {status}", usage=usage) from None
+    raise LLMUnavailable(f"LLM request failed: HTTP {status}", usage=usage, status=status) from None
 
 
 @dataclass(frozen=True)

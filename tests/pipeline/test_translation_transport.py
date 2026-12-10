@@ -42,6 +42,35 @@ class TranslationTransportTests(unittest.TestCase):
         self.assertEqual(raised.exception.status, 401)
         self.assertNotIn("secret account detail", str(raised.exception))
 
+    def test_bad_request_preserves_status_and_is_not_retried(self):
+        def handler(request: httpx.Request) -> httpx.Response:
+            self.calls.append(request)
+            return httpx.Response(400, json={"error": "invalid options", "usage": {"prompt_tokens": 10}})
+
+        with patch.object(translate, "build_transport", return_value=self.patched_transport(handler)):
+            with self.assertRaises(LLMUnavailable) as raised:
+                translate.translate_batch([{"id": "a", "text": "Star", "context": "term:star"}], "key")
+
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(self.attempts, [])
+        self.assertEqual(raised.exception.status, 400)
+        self.assertEqual(raised.exception.usage, {"prompt_tokens": 10})
+        self.assertNotIn("invalid options", str(raised.exception))
+
+    def test_rate_limit_is_retried(self):
+        def handler(request: httpx.Request) -> httpx.Response:
+            self.calls.append(request)
+            if len(self.calls) == 1:
+                return httpx.Response(429)
+            return httpx.Response(200, json={"choices": [{"message": {"content": '{"u0": "Звезда"}'}}]})
+
+        with patch.object(translate, "build_transport", return_value=self.patched_transport(handler)):
+            result = translate.translate_batch([{"id": "a", "text": "Star", "context": "term:star"}], "key")
+
+        self.assertEqual(result, {"a": "Звезда"})
+        self.assertEqual(len(self.calls), 2)
+        self.assertEqual(self.attempts, [1.0])
+
     def test_server_error_retries_five_times(self):
         def handler(request: httpx.Request) -> httpx.Response:
             self.calls.append(request)
@@ -55,6 +84,7 @@ class TranslationTransportTests(unittest.TestCase):
 
         self.assertEqual(len(self.calls), 5)
         self.assertEqual(self.attempts, [1.0, 2.0, 4.0, 8.0])
+        self.assertEqual(raised.exception.status, 500)
         self.assertEqual(str(raised.exception), "LLM request failed: HTTP 500")
         self.assertNotIn("provider secret", str(raised.exception))
 

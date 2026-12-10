@@ -79,6 +79,20 @@ def as_texts(value: object) -> list[str]:
     return [item for item in cast(list[object], value) if isinstance(item, str)]
 
 
+def as_ints(value: object) -> list[int]:
+    """Preserve the integer identifiers in a source array."""
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise TypeError(f"expected a JSON array, got {type(value).__name__}")
+    result: list[int] = []
+    for item in cast(list[object], value):
+        if type(item) is not int:
+            raise TypeError(f"expected an integer identifier, got {type(item).__name__}")
+        result.append(item)
+    return result
+
+
 def opt_text(value: object) -> str | None:
     """Return ``value`` as text or ``None`` when it is absent or not textual."""
     if isinstance(value, str):
@@ -146,11 +160,11 @@ def normalize_media(item: JsonObject, kind: str) -> JsonObject:
         "caption_ru": "",
         "alt_en": as_text(caption.get("alt_text")),
         "alt_ru": "",
-        "credit": item.get("credit") if kind == "media" else item.get("credit_text"),
+        "credit": caption.get("credit") if kind == "media" else item.get("credit_text"),
         "credit_url": item.get("credit_url"),
         "license": item.get("license"),
         "license_url": item.get("license_url"),
-        "term_numbers": objects(item.get("glossary_terms")),
+        "term_numbers": as_ints(item.get("glossary_terms")),
         "source_language": opt_text(item.get("language_code")) or "en",
         "review": {"status": "draft", "reviewer": None},
     }
@@ -473,9 +487,9 @@ def merge_term(number: int, sources: TermSources, prior: JsonObject, *, refresh:
         "metadata": {
             "approval_level": term.get("term_approval_level"),
             "categories": categories,
-            "category_ids": as_texts(term.get("category_ids")),
+            "category_ids": as_ints(term.get("category_ids")),
             "categories_ru": as_texts(old_metadata.get("categories_ru")) if same_categories else [],
-            "related_term_numbers": as_texts(term.get("linked_terms")),
+            "related_term_numbers": as_ints(term.get("linked_terms")),
             "redirect_term_number": term.get("override_term_number"),
             "credit": "IAU OAE",
             "license": "CC BY 4.0",

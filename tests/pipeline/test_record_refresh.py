@@ -1,4 +1,7 @@
 import json
+import shutil
+from pathlib import Path
+from unittest.mock import patch
 
 from app.pipeline import importer
 from tests.pipeline.fixtures import ImporterCase
@@ -6,6 +9,44 @@ from tests.support.catalog import make_term, write_term
 
 
 class RecordRefreshTests(ImporterCase):
+    def reimport_snapshot(self, number: int) -> tuple[dict, dict]:
+        data = Path(__file__).resolve().parents[2] / "data"
+        relative_files = (
+            f"raw/terms/{number}.json",
+            f"raw/pages/{number}.html",
+            f"raw/multimedia/{number}.json",
+            f"raw/diagrams/{number}.json",
+            f"processed/terms/{number}.json",
+        )
+        for relative in relative_files:
+            destination = self.root / relative
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(data / relative, destination)
+        path = self.root / relative_files[-1]
+        previous = json.loads(path.read_bytes())
+        with patch.object(importer, "fetch", side_effect=AssertionError("use the saved snapshots")):
+            self.assertEqual(importer.import_term(number), (number, "imported"))
+        return previous, json.loads(path.read_bytes())
+
+    def test_reimport_keeps_numeric_term_metadata(self):
+        previous, current = self.reimport_snapshot(115)
+        for key in ("category_ids", "related_term_numbers"):
+            with self.subTest(key=key):
+                expected = previous["metadata"][key]
+                self.assertTrue(expected)
+                self.assertEqual(current["metadata"][key], expected)
+
+    def test_reimport_keeps_media_and_diagram_term_numbers_and_credits(self):
+        previous, current = self.reimport_snapshot(1)
+        self.assertEqual(
+            [item["kind"] for item in previous["media"]],
+            ["media", "diagram"],
+        )
+        self.assertEqual(
+            [(item["id"], item["term_numbers"], item["credit"]) for item in current["media"]],
+            [(item["id"], item["term_numbers"], item["credit"]) for item in previous["media"]],
+        )
+
     def test_removed_section_and_media_reset_review_without_losing_translation(self):
         raw_term = self.root / "raw/terms/1.json"
         raw_page = self.root / "raw/pages/1.html"
