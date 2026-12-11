@@ -1,10 +1,12 @@
+"""Public hybrid search over the current catalogue and index."""
+
 from typing import Literal
 
 from fastapi import APIRouter, Query
 from fastapi.responses import JSONResponse
 
 from app.api.errors import error
-from app.api.responses import LIMITS, RETRY_HEADER
+from app.api.responses import RATE_LIMITED
 from app.api.schemas.common import ErrorResponse
 from app.api.schemas.search import SearchResponse
 from app.catalog.bge import SemanticUnavailable
@@ -14,10 +16,17 @@ router = APIRouter()
 SEARCH_POOL = 200
 
 
-@router.get("/search", response_model=SearchResponse, responses={**LIMITS, 503: {
-    "model": ErrorResponse, "description": "Семантический поиск или ограничитель временно недоступен",
-    "headers": RETRY_HEADER,
-}})
+@router.get(
+    "/search",
+    response_model=SearchResponse,
+    responses={
+        **RATE_LIMITED,
+        503: {
+            "model": ErrorResponse,
+            "description": "Семантический поиск временно недоступен",
+        },
+    },
+)
 def search(
     q: str = Query(min_length=1, max_length=200),
     locale: Literal["ru", "en"] = "ru",

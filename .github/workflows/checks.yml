@@ -23,10 +23,15 @@ jobs:
           python -m venv .venv
           .venv/bin/python -m pip install -r requirements-dev.txt
           .venv/bin/python -m pip check
+      - name: Check types, lint, docstrings, formatting and boundaries
+        run: |
+          .venv/bin/basedpyright
+          .venv/bin/ruff check app scripts experiments tests
+          .venv/bin/ruff format --check app scripts experiments tests
+          .venv/bin/python -m scripts.check_imports
       - name: Test code and data
         run: |
           .venv/bin/python -m unittest discover -s tests -v
-          .venv/bin/basedpyright
           .venv/bin/python -m app.audit
           .venv/bin/python -m scripts.illustrations verify --complete
           .venv/bin/python -m scripts.evaluate --retrieval-only --check --require-search-mode lexical --output /tmp/rag-retrieval.json
@@ -40,7 +45,12 @@ jobs:
         run: docker compose exec -T glossary-rag python -m scripts.smoke_redis
       - name: Check HTTP endpoints, WebP, and Redis rate limiting
         run: |
-          docker compose run -d --no-deps --name astronomy-rag-smoke-peer -p 127.0.0.1:8002:8000 -e DATA_RELEASE=/app/data/releases/current glossary-rag
+          docker compose run -d --no-deps --name astronomy-rag-smoke-provider glossary-rag python -m scripts.smoke_provider
+          docker compose run -d --no-deps --name astronomy-rag-smoke-peer -p 127.0.0.1:8002:8000 \
+            -e DATA_RELEASE=/app/data/releases/current -e ASSISTANT_PROVIDER=custom \
+            -e CUSTOM_API_TYPE=openai_chat -e CUSTOM_AUTH_TYPE=none -e CUSTOM_MODEL=smoke-model \
+            -e CUSTOM_ENDPOINT=http://astronomy-rag-smoke-provider:8080/v1/chat/completions \
+            -e ASSISTANT_DEADLINE=1 -e SESSION_SECRET=ci-smoke-only glossary-rag
           # The peer verifies the published SQLite, FAISS and media before serving.
           peer_start=$SECONDS
           peer_ready=false
@@ -66,22 +76,39 @@ jobs:
             exit 1
           fi
           echo "Smoke peer ready after $((SECONDS - peer_start)) seconds"
-          .venv/bin/python -m scripts.smoke_http http://127.0.0.1:8001 --peer http://127.0.0.1:8002
-      - name: Check readiness without BGE
+          .venv/bin/python -m scripts.smoke_http http://127.0.0.1:8001 --peer http://127.0.0.1:8002 --session-secret ci-smoke-only
+          docker compose exec -T glossary-rag python -m scripts.smoke_redis
+      - name: Check BGE outage and recovery
         run: |
+          check_readiness() {
+            local expected=$1 attempts=$2
+            for ((i=0; i<attempts; i++)); do
+              if [ "$(curl -s --max-time 2 -o /tmp/primary-ready.json -w '%{http_code}' http://127.0.0.1:8001/ready)" = "$expected" ] &&
+                 [ "$(curl -s --max-time 2 -o /tmp/peer-ready.json -w '%{http_code}' http://127.0.0.1:8002/ready)" = "$expected" ]; then
+                return 0
+              fi
+              sleep 2
+            done
+            cat /tmp/primary-ready.json /tmp/peer-ready.json
+            return 1
+          }
           docker compose stop bge
-          for attempt in {1..20}; do
-            if [ "$(curl -s -o /tmp/not-ready.json -w '%{http_code}' http://127.0.0.1:8001/ready)" = 503 ]; then
-              curl -fsS http://127.0.0.1:8001/health
-              exit 0
-            fi
-            sleep 1
+          check_readiness 503 30
+          curl -fsS http://127.0.0.1:8001/health
+          for port in 8001 8002; do
+            test "$(curl -s -o /tmp/search-unavailable.json -w '%{http_code}' "http://127.0.0.1:${port}/api/v1/search?q=star")" = 503
+            jq -e '.code == "search_unavailable"' /tmp/search-unavailable.json
           done
-          exit 1
+          docker compose start bge
+          check_readiness 200 120
+          for port in 8001 8002; do
+            curl -fsS "http://127.0.0.1:${port}/api/v1/search?q=star&locale=en" | jq -e '.mode == "hybrid"'
+          done
       - name: Docker logs
         if: failure()
         run: |
           docker compose logs --tail 100
+          docker logs --tail 100 astronomy-rag-smoke-provider || true
           if docker container inspect astronomy-rag-smoke-peer >/dev/null 2>&1; then
             echo "=== Smoke peer logs ==="
             docker logs --tail 150 astronomy-rag-smoke-peer || true
@@ -93,5 +120,8 @@ jobs:
         run: |
           if docker container inspect astronomy-rag-smoke-peer >/dev/null 2>&1; then
             docker rm -f astronomy-rag-smoke-peer
+          fi
+          if docker container inspect astronomy-rag-smoke-provider >/dev/null 2>&1; then
+            docker rm -f astronomy-rag-smoke-provider
           fi
           docker compose down -v

@@ -7,14 +7,17 @@ import json
 import re
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
 from pathlib import Path
+from typing import Any
 from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup, Tag
 
+from app.corpus.workspace import file_lock
 from app.infra.config import data_directory
 from app.infra.files import write_json
-from app.pipeline.importer import current_snapshot, digest, raw_bytes, save_snapshot
+from app.pipeline.media_assets import inherit_assets
 from app.pipeline.records import BASE, merge_media, merge_sections, now
 from app.pipeline.review_media import (
     INLINE_IMAGE,
@@ -24,6 +27,8 @@ from app.pipeline.review_media import (
     review_media,
 )
 from app.pipeline.review_pdf import extract_pages, page_links
+from app.pipeline.snapshots import Snapshot, digest, fetch, save_snapshot, source_bytes
+from app.pipeline.transactions import Replacement, canonical_commit
 
 CATALOG = f"{BASE}/oae-reviews/"
 TOPIC_PATH = re.compile(r"^/oae-reviews/([a-z0-9-]+)/?$")
@@ -31,25 +36,32 @@ TERM_PATH = re.compile(r"^/resources/glossary/term/(\d+)/?$")
 DOCUMENT_PATH = re.compile(r"^/resources/document/([A-Za-z0-9]+)/?$")
 PDF_PATH = re.compile(r"^/media/documents/([A-Za-z0-9_.-]+\.pdf)$")
 HEADING = ("h2", "h3", "h4", "h5")
-DRAFT = {"status": "draft", "reviewer": None, "notes": None}
+DRAFT: dict[str, str | None] = {"status": "draft", "reviewer": None, "notes": None}
+Link = dict[str, Any]
+LinkText = dict[str, str]
+Section = dict[str, Any]
+MediaRow = dict[str, Any]
+ReviewRecord = dict[str, Any]
 
 
 def soup(content: bytes) -> BeautifulSoup:
+    """Return the soup for the current reviews operation."""
     return BeautifulSoup(content, "html.parser")
 
 
 def clean(text: str) -> str:
+    """Return the clean for the current reviews operation."""
     return " ".join(text.split())
 
 
 def direct_text(tag: Tag) -> str:
-    return clean(
-        " ".join(str(node) for node in tag.find_all(string=True, recursive=False))
-    )
+    """Return the direct text for the current reviews operation."""
+    return clean(" ".join(str(node) for node in tag.find_all(string=True, recursive=False)))
 
 
-def links(root: Tag, url: str) -> list[dict]:
-    result = {}
+def links(root: Tag, url: str) -> list[LinkText]:
+    """Return unique external links of ``root`` with absolute URLs and labels."""
+    result: dict[str, LinkText] = {}
     for anchor in root.select("a[href]"):
         href = str(anchor["href"])
         if not href or href.startswith(("#", "javascript:")):
@@ -65,9 +77,8 @@ def links(root: Tag, url: str) -> list[dict]:
     return list(result.values())
 
 
-def section(
-    identifier: str, kind: str, heading: str, body: str, refs: list[dict]
-) -> dict:
+def section(identifier: str, kind: str, heading: str, body: str, refs: list[Link]) -> Section:
+    """Return the section for the current reviews operation."""
     return {
         "id": identifier,
         "type": kind,
@@ -82,17 +93,14 @@ def section(
 
 def html_sections(
     page: BeautifulSoup, url: str, inline_images: dict[str, list[Tag]] | None = None
-) -> list[dict]:
-    result = []
+) -> list[Section]:
+    """Split review-topic HTML into ordered sections with links and inline images."""
+    result: list[Section] = []
     for area in page.select(".container[id]"):
         area_id = str(area["id"])
         if area_id == "other":
             break
-        headings = [
-            h
-            for h in area.find_all(HEADING)
-            if h.find_parent(class_="container", id=True) is area
-        ]
+        headings = [h for h in area.find_all(HEADING) if h.find_parent(class_="container", id=True) is area]
         if not headings:
             continue
         # Older topic pages omit closing h4 tags. Rebuild each heading's content
@@ -123,9 +131,7 @@ def html_sections(
                     for line_break in group.find_all("br"):
                         line_break.replace_with("\n")
                     visible_lines = group.get_text(" ", strip=False).splitlines()
-                    display.extend(
-                        clean(line).replace("\u200b", "") for line in visible_lines
-                    )
+                    display.extend(clean(line).replace("\u200b", "") for line in visible_lines)
             refs = links(fragment, url)
             if not display and not refs and not fragment.find("img"):
                 continue
@@ -159,26 +165,27 @@ def html_sections(
 def record(
     slug: str,
     title: str,
-    source: dict,
-    metadata: dict,
-    sections: list[dict],
-    media: list[dict],
-    previous: dict,
-) -> dict:
+    source: dict[str, Any],
+    metadata: dict[str, Any],
+    sections: list[dict[str, Any]],
+    media: list[dict[str, Any]],
+    previous: ReviewRecord,
+) -> ReviewRecord:
+    """Assemble a review record, carrying prior translations and review state."""
     old_source = previous.get("source", {})
     old_locales = previous.get("locales", {})
     old_en, old_ru = old_locales.get("en", {}), old_locales.get("ru", {})
-    stale = dict(old_source.get("stale_translations", {}))
+    stale: dict[str, list[dict[str, str | None]]] = dict(old_source.get("stale_translations", {}))
 
     def keep(path: str, en: str | None, ru: str | None) -> None:
         if ru:
             old = {"en": en, "ru": ru}
-            history = stale.setdefault(path, [])
+            history: list[dict[str, str | None]] = stale.setdefault(path, [])
             if old not in history:
                 history.append(old)
 
     changed = merge_sections(sections, previous, keep)
-    old_media = {item["id"]: item for item in previous.get("media", [])}
+    old_media: dict[str, MediaRow] = {item["id"]: item for item in previous.get("media", [])}
     for item in media:
         original = old_media.get(item["id"], {})
         if (
@@ -193,15 +200,15 @@ def record(
     if not title_ru and old_ru.get("title"):
         keep("/locales/ru/title", old_en.get("title"), old_ru["title"])
         changed = True
-    locales = {
-        "en": {"title": title, "blocks": {}},
-        "ru": {"title": title_ru, "blocks": {}},
+    blocks_en: dict[str, dict[str, str]] = {}
+    blocks_ru: dict[str, dict[str, str]] = {}
+    locales: dict[str, Any] = {
+        "en": {"title": title, "blocks": blocks_en},
+        "ru": {"title": title_ru, "blocks": blocks_ru},
     }
     for item in sections:
-        for lang, suffix in (("en", ""), ("ru", "_ru")):
-            locales[lang]["blocks"][item["id"]] = {
-                field: item[field + suffix] for field in ("heading", "body")
-            }
+        for blocks, suffix in ((blocks_en, ""), (blocks_ru, "_ru")):
+            blocks[item["id"]] = {field: item[field + suffix] for field in ("heading", "body")}
     for lang, old_locale in (("en", old_en), ("ru", old_ru)):
         if "aliases" in old_locale:
             locales[lang]["aliases"] = old_locale["aliases"]
@@ -227,7 +234,8 @@ def record(
 
 
 def pdf_body(text: str) -> str:
-    paragraphs = []
+    """Rebuild paragraph structure of extracted PDF text, keeping aligned blocks."""
+    paragraphs: list[str] = []
     for block in re.split(r"\n\s*\n", text.strip()):
         # Keep lists and lines aligned as tables; unwrap the typographic line
         # breaks of prose without joining words separated by real hyphens.
@@ -238,46 +246,90 @@ def pdf_body(text: str) -> str:
     return "\n\n".join(paragraphs)
 
 
-def provenance(url: str, content: bytes, kind: str) -> dict:
+def provenance(url: str, content: bytes, kind: str) -> ReviewRecord:
+    """Return the provenance for the current reviews operation."""
     return {"type": kind, "url": url, "imported_at": now(), "sha256": digest(content)}
+
+
+def _document_metadata(
+    source: ReviewRecord, sections: list[Section], previous: ReviewRecord
+) -> list[MediaRow]:
+    if not previous or previous["source"].get("sha256") != source["sha256"]:
+        return []
+    for key in ("authors", "license", "license_url"):
+        if key in previous["source"]:
+            source.setdefault(key, previous["source"][key])
+    previous_sections: dict[str, Section] = {item["id"]: item for item in previous["sections"]}
+    for item in sections:
+        prior = previous_sections.get(item["id"], {})
+        item["media_ids"] = prior.get("media_ids", [])
+        links_by_url: dict[str, Link] = {link["url"]: link for link in prior.get("links", [])}
+        for link in item["links"]:
+            links_by_url.setdefault(link["url"], link)
+        item["links"] = list(links_by_url.values())
+        if item["body"] == prior.get("extracted_body"):
+            item["extracted_body"] = item["body"]
+            item["body"] = prior["body"]
+    text_ids = {item["id"] for item in sections}
+    sections.extend(
+        item
+        for item in previous["sections"]
+        if item["id"] not in text_ids and item["type"] == "media_collection"
+    )
+    sections.sort(key=lambda item: int(item["id"].removeprefix("page-")))
+    return previous.get("media", [])
 
 
 def write_record(
     destination: Path,
     slug: str,
     title: str,
-    source: dict,
-    metadata: dict,
-    sections: list[dict],
-    media: list[dict],
+    source: dict[str, Any],
+    metadata: dict[str, Any],
+    sections: list[Section],
+    media: list[MediaRow],
+    *,
+    preserve_media: bool = False,
 ) -> None:
+    """Merge a prepared source with the latest article and publish it under the corpus lock."""
+    data = destination.parent.parent
     path = destination / f"{slug}.json"
-    previous = json.loads(path.read_bytes()) if path.exists() else {}
-    write_json(path, record(slug, title, source, metadata, sections, media, previous))
+    with canonical_commit(data) as transaction:
+        transaction.require_available([path])
+        before: ReviewRecord | None = json.loads(path.read_bytes()) if path.exists() else None
+        previous = deepcopy(before) or {}
+        if source.get("type") == "oae_review_document":
+            media = _document_metadata(source, sections, previous)
+        elif preserve_media and previous:
+            media = previous.get("media", [])
+            attached = {item["id"]: item["media_ids"] for item in previous["sections"]}
+            for item in sections:
+                item["media_ids"] = attached.get(item["id"], [])
+        inherit_assets(data, media, from_glossary=True)
+        result = record(slug, title, source, metadata, sections, media, previous)
+        if result != before:
+            transaction.write([Replacement(path, result["id"], before, result)])
 
 
-def capture(
-    path: Path, url: str, mirror: Path | None, mirror_name: str | None = None
-) -> bytes:
+def capture(path: Path, url: str, mirror: Path | None, mirror_name: str | None = None) -> Snapshot:
+    """Keep the original path tied to the exact returned bytes."""
     if mirror:
         content = (mirror / (mirror_name or path.name)).read_bytes()
-        save_snapshot(path, content)
-        return content
-    return raw_bytes(path, url)
+        return Snapshot(save_snapshot(path, content), content)
+    return source_bytes(path, lambda: fetch(url, binary=True))
 
 
 def discover_documents(
     page: BeautifulSoup, url: str, mirror: Path | None, snapshots: Path
-) -> dict:
-    found = {}
+) -> dict[str, ReviewRecord]:
+    """Discover linked documents and collect their license and author metadata."""
+    found: dict[str, ReviewRecord] = {}
     for item in links(page, url):
         path = urlsplit(item["url"]).path
         document = DOCUMENT_PATH.fullmatch(path)
         if document:
-            data = capture(
-                snapshots / f"{document[1]}.html", item["url"], mirror, document[1]
-            )
-            details = soup(data)
+            data = capture(snapshots / f"{document[1]}.html", item["url"], mirror, document[1])
+            details = soup(data.content)
             heading = details.find("h2")
             if not heading or not heading.parent:
                 raise ValueError(f"Cannot find document heading: {item['url']}")
@@ -297,15 +349,13 @@ def discover_documents(
                 else {}
             )
             authors = heading.parent.find("b", string=re.compile(r"^Authors?:$"))
-            author_names = []
+            author_names: list[str] = []
             if authors:
                 for sibling in authors.next_siblings:
                     if isinstance(sibling, Tag) and sibling.name == "br":
                         break
                     author_names.append(
-                        sibling.get_text(" ", strip=True)
-                        if isinstance(sibling, Tag)
-                        else str(sibling)
+                        sibling.get_text(" ", strip=True) if isinstance(sibling, Tag) else str(sibling)
                     )
             credit = {"authors": clean("".join(author_names))} if author_names else {}
             found[pdf] = {
@@ -320,10 +370,9 @@ def discover_documents(
 
 
 def main() -> None:
+    """Parse options and run the reviews command."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "mirror", type=Path, nargs="?", help="use pre-downloaded source snapshots"
-    )
+    parser.add_argument("mirror", type=Path, nargs="?", help="use pre-downloaded source snapshots")
     scope = parser.add_mutually_exclusive_group()
     scope.add_argument("--topics-only", action="store_true")
     scope.add_argument("--documents-only", action="store_true")
@@ -334,29 +383,32 @@ def main() -> None:
     )
     args = parser.parse_args()
     data = data_directory()
+    with file_lock(data / ".import-locks" / "oae-reviews.lock"):
+        _import_reviews(data, args)
+
+
+def _import_reviews(data: Path, args: argparse.Namespace) -> None:
     snapshots = data / "raw" / "reviews"
     destination = data / "processed" / "articles"
     catalog = capture(snapshots / "index.html", CATALOG, args.mirror)
-    catalog_page = soup(catalog)
+    catalog_page = soup(catalog.content)
     topic_links = {
         match[1]: a
         for a in catalog_page.select("h3 a[href]")
         if (match := TOPIC_PATH.fullmatch(str(a["href"])))
     }
-    topics = {
-        topic: clean(link.get_text(" ", strip=True))
-        for topic, link in topic_links.items()
-    }
+    topics = {topic: clean(link.get_text(" ", strip=True)) for topic, link in topic_links.items()}
     if not topics:
         raise SystemExit("No review topics found in catalog")
 
-    documents: dict[str, dict] = {}
+    documents: dict[str, ReviewRecord] = {}
     document_topics: dict[str, list[str]] = defaultdict(list)
-    glossary = glossary_media(data) if args.media else {}
+    with canonical_commit(data):
+        glossary = glossary_media(data) if args.media else {}
     for topic, title in topics.items():
         slug = f"oae-review-{topic}"
         url = CATALOG + topic
-        content = capture(snapshots / f"{topic}.html", url, args.mirror)
+        content = capture(snapshots / f"{topic}.html", url, args.mirror).content
         page = soup(content)
         docs = discover_documents(page, url, args.mirror, snapshots)
         for pdf_url, details in docs.items():
@@ -379,38 +431,24 @@ def main() -> None:
             raise ValueError(f"Could not extract About section for {url}")
         metadata = {
             "term_numbers": term_numbers,
-            "document_ids": [
-                f"article:oae-document-{Path(urlsplit(pdf).path).stem.lower()}"
-                for pdf in docs
-            ],
+            "document_ids": [f"article:oae-document-{Path(urlsplit(pdf).path).stem.lower()}" for pdf in docs],
         }
         media = []
         if args.media:
             with ThreadPoolExecutor(max_workers=8) as pool:
                 media = review_media(data, sections, pool, glossary)
-                by_source = {
-                    str(image["src"]): image
-                    for images in inline_images.values()
-                    for image in images
+                by_source: dict[str, Tag] = {
+                    str(image["src"]): image for images in inline_images.values() for image in images
                 }
-                mirrors = dict(
-                    zip(
-                        by_source,
-                        pool.map(
-                            lambda image: inline_media(data, image, url),
-                            by_source.values(),
-                        ),
-                    )
-                )
+
+                def mirror(image: Tag) -> MediaRow:
+                    return inline_media(data, image, url)
+
+                mirrors: dict[str, MediaRow] = dict(zip(by_source, pool.map(mirror, by_source.values())))
             media.extend(mirrors.values())
             for item in sections:
-                media_ids = (
-                    mirrors[str(image["src"])]["id"]
-                    for image in inline_images.get(item["id"], [])
-                )
-                item["media_ids"] = list(
-                    dict.fromkeys([*item["media_ids"], *media_ids])
-                )
+                media_ids = (mirrors[str(image["src"])]["id"] for image in inline_images.get(item["id"], []))
+                item["media_ids"] = list(dict.fromkeys([*item["media_ids"], *media_ids]))
             card = topic_links[topic].find_parent(class_="row")
             image = card.find("img") if card else None
             if image and image.get("src"):
@@ -418,12 +456,6 @@ def main() -> None:
                 media.insert(0, cover)
                 sections[0]["media_ids"].insert(0, cover["id"])
             print(f"topic={topic} media={len(media)}", flush=True)
-        elif (destination / f"{slug}.json").exists():
-            saved = json.loads((destination / f"{slug}.json").read_bytes())
-            media = saved.get("media", [])
-            attached = {item["id"]: item["media_ids"] for item in saved["sections"]}
-            for item in sections:
-                item["media_ids"] = attached.get(item["id"], [])
         write_record(
             destination,
             slug,
@@ -432,19 +464,20 @@ def main() -> None:
             metadata,
             sections,
             media,
+            preserve_media=not args.media,
         )
 
     if not args.topics_only:
         for filename, details in documents.items():
             pdf_url = details["pdf_url"]
             pdf = snapshots / filename
-            content = capture(pdf, pdf_url, args.mirror)
-            extracted = current_snapshot(pdf).with_suffix(".pages.json")
+            snapshot = capture(pdf, pdf_url, args.mirror)
+            extracted = snapshot.path.with_suffix(".pages.json")
             ready = args.mirror / f"{filename}.pages.json" if args.mirror else extracted
             if ready.exists():
-                pages = json.loads(ready.read_bytes())
+                pages: list[dict[str, str]] = json.loads(ready.read_bytes())
             else:
-                pages = extract_pages(current_snapshot(pdf))
+                pages = extract_pages(snapshot.path)
             if not extracted.exists():
                 write_json(extracted, pages)
             slug = f"oae-document-{Path(filename).stem.lower()}"
@@ -454,20 +487,16 @@ def main() -> None:
                 topic = topic_ids[0].removeprefix("article:oae-review-")
                 title = f"{topics[topic]}: Mini-Review"
             source = {
-                **provenance(
-                    details.get("record_url", pdf_url), content, "oae_review_document"
-                ),
+                **provenance(details.get("record_url", pdf_url), snapshot.content, "oae_review_document"),
                 **details,
-                "pdf_path": current_snapshot(pdf).relative_to(data).as_posix(),
+                "pdf_path": snapshot.path.relative_to(data).as_posix(),
             }
             metadata = {
                 "topic_ids": topic_ids,
                 "page_count": len(pages),
-                "ocr_pages": [
-                    n for n, p in enumerate(pages, 1) if p["method"] == "ocr"
-                ],
+                "ocr_pages": [n for n, p in enumerate(pages, 1) if p["method"] == "ocr"],
             }
-            refs = page_links(current_snapshot(pdf))
+            refs = page_links(snapshot.path)
             sections = [
                 section(f"page-{n}", "article_body", f"Page {n}", body, refs.get(n, []))
                 for n, p in enumerate(pages, 1)
@@ -475,35 +504,7 @@ def main() -> None:
             ]
             if not sections:
                 raise ValueError(f"No extractable text in {filename}")
-            prior_path = destination / f"{slug}.json"
-            prior = json.loads(prior_path.read_bytes()) if prior_path.exists() else {}
-            media = []
-            if prior.get("source", {}).get("sha256") == source["sha256"]:
-                for key in ("authors", "license", "license_url"):
-                    if key not in source and key in prior["source"]:
-                        source[key] = prior["source"][key]
-                media = prior.get("media", [])
-                previous_sections = {item["id"]: item for item in prior["sections"]}
-                for item in sections:
-                    previous = previous_sections.get(item["id"], {})
-                    item["media_ids"] = previous.get("media_ids", [])
-                    links_by_url = {
-                        link["url"]: link for link in previous.get("links", [])
-                    }
-                    for link in item["links"]:
-                        links_by_url.setdefault(link["url"], link)
-                    item["links"] = list(links_by_url.values())
-                    if item["body"] == previous.get("extracted_body"):
-                        item["extracted_body"] = item["body"]
-                        item["body"] = previous["body"]
-                text_ids = {item["id"] for item in sections}
-                sections.extend(
-                    item
-                    for item in prior["sections"]
-                    if item["id"] not in text_ids and item["type"] == "media_collection"
-                )
-                sections.sort(key=lambda item: int(item["id"].removeprefix("page-")))
-            write_record(destination, slug, title, source, metadata, sections, media)
+            write_record(destination, slug, title, source, metadata, sections, [])
     print(f"topics={len(topics)} documents={len(documents)}")
 
 

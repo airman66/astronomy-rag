@@ -1,44 +1,34 @@
 """Canonical inputs, review checkpoints, and report paths."""
 
+import fcntl
 import hashlib
 import json
 import os
-import threading
 from collections.abc import Iterator
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 from app.infra.config import ROOT, data_directory
 from app.infra.files import existing_path
 from app.infra.files import write_json as write_json_atomic
+from app.infra.json_types import object_mapping
 from app.pipeline.translation_fields import fields
+from scripts.translation_review.settings import AuditSettings
 
+# Historical entry points keep their original defaults.
 DATA = data_directory(ROOT / "data")
 TERMS = DATA / "processed/terms"
-ARTICLES = DATA / "processed/articles"
-REVIEW_CORPUS = os.getenv("AUDIT_CORPUS") == "reviews"
-OUT = DATA / ("eval/review_translation_audit" if REVIEW_CORPUS else "eval/translation_audit")
-UNITS = OUT / "units.json"
-REVIEW = OUT / "review.jsonl"
-VERIFY = OUT / "verify.jsonl"
-APPLIED = OUT / "applied.json"
-REPORT = OUT / "report.json"
-SUMMARY = OUT / "summary.md"
-EDITORIAL = OUT / "editorial_sync.json"
-MANUAL_TERMS = OUT / "manual_terms.json"
-MANUAL_MEDIA = DATA / "eval/review_translation_audit/manual_media.json"
-MANUAL_PAGES = DATA / "eval/review_translation_audit/manual_pages.json"
-REVIEW_MODEL = os.getenv("AUDIT_REVIEW_MODEL", "deepseek-v4-pro")
-VERIFY_MODEL = os.getenv("AUDIT_VERIFY_MODEL", "deepseek-flash")
+
 REVIEW_PROMPT_VERSION = "audit-review-2026-11-14.1"
 # Preserve the Codex review version used when DeepSeek ran out of credit.
 CODEX_REVIEW_VERSION = "audit-review-codex-2026-11-14.1"
 REVIEW_VERSIONS = {REVIEW_PROMPT_VERSION, CODEX_REVIEW_VERSION}
-VERIFY_PROMPT_VERSION = "audit-verify-2026-11-14.1"
+VERIFY_PROMPT_VERSION = "audit-verify-2026-12-09.1"
+LEGACY_VERIFY_PROMPT_VERSION = "audit-verify-2026-11-14.1"
 # Preserve the Codex verification version used when DeepSeek was unavailable.
 CODEX_VERIFY_VERSION = "audit-verify-codex-2026-11-14.1"
-VERIFY_VERSIONS = {VERIFY_PROMPT_VERSION, CODEX_VERIFY_VERSION}
+VERIFY_VERSIONS = {VERIFY_PROMPT_VERSION, LEGACY_VERIFY_PROMPT_VERSION, CODEX_VERIFY_VERSION}
 ISSUE_TYPES = {
     "calque",
     "grammar",
@@ -56,50 +46,58 @@ ISSUE_TYPES = {
     "other",
 }
 VERDICTS = {"ok", "fix", "source_error", "uncertain"}
-LOCK = threading.Lock()
 NL = "\n"
 
 
 def legacy_translation_path(data: Path, filename: str) -> Path:
+    """Return the legacy translation path for the current common operation."""
     return data / "eval" / "translation_legacy" / filename
 
 
 def legacy_translation_input(data: Path, filename: str) -> Path:
+    """Return the legacy translation input for the current common operation."""
     return existing_path(legacy_translation_path(data, filename), data / "eval" / filename)
 
 
 def now() -> str:
+    """Return the current UTC timestamp for an audit record."""
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
 def digest(source: str, translated: str) -> str:
+    """Hash the English source and current translation as a review unit ID."""
     return hashlib.sha256((source + "\0" + translated).encode()).hexdigest()
 
 
-def load_terms() -> dict[str, dict[str, Any]]:
-    records = {}
-    for path in sorted(TERMS.glob("*.json"), key=lambda p: int(p.stem)):
-        record = json.loads(path.read_text(encoding="utf-8"))
+def load_terms(settings: AuditSettings) -> dict[str, dict[str, Any]]:
+    """Load the terms."""
+    records: dict[str, dict[str, Any]] = {}
+    for path in sorted(settings.terms.glob("*.json"), key=lambda p: int(p.stem)):
+        record: dict[str, Any] = object_mapping(json.loads(path.read_text(encoding="utf-8")))
         records[record["id"]] = record
     return records
 
 
-def load_records() -> dict[str, dict[str, Any]]:
-    if not REVIEW_CORPUS:
-        return load_terms()
-    records = {}
-    for path in sorted(ARTICLES.glob("oae-*.json")):
-        record = json.loads(path.read_text(encoding="utf-8"))
+def load_records(settings: AuditSettings) -> dict[str, dict[str, Any]]:
+    """Load the records."""
+    if not settings.review_corpus:
+        return load_terms(settings)
+    records: dict[str, dict[str, Any]] = {}
+    for path in sorted(settings.articles.glob("oae-*.json")):
+        record: dict[str, Any] = object_mapping(json.loads(path.read_text(encoding="utf-8")))
         records[record["id"]] = record
     return records
 
 
 def manual_definition_edits(
     records: dict[str, dict[str, Any]],
+    settings: AuditSettings,
 ) -> Iterator[tuple[str, str, str, dict[str, Any]]]:
-    if not MANUAL_TERMS.exists():
+    """Return the manual definition edits for the current common operation."""
+    ledger_path = settings.journal("manual_terms.json")
+    if not ledger_path.exists():
         return
-    ledger = json.loads(MANUAL_TERMS.read_text(encoding="utf-8"))["records"]
+    ledger = json.loads(ledger_path.read_text(encoding="utf-8"))["records"]
     for record_id, evidence in ledger.items():
         definition = evidence.get("definition", {})
         record = records.get(record_id)
@@ -116,10 +114,13 @@ def manual_definition_edits(
 
 def manual_media_edits(
     records: dict[str, dict[str, Any]],
+    settings: AuditSettings,
 ) -> Iterator[tuple[str, str, str]]:
-    if not MANUAL_MEDIA.exists():
+    """Return the manual media edits for the current common operation."""
+    ledger_path = settings.review_ledger("manual_media.json")
+    if not ledger_path.exists():
         return
-    ledger = json.loads(MANUAL_MEDIA.read_text(encoding="utf-8"))["records"]
+    ledger = json.loads(ledger_path.read_text(encoding="utf-8"))["records"]
     for record_id, evidence in ledger.items():
         record = records.get(record_id)
         if record is None:
@@ -138,18 +139,21 @@ def manual_media_edits(
 
 def manual_page_edits(
     records: dict[str, dict[str, Any]],
+    settings: AuditSettings,
 ) -> Iterator[tuple[str, str, str]]:
     """Match the reviewed pair in each section and its mirrored locale block."""
-    if not MANUAL_PAGES.exists():
+    ledger_path = settings.review_ledger("manual_pages.json")
+    if not ledger_path.exists():
         return
-    payload = json.loads(MANUAL_PAGES.read_text(encoding="utf-8"))
+    payload = json.loads(ledger_path.read_text(encoding="utf-8"))
     for record_id, review in payload.get("titles", {}).items():
         record = records.get(record_id)
         if record is not None:
             title_en = record["locales"]["en"]["title"]
             title_ru = record["locales"]["ru"]["title"]
             if (
-                title_en.strip() and title_ru.strip()
+                title_en.strip()
+                and title_ru.strip()
                 and hashlib.sha256(title_en.encode()).hexdigest() == review["en_sha256"]
                 and hashlib.sha256(title_ru.encode()).hexdigest() == review["ru_sha256"]
             ):
@@ -167,7 +171,8 @@ def manual_page_edits(
             body_en = section.get("body") or ""
             body_ru = section.get("body_ru") or ""
             if (
-                body_en.strip() and body_ru.strip()
+                body_en.strip()
+                and body_ru.strip()
                 and hashlib.sha256(body_en.encode()).hexdigest() == review.get("en_sha256")
                 and hashlib.sha256(body_ru.encode()).hexdigest() == review.get("ru_sha256")
             ):
@@ -190,7 +195,8 @@ def manual_page_edits(
             if any(
                 hashlib.sha256(
                     json.dumps([heading, labels], ensure_ascii=False, separators=(",", ":")).encode()
-                ).hexdigest() != review.get(f"heading_links_{lang}_sha256")
+                ).hexdigest()
+                != review.get(f"heading_links_{lang}_sha256")
                 for lang, heading, labels in headings_and_links
             ):
                 continue
@@ -206,48 +212,85 @@ def manual_page_edits(
                     yield record_id, f"/sections/{index}/links/{link_index}/text_ru", link["text_ru"]
 
 
-def record_path(record: dict[str, Any], terms: Path = TERMS) -> Path:
+def record_path(record: dict[str, Any], settings: AuditSettings) -> Path:
+    """Return the record path for the current common operation."""
     if (number := record["source"].get("term_number")) is not None:
-        return terms / f"{number}.json"
-    return ARTICLES / f"{record['id'].removeprefix('article:')}.json"
+        return settings.terms / f"{number}.json"
+    return settings.articles / f"{record['id'].removeprefix('article:')}.json"
 
 
-def terms_by_number(records: dict[str, dict[str, Any]]) -> dict[int, dict[str, Any]]:
-    terms = load_terms() if REVIEW_CORPUS else records
+def terms_by_number(records: dict[str, dict[str, Any]], settings: AuditSettings) -> dict[int, dict[str, Any]]:
+    """Return the terms by number for the current common operation."""
+    terms = load_terms(settings) if settings.review_corpus else records
     return {
-        number: record for record in terms.values()
+        number: record
+        for record in terms.values()
         if (number := record["source"].get("term_number")) is not None
     }
 
 
 def write_json(path: Path, value: Any) -> None:
+    """Write the JSON."""
     write_json_atomic(path, value, indent=1)
 
 
 def read_jsonl(path: Path) -> list[dict[str, Any]]:
-    if not path.exists():
+    """Read complete checkpoint rows and tolerate a torn last append."""
+    try:
+        with path.open("rb") as source:
+            fcntl.flock(source, fcntl.LOCK_SH)
+            lines = source.readlines()
+    except FileNotFoundError:
         return []
-    rows = []
-    for line in path.read_text(encoding="utf-8").splitlines():
+    rows: list[dict[str, Any]] = []
+    for line in lines:
         if line.strip():
             try:
-                rows.append(json.loads(line))
-            except json.JSONDecodeError:
-                continue  # a torn last line after a crash
+                rows.append(object_mapping(json.loads(line)))
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                continue  # also tolerate earlier damaged lines from legacy writers
     return rows
 
 
+def _repair_tail(target: BinaryIO) -> None:
+    end = target.seek(0, os.SEEK_END)
+    if not end:
+        return
+    target.seek(end - 1)
+    if target.read(1) == b"\n":
+        return
+    position = end
+    while position:
+        start = max(0, position - 8192)
+        target.seek(start)
+        newline = target.read(position - start).rfind(b"\n")
+        if newline >= 0:
+            position = start + newline + 1
+            break
+        position = start
+    target.seek(position)
+    try:
+        object_mapping(json.loads(target.read()))
+    except (ValueError, UnicodeDecodeError):
+        target.truncate(position)
+    else:
+        target.write(b"\n")
+
+
 def append_jsonl(path: Path, rows: list[dict[str, Any]]) -> None:
-    with LOCK:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a", encoding="utf-8", newline="\n") as target:
-            for row in rows:
-                target.write(json.dumps(row, ensure_ascii=False) + "\n")
-            target.flush()
-            os.fsync(target.fileno())
+    """Recover the last row, then append and sync the batch under a process lock."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a+b") as target:
+        fcntl.flock(target, fcntl.LOCK_EX)
+        _repair_tail(target)
+        for row in rows:
+            target.write((json.dumps(row, ensure_ascii=False) + "\n").encode())
+        target.flush()
+        os.fsync(target.fileno())
 
 
 def latest(rows: list[dict[str, Any]], version: str | set[str]) -> dict[str, dict[str, Any]]:
+    """Select the latest checkpoint for each unit among the requested versions."""
     versions = {version} if isinstance(version, str) else version
     result: dict[str, dict[str, Any]] = {}
     for row in rows:

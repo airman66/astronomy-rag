@@ -55,10 +55,13 @@ class ProviderSettingsTests(unittest.TestCase):
         self.assertEqual(profile.model, "deepseek-flash")
         self.assertEqual(profile.max_tokens, 768)
         self.assertEqual(profile.read_timeout, 35.0)
-        self.assertEqual(profile.params, {
-            "reasoning": {"effort": "none"},
-            "text": {"format": {"type": "json_object"}},
-        })
+        self.assertEqual(
+            profile.params,
+            {
+                "reasoning": {"effort": "none"},
+                "text": {"format": {"type": "json_object"}},
+            },
+        )
         self.assertEqual(profile.headers["Authorization"], "Bearer key")
         self.assertFalse(profile.retry_json)
 
@@ -86,9 +89,7 @@ class ProviderSettingsTests(unittest.TestCase):
         )
 
     def test_runpod_glm_keeps_baseline_defaults(self):
-        profile = self.make_profile(
-            "runpod", RUNPOD_API_KEY="key", RUNPOD_ENDPOINT_ID="endpoint"
-        )
+        profile = self.make_profile("runpod", RUNPOD_API_KEY="key", RUNPOD_ENDPOINT_ID="endpoint")
         self.assertEqual(profile.api_type, "openai_chat")
         self.assertEqual(
             profile.endpoint,
@@ -154,7 +155,9 @@ class ProviderSettingsTests(unittest.TestCase):
 
     def test_ollama_chat_and_native_protocols(self):
         chat = self.make_profile(
-            "ollama", OLLAMA_API_KEY="key", OLLAMA_API_TYPE="openai_chat",
+            "ollama",
+            OLLAMA_API_KEY="key",
+            OLLAMA_API_TYPE="openai_chat",
             OLLAMA_MODEL="other",
         )
         self.assertEqual(chat.endpoint, "https://ollama.com/v1/chat/completions")
@@ -182,9 +185,7 @@ class ProviderSettingsTests(unittest.TestCase):
             "cloud_ru", CLOUD_RU_API_KEY="key", CLOUD_RU_MODEL="arbitrary-account-model"
         )
         self.assertEqual(profile.api_type, "openai_chat")
-        self.assertEqual(
-            profile.endpoint, "https://foundation-models.api.cloud.ru/v1/chat/completions"
-        )
+        self.assertEqual(profile.endpoint, "https://foundation-models.api.cloud.ru/v1/chat/completions")
         self.assertEqual(profile.model, "arbitrary-account-model")
         self.assertEqual(profile.max_tokens, 768)
         self.assertEqual(profile.params, {})
@@ -193,9 +194,7 @@ class ProviderSettingsTests(unittest.TestCase):
         self.config_error("CLOUD_RU_API_KEY", "cloud_ru", CLOUD_RU_MODEL="model")
 
     def test_gigachat_uses_oauth_key_and_optional_ca(self):
-        profile = self.make_profile(
-            "gigachat", GIGACHAT_API_KEY="key", GIGACHAT_MODEL="GigaChat"
-        )
+        profile = self.make_profile("gigachat", GIGACHAT_API_KEY="key", GIGACHAT_MODEL="GigaChat")
         self.assertEqual(profile.api_type, "openai_chat")
         self.assertEqual(profile.endpoint, "https://api.giga.chat/v1/chat/completions")
         self.assertEqual(profile.model, "GigaChat")
@@ -232,9 +231,7 @@ class ProviderSettingsTests(unittest.TestCase):
         self.assertNotIn("/missing/ca.pem", message)
 
     def test_openrouter_route_is_pinned_without_fallbacks(self):
-        plain = self.make_profile(
-            "openrouter", OPENROUTER_API_KEY="key", OPENROUTER_MODEL="model"
-        )
+        plain = self.make_profile("openrouter", OPENROUTER_API_KEY="key", OPENROUTER_MODEL="model")
         self.assertEqual(plain.endpoint, "https://openrouter.ai/api/v1/chat/completions")
         self.assertEqual(plain.params, {})
         self.assertNotIn("response_format", plain.params)
@@ -261,9 +258,7 @@ class ProviderSettingsTests(unittest.TestCase):
     def test_custom_requires_model_type_and_exactly_one_url(self):
         self.custom_error("CUSTOM_MODEL", CUSTOM_MODEL="")
         self.custom_error("CUSTOM_API_TYPE", CUSTOM_API_TYPE="")
-        self.custom_error(
-            "CUSTOM_ENDPOINT or CUSTOM_BASE_URL", CUSTOM_BASE_URL="https://example.test/v1"
-        )
+        self.custom_error("CUSTOM_ENDPOINT or CUSTOM_BASE_URL", CUSTOM_BASE_URL="https://example.test/v1")
         self.custom_error("CUSTOM_ENDPOINT or CUSTOM_BASE_URL", CUSTOM_ENDPOINT="")
         self.custom_error("CUSTOM_API_TYPE", CUSTOM_API_TYPE="bad")
 
@@ -370,9 +365,7 @@ class ProviderSettingsTests(unittest.TestCase):
     def test_custom_explicit_auth_requires_matching_key(self):
         for auth_type in ("bearer", "x-api-key"):
             with self.subTest(auth_type=auth_type):
-                self.custom_error(
-                    "CUSTOM_API_KEY", CUSTOM_AUTH_TYPE=auth_type, CUSTOM_API_KEY=""
-                )
+                self.custom_error("CUSTOM_API_KEY", CUSTOM_AUTH_TYPE=auth_type, CUSTOM_API_KEY="")
         self.custom_error("CUSTOM_AUTH_TYPE", CUSTOM_AUTH_TYPE="basic")
         none = self.custom_profile(CUSTOM_AUTH_TYPE="none", CUSTOM_API_KEY="key")
         self.assertNotIn("Authorization", none.headers)
@@ -506,13 +499,9 @@ class ProviderSettingsTests(unittest.TestCase):
             CUSTOM_API_TYPE="ollama_chat",
             CUSTOM_ENDPOINT="https://example.test/api/chat",
             CUSTOM_TEMPERATURE="0.7",
-            CUSTOM_PARAMS_JSON=json.dumps(
-                {"options": {"num_ctx": 8192, "temperature": 0.1}}
-            ),
+            CUSTOM_PARAMS_JSON=json.dumps({"options": {"num_ctx": 8192, "temperature": 0.1}}),
         )
-        self.assertEqual(
-            native.params, {"options": {"num_ctx": 8192, "temperature": 0.7}}
-        )
+        self.assertEqual(native.params, {"options": {"num_ctx": 8192, "temperature": 0.7}})
         preserved = self.custom_profile(
             CUSTOM_API_TYPE="ollama_chat",
             CUSTOM_ENDPOINT="https://example.test/api/chat",
@@ -528,24 +517,16 @@ class ProviderSettingsTests(unittest.TestCase):
                 self.custom_error("CUSTOM_READ_TIMEOUT", CUSTOM_READ_TIMEOUT=value)
 
     def test_custom_budget_precedence(self):
-        profile = self.custom_profile(
-            CUSTOM_MAX_OUTPUT_TOKENS="512", ASSISTANT_MAX_OUTPUT_TOKENS="1024"
-        )
+        profile = self.custom_profile(CUSTOM_MAX_OUTPUT_TOKENS="512", ASSISTANT_MAX_OUTPUT_TOKENS="1024")
         self.assertEqual(profile.max_tokens, 512)
         profile = self.custom_profile(ASSISTANT_MAX_OUTPUT_TOKENS="1024")
         self.assertEqual(profile.max_tokens, 1024)
         profile = self.custom_profile()
         self.assertEqual(profile.max_tokens, 768)
-        profile = self.custom_profile(
-            CUSTOM_MAX_OUTPUT_TOKENS="512", ASSISTANT_MAX_OUTPUT_TOKENS="invalid"
-        )
+        profile = self.custom_profile(CUSTOM_MAX_OUTPUT_TOKENS="512", ASSISTANT_MAX_OUTPUT_TOKENS="invalid")
         self.assertEqual(profile.max_tokens, 512)
-        self.assertEqual(
-            self.custom_profile(CUSTOM_MAX_OUTPUT_TOKENS="100").max_tokens, 100
-        )
-        self.assertEqual(
-            self.custom_profile(CUSTOM_MAX_OUTPUT_TOKENS="5000").max_tokens, 5000
-        )
+        self.assertEqual(self.custom_profile(CUSTOM_MAX_OUTPUT_TOKENS="100").max_tokens, 100)
+        self.assertEqual(self.custom_profile(CUSTOM_MAX_OUTPUT_TOKENS="5000").max_tokens, 5000)
         for value in ("0", "-1", "abc", "512.0"):
             with self.subTest(value=value):
                 self.custom_error("CUSTOM_MAX_OUTPUT_TOKENS", CUSTOM_MAX_OUTPUT_TOKENS=value)
@@ -554,8 +535,10 @@ class ProviderSettingsTests(unittest.TestCase):
         for value in ("128", "4097", "-1", "abc", "512.0"):
             with self.subTest(value=value):
                 self.config_error(
-                    "ASSISTANT_MAX_OUTPUT_TOKENS", "deepseek",
-                    DEEPSEEK_API_KEY="key", ASSISTANT_MAX_OUTPUT_TOKENS=value,
+                    "ASSISTANT_MAX_OUTPUT_TOKENS",
+                    "deepseek",
+                    DEEPSEEK_API_KEY="key",
+                    ASSISTANT_MAX_OUTPUT_TOKENS=value,
                 )
         for value, expected in (("0", 768), ("256", 256), ("4096", 4096)):
             with self.subTest(value=value):
@@ -568,9 +551,7 @@ class ProviderSettingsTests(unittest.TestCase):
 
     def test_provider_budgets(self):
         self.assertEqual(
-            self.make_profile(
-                "runpod", RUNPOD_API_KEY="key", RUNPOD_ENDPOINT_ID="endpoint"
-            ).max_tokens,
+            self.make_profile("runpod", RUNPOD_API_KEY="key", RUNPOD_ENDPOINT_ID="endpoint").max_tokens,
             1536,
         )
         self.assertEqual(
@@ -582,9 +563,7 @@ class ProviderSettingsTests(unittest.TestCase):
             ).max_tokens,
             768,
         )
-        self.assertEqual(
-            self.make_profile("ollama", OLLAMA_API_KEY="key").max_tokens, 4096
-        )
+        self.assertEqual(self.make_profile("ollama", OLLAMA_API_KEY="key").max_tokens, 4096)
         for provider, values in (
             ("cloud_ru", {"CLOUD_RU_API_KEY": "key", "CLOUD_RU_MODEL": "model"}),
             ("gigachat", {"GIGACHAT_API_KEY": "key", "GIGACHAT_MODEL": "model"}),
@@ -593,9 +572,7 @@ class ProviderSettingsTests(unittest.TestCase):
             with self.subTest(provider=provider):
                 self.assertEqual(self.make_profile(provider, **values).max_tokens, 768)
         self.assertEqual(
-            self.make_profile(
-                "ollama", OLLAMA_API_KEY="key", ASSISTANT_MAX_OUTPUT_TOKENS="512"
-            ).max_tokens,
+            self.make_profile("ollama", OLLAMA_API_KEY="key", ASSISTANT_MAX_OUTPUT_TOKENS="512").max_tokens,
             512,
         )
 
@@ -652,15 +629,11 @@ class ProviderSettingsTests(unittest.TestCase):
         deepseek = self.make_profile("deepseek", DEEPSEEK_API_KEY="top-secret")
         self.assertNotIn("top-secret", repr(deepseek))
         self.assertNotIn("Authorization", repr(deepseek))
-        gigachat = self.make_profile(
-            "gigachat", GIGACHAT_API_KEY="oauth-secret", GIGACHAT_MODEL="model"
-        )
+        gigachat = self.make_profile("gigachat", GIGACHAT_API_KEY="oauth-secret", GIGACHAT_MODEL="model")
         self.assertNotIn("oauth-secret", repr(gigachat))
         custom = self.custom_profile(
             CUSTOM_API_KEY="custom-secret",
-            CUSTOM_ENDPOINT=(
-                "https://example.test/v1/chat/completions?token=endpoint-secret"
-            ),
+            CUSTOM_ENDPOINT=("https://example.test/v1/chat/completions?token=endpoint-secret"),
             CUSTOM_PARAMS_JSON=json.dumps({"metadata": "param-secret"}),
         )
         text = repr(custom)

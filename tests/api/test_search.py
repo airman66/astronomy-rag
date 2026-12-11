@@ -39,11 +39,24 @@ class SearchTests(ApiCase):
             response = self.client.get("/api/v1/search", params={"q": "дыра", "locale": "ru"})
         self.assertEqual(response.status_code, 503, response.text)
         self.assertEqual(response.json()["code"], "search_unavailable")
+        self.assertNotIn("Retry-After", response.headers)
+        problem = self.client.get("/openapi.json").json()["paths"]["/api/v1/search"]["get"]["responses"][
+            "503"
+        ]
+        self.assertNotIn("Retry-After", problem.get("headers", {}))
+        self.assertEqual(
+            problem["content"]["application/json"]["schema"]["$ref"],
+            "#/components/schemas/ErrorResponse",
+        )
 
     def test_unavailable_sqlite_has_search_error_for_public_search_and_assistant(self):
-        with patch.object(storage, "lexical_search_snapshot", side_effect=sqlite3.OperationalError("corrupt FTS")):
+        with patch.object(
+            storage, "lexical_search_snapshot", side_effect=sqlite3.OperationalError("corrupt FTS")
+        ):
             search = self.client.get("/api/v1/search", params={"q": "дыра", "locale": "ru"})
-            answer = self.client.post(ANSWER_PATH, json={"question": "Что такое чёрная дыра?", "locale": "ru"})
+            answer = self.client.post(
+                ANSWER_PATH, json={"question": "Что такое чёрная дыра?", "locale": "ru"}
+            )
         for response in (search, answer):
             self.assertEqual(response.status_code, 503)
             self.assertEqual(response.json()["code"], "search_unavailable")
@@ -55,13 +68,16 @@ class SearchTests(ApiCase):
     def test_bm25_only_hits_do_not_leak_into_off_topic_search(self):
         with patch.object(vector, "search", return_value=[]):
             result = self.client.get(
-                "/api/v1/search", params={"q": "Звёзды гостиницы и газовая плита", "locale": "ru"},
+                "/api/v1/search",
+                params={"q": "Звёзды гостиницы и газовая плита", "locale": "ru"},
             ).json()
         self.assertEqual(result["mode"], "hybrid")
         self.assertEqual(result["items"], [])
 
     def test_pagination_never_reuses_previous_results_during_embeddings_failure(self):
-        with patch.object(vector, "search", side_effect=[[], ConnectionError("embedding server down")]) as embed:
+        with patch.object(
+            vector, "search", side_effect=[[], ConnectionError("embedding server down")]
+        ) as embed:
             first = self.client.get("/api/v1/search", params={"q": "black hole", "locale": "en", "page": 1})
             second = self.client.get("/api/v1/search", params={"q": "black  hole", "locale": "en", "page": 2})
         self.assertEqual(first.status_code, 200)

@@ -1,8 +1,6 @@
 """Command entry point for python -m scripts.eval_scope."""
 
-import asyncio
-
-from scripts.evaluation.scope import main
+from scripts.evaluation.scope import entry_point
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    entry_point()

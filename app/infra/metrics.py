@@ -17,10 +17,12 @@ _values: dict[str, int | float] = {
 
 
 def count(metric: str, amount: int | float = 1) -> None:
+    """Add ``amount`` to one registered counter under the process lock."""
     with _lock:
         _values[metric] += amount
 
 
 def render() -> str:
+    """Render every counter as Prometheus text exposition lines."""
     with _lock:
         return "".join(f"# TYPE {name} counter\n{name} {value}\n" for name, value in _values.items())

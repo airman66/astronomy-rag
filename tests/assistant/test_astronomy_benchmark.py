@@ -27,17 +27,11 @@ class AstronomyBenchmarkTests(unittest.IsolatedAsyncioTestCase):
         rule = {
             "category": "article",
             "facts": [
-                {
-                    "sources": [
-                        {"source": "article:sample#p1", "quote": "required phrase"}
-                    ]
-                },
+                {"sources": [{"source": "article:sample#p1", "quote": "required phrase"}]},
             ],
         }
         self.assertFalse(retrieval_row(snapshot, rule)["retrieved_all"])
-        snapshot["evidence"].append(
-            {**candidate_source, "text": "Contains the required phrase"}
-        )
+        snapshot["evidence"].append({**candidate_source, "text": "Contains the required phrase"})
         self.assertEqual(retrieval_row(snapshot, rule)["expected_fact_ranks"], [2])
 
     async def test_candidates_get_the_same_production_messages(self) -> None:
@@ -92,9 +86,7 @@ class AstronomyBenchmarkTests(unittest.IsolatedAsyncioTestCase):
         }
         async with httpx.AsyncClient(transport=httpx.MockTransport(completion)) as http:
             for name in (DEEPSEEK, GIGACHAT):
-                result = await generate(
-                    system, snapshot, Candidate(name, 8192, "test"), http, 15
-                )
+                result = await generate(system, snapshot, Candidate(name, 8192, "test"), http, 15)
                 self.assertEqual(result["request_sha256"], digest([system, payload]))
                 self.assertEqual(result["result"]["mode"], "out_of_scope")
                 self.assertTrue(result["reasoning_observed"])

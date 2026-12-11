@@ -1,13 +1,44 @@
 import json
 import os
 import sqlite3
-from contextlib import closing
 import unittest
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from pathlib import Path
+from threading import Barrier, get_ident
 from unittest.mock import patch
 
 from app.catalog import storage
+from app.catalog.corpus import stemmer_for
 from scripts.catalog_release import prepare_catalog
 from tests.support.catalog import make_term, use_catalog, write_term
+
+
+class CatalogStemmingTests(unittest.TestCase):
+    def test_snowball_engine_is_local_to_each_worker(self):
+        started = Barrier(2)
+
+        class WorkerStemmer:
+            def __init__(self, _algorithm):
+                self.owner = get_ident()
+
+            def stemWord(self, word):
+                if get_ident() != self.owner:
+                    raise AssertionError("Snowball engine was shared across threads")
+                return word
+
+        def stem_in_worker(stem: Callable[[str], str], word: str) -> str:
+            started.wait(timeout=5)
+            return stem(word)
+
+        stemmer_for.cache_clear()
+        self.addCleanup(stemmer_for.cache_clear)
+        with patch("snowballstemmer.stemmer", WorkerStemmer), ThreadPoolExecutor(max_workers=2) as pool:
+            stem = stemmer_for("en")
+            assert stem is not None
+            results = [pool.submit(stem_in_worker, stem, word) for word in ("star", "nebula")]
+            self.assertEqual([result.result() for result in results], ["star", "nebula"])
 
 
 class CatalogRebuildTests(unittest.TestCase):
@@ -70,7 +101,7 @@ class CatalogRebuildTests(unittest.TestCase):
         prepare_catalog()
         term = storage.get_term(1)
         assert term is not None
-        self.assertEqual(term["locales"]["en"]["blocks"]["definition"]["body"], "New.")
+        self.assertEqual(term["locales"]["en"].get("blocks", {}).get("definition", {}).get("body"), "New.")
 
     def test_empty_update_keeps_catalog(self):
         storage.ensure_database()
@@ -105,8 +136,10 @@ class CatalogRebuildTests(unittest.TestCase):
         self.term["metadata"]["categories"] = ["Star%Class", "Solar_System"]
         write_term(self.root, self.term)
         storage.rebuild_database()
+
         def total(category: str) -> int:
             return storage.list_records("term", page=1, page_size=10, locale="en", category=category)[1]
+
         self.assertEqual(total("Star%Class"), 1)
         self.assertEqual(total("Solar_System"), 1)
         self.assertEqual(total("StarXClass"), 0)
@@ -125,3 +158,43 @@ class CatalogRebuildTests(unittest.TestCase):
         self.assertEqual(total("Bright_Sky"), 1)
         self.assertEqual(total("AXStar"), 0)
         self.assertEqual(total("BrightXSky"), 0)
+
+
+class SnapshotTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.root = use_catalog(self)
+        self.term = make_term(1, "Star", "Звезда", "Hot.", "Горячая.")
+        write_term(self.root, self.term)
+        storage.ensure_database()
+
+    def build_replacement(self) -> Path:
+        replacement_term = make_term(1, "Star", "Звезда новая", "Hot.", "Новая горячая.")
+        write_term(self.root, replacement_term)
+        replacement = self.root / "replacement.db"
+        storage.build_database(self.root, replacement)
+        return replacement
+
+    def test_replacement_between_phases_keeps_one_generation(self):
+        replacement = self.build_replacement()
+        with storage.snapshot() as current:
+            version = current.corpus
+            before = current.record("term:1")
+            initialization = current.article_titles()
+            replacement.replace(storage.DB)
+            self.assertEqual(current.corpus, version)
+            self.assertEqual(current.record("term:1"), before)
+            self.assertEqual(current.article_titles(), initialization)
+        with storage.snapshot() as next_generation:
+            self.assertNotEqual(next_generation.corpus, version)
+            record = next_generation.record("term:1")
+            assert record is not None
+            self.assertEqual(
+                record["locales"]["ru"].get("blocks", {}).get("definition", {}).get("body"), "Новая горячая."
+            )
+
+    def test_unusable_replacement_fails_cleanly_on_the_next_read(self):
+        replacement = self.root / "broken.db"
+        replacement.write_bytes(b"not a database")
+        replacement.replace(storage.DB)
+        with self.assertRaisesRegex(ValueError, "missing or incompatible"):
+            storage.get_term(1)

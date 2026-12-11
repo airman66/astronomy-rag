@@ -17,11 +17,11 @@ from threading import local
 from unittest.mock import patch
 
 from app.assistant.service import prepare_answer
-from app.catalog import storage
+from app.catalog import reader, storage
 from app.infra import metrics
 from app.infra.config import ROOT
 from app.infra.files import checksum
-from scripts.evaluation.retrieval import matches_source, percentile
+from app.evaluation import matches_source, percentile
 
 
 def load_questions(*suites: str) -> tuple[list[dict], dict[str, str]]:
@@ -96,14 +96,12 @@ def search_variant(variant: str):
     original_snapshot = storage.lexical_search_snapshot
 
     def exact_only(query, locale, _limit, *, record_id=None, include_exact=False):
-        with closing(storage.connection()) as db:
-            db.execute("BEGIN")
-            corpus = storage._corpus_version(db)
+        with storage.snapshot() as snapshot:
             return (
-                storage._exact_terms(db, query, locale)
+                snapshot.exact_terms(query, locale)
                 if include_exact and record_id is None
                 else []
-            ), corpus
+            ), snapshot.corpus
 
     with ExitStack() as stack:
         if variant == "no-global-bm25":
@@ -123,7 +121,7 @@ def search_variant(variant: str):
                 patch.object(storage, "lexical_search_snapshot", no_global)
             )
         elif variant == "no-fts":
-            from app.catalog import bge, vector
+            from app.catalog import vector
 
             directory = stack.enter_context(TemporaryDirectory())
             catalogue = Path(directory) / "no-fts.db"
@@ -144,19 +142,20 @@ def search_variant(variant: str):
                     "AND EXISTS (SELECT 1 FROM terms)",
                     (storage.SCHEMA_VERSION,),
                 ).fetchone()
-                return storage._corpus_version(db) if compatible else None
+                return reader._stored_corpus(db) if compatible else None
 
             stack.enter_context(
-                patch.object(storage, "_ready_corpus", no_fts_ready_corpus)
+                patch.object(reader, "_ready_corpus", no_fts_ready_corpus)
             )
 
-            original_encode = bge.encode
+            original_encode = vector.encode_query
             original_rank = vector.rank
             query_state = local()
 
             def capture_embedding(*args, **kwargs):
-                query_state.vector = original_encode(*args, **kwargs)
-                return query_state.vector
+                query_state.result = None
+                query_state.result = original_encode(*args, **kwargs)
+                return query_state.result
 
             def distinct_sections(
                 loaded, query_vector, locale, limit, threshold, *, record_id=None
@@ -181,21 +180,22 @@ def search_variant(variant: str):
                         seen.add(hit["section_id"])
                 return (best + siblings)[:limit]
 
-            def dense_section_supplement(_query, locale, limit, *, record_id=None):
-                if record_id is None:
+            def dense_section_supplement(_snapshot, _query, locale, limit, *, record_id=None):
+                result = getattr(query_state, "result", None)
+                if record_id is None or result is None:
                     return []
-                loaded = vector.compatible_index(storage.corpus_version())
+                loaded, query_vector = result
                 return distinct_sections(
-                    loaded, query_state.vector, locale, limit, -1.0, record_id=record_id
+                    loaded, query_vector, locale, limit, -1.0, record_id=record_id
                 )
 
-            stack.enter_context(patch.object(bge, "encode", capture_embedding))
+            stack.enter_context(patch.object(vector, "encode_query", capture_embedding))
             stack.enter_context(patch.object(vector, "rank", distinct_sections))
             stack.enter_context(
                 patch.object(storage, "lexical_search_snapshot", exact_only)
             )
             stack.enter_context(
-                patch.object(storage, "lexical_search", dense_section_supplement)
+                patch.object(reader.Reader, "lexical", dense_section_supplement)
             )
         yield
 

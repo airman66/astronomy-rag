@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse
 from starlette.types import Receive, Scope, Send
 
 from app.api.errors import error
-from app.infra.config import RELEASE_DIR
+from app.catalog.storage import catalogue
 
 MAX_CACHED_BYTES = 256 * 1024 * 1024
 MAX_CACHED_FILES = 128
@@ -34,7 +34,7 @@ class _CachedSnapshot(NamedTuple):
 
 class _SnapshotCache:
     def __init__(self) -> None:
-        self._directory: TemporaryDirectory | None = None
+        self._directory: TemporaryDirectory[str] | None = None
         self._entries: OrderedDict[Path, _CachedSnapshot] = OrderedDict()
         self._bytes = 0
         self._lock = Lock()
@@ -87,12 +87,17 @@ _snapshots = _SnapshotCache()
 
 
 def media_not_found(code: str, message: str, version: str | None) -> Response:
+    """Return the media not found for the current media files operation."""
     headers = {"Cache-Control": "no-store"} if version is not None else None
     return error(404, code, message, headers=headers)
 
 
 def _file_response(
-    request: Request, path: Path, digest: str | None, version: str | None, error_code: str,
+    request: Request,
+    path: Path,
+    digest: str | None,
+    version: str | None,
+    error_code: str,
 ) -> Response:
     if version is not None and version != digest:
         return media_not_found(error_code, "Версия файла не найдена", version)
@@ -136,14 +141,23 @@ class _MutableMediaResponse(Response):
             else:
                 response = _file_response(self.request, snapshot, digest, self.version, self.error_code)
             # Keep the snapshot alive until FileResponse has sent the body itself.
-            extensions = {name: value for name, value in scope.get("extensions", {}).items()
-                          if name != "http.response.pathsend"}
+            extensions = {
+                name: value
+                for name, value in scope.get("extensions", {}).items()
+                if name != "http.response.pathsend"
+            }
             await response({**scope, "extensions": extensions}, receive, send)
 
 
 def media_response(
-    request: Request, path: Path, digest: str | None, version: str | None, *, error_code: str,
+    request: Request,
+    path: Path,
+    digest: str | None,
+    version: str | None,
+    *,
+    error_code: str,
 ) -> Response:
-    if RELEASE_DIR is not None:
+    """Return the media response for the current media files operation."""
+    if catalogue().release is not None:
         return _file_response(request, path, digest, version, error_code)
     return _MutableMediaResponse(request, path, version, error_code)

@@ -9,6 +9,7 @@ import time
 from importlib import import_module
 from importlib.metadata import version
 from pathlib import Path
+from typing import Any
 from urllib.parse import urljoin
 
 import numpy as np
@@ -31,28 +32,30 @@ MODELS = {
 
 
 def normalize(values, rows: int, dimension: int) -> np.ndarray:
+    """Return the normalize for the current encode operation."""
     matrix = np.ascontiguousarray(np.atleast_2d(values), dtype="float32")
     if matrix.shape != (rows, dimension):
-        raise ValueError(
-            f"Expected {rows} vectors of dimension {dimension}, got {matrix.shape}"
-        )
+        raise ValueError(f"Expected {rows} vectors of dimension {dimension}, got {matrix.shape}")
     norms = np.linalg.norm(matrix, axis=1)
     if not np.isfinite(norms).all() or np.any(norms == 0):
         raise ValueError("Invalid embedding norms")
     return matrix / norms[:, None]
 
 
-def gemma_document(row: dict) -> str:
+def gemma_document(row: dict[str, Any]) -> str:
+    """Return the gemma document for the current encode operation."""
     passage = "\n".join(filter(None, (row["heading"], row["text"])))
     return f"title: {row['title'] or 'none'} | text: {passage}"
 
 
 def peak_rss_bytes() -> int:
+    """Return the peak RSS bytes for the current encode operation."""
     peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     return peak if platform.system() == "Darwin" else peak * 1024
 
 
 def gemma_encoder(url: str, model_id: str):
+    """Return the gemma encoder for the current encode operation."""
     session = requests.Session()
 
     def encode(texts: list[str], batch_size: int, progress: bool = False):
@@ -69,9 +72,7 @@ def gemma_encoder(url: str, model_id: str):
                 timeout=120,
             )
             if not response.ok:
-                raise ValueError(
-                    f"Gemma embeddings failed for offset {offset}: {response.text[:400]}"
-                )
+                raise ValueError(f"Gemma embeddings failed for offset {offset}: {response.text[:400]}")
             rows = sorted(
                 embedding_data(response.json(), model_id, GEMMA_FILE),
                 key=lambda row: row["index"],
@@ -86,21 +87,14 @@ def gemma_encoder(url: str, model_id: str):
     return encode
 
 
-def gemma_server_signature(
-    url: str, model_id: str, model_file: Path
-) -> tuple[dict, np.ndarray]:
+def gemma_server_signature(url: str, model_id: str, model_file: Path) -> tuple[dict[str, Any], np.ndarray]:
+    """Return the gemma server signature for the current encode operation."""
     response = requests.get(urljoin(url, "/props"), timeout=30)
     response.raise_for_status()
     props = response.json()
     served_file = props.get("model_path")
-    if (
-        not served_file
-        or not Path(served_file).exists()
-        or not model_file.samefile(served_file)
-    ):
-        raise ValueError(
-            f"Gemma server must load the GGUF provided via --gemma-file: {served_file!r}"
-        )
+    if not served_file or not Path(served_file).exists() or not model_file.samefile(served_file):
+        raise ValueError(f"Gemma server must load the GGUF provided via --gemma-file: {served_file!r}")
 
     if checksum(model_file) != GEMMA_SHA:
         raise ValueError("Gemma GGUF checksum does not match the pinned release")
@@ -117,9 +111,7 @@ def gemma_server_signature(
     if reference["weights_sha256"] != GEMMA_SHA or not same_gemma_probe(
         vectors, reference["embeddings"], max_distance=0.05
     ):
-        raise ValueError(
-            "Gemma embeddings do not match the reference; use --pooling mean"
-        )
+        raise ValueError("Gemma embeddings do not match the reference; use --pooling mean")
     return {
         "build_info": props["build_info"],
         "context_size": props["default_generation_settings"]["n_ctx"],
@@ -131,10 +123,11 @@ def gemma_server_signature(
 
 def same_gemma_probe(
     probe: np.ndarray,
-    reference: list | np.ndarray | None,
+    reference: list[Any] | np.ndarray | None,
     *,
     max_distance: float = 0.01,
 ) -> bool:
+    """Return the same gemma probe for the current encode operation."""
     if reference is None:
         return False
     vectors = np.asarray(reference, dtype="float32")
@@ -144,7 +137,7 @@ def same_gemma_probe(
     )
 
 
-def qwen_server_signature(url: str, manifest: dict, model_file: Path) -> dict:
+def qwen_server_signature(url: str, manifest: dict[str, Any], model_file: Path) -> dict[str, Any]:
     """Verify the Qwen server serves the GGUF pinned in the index manifest.
 
     llama-server echoes the requested model alias, so the response model ID
@@ -155,14 +148,8 @@ def qwen_server_signature(url: str, manifest: dict, model_file: Path) -> dict:
     response.raise_for_status()
     props = response.json()
     served_file = props.get("model_path")
-    if (
-        not served_file
-        or not Path(served_file).exists()
-        or not model_file.samefile(served_file)
-    ):
-        raise ValueError(
-            f"Qwen server must load the GGUF pinned in the index manifest: {served_file!r}"
-        )
+    if not served_file or not Path(served_file).exists() or not model_file.samefile(served_file):
+        raise ValueError(f"Qwen server must load the GGUF pinned in the index manifest: {served_file!r}")
     if checksum(model_file) != manifest["model_sha256"]:
         raise ValueError("Qwen GGUF checksum does not match the index manifest")
     return {
@@ -172,12 +159,11 @@ def qwen_server_signature(url: str, manifest: dict, model_file: Path) -> dict:
     }
 
 
-def bge_encoder(request: dict, model_id: str, revision: str):
+def bge_encoder(request: dict[str, Any], model_id: str, revision: str):
+    """Return the BGE encoder for the current encode operation."""
     torch = import_module("torch")
     sentence_transformers = import_module("sentence_transformers")
-    Pooling = import_module(
-        "sentence_transformers.sentence_transformer.modules"
-    ).Pooling
+    Pooling = import_module("sentence_transformers.sentence_transformer.modules").Pooling
     device, dtype = request["device"], request["dtype"]
     torch.set_num_threads(request["threads"])
     load_start = time.perf_counter()
@@ -187,9 +173,7 @@ def bge_encoder(request: dict, model_id: str, revision: str):
         device=device,
         model_kwargs={"dtype": getattr(torch, dtype)},
     )
-    pooling_modes = [
-        module.pooling_mode for module in model if isinstance(module, Pooling)
-    ]
+    pooling_modes = [module.pooling_mode for module in model if isinstance(module, Pooling)]
     if pooling_modes != ["cls"]:
         raise ValueError(f"BGE-M3 requires CLS pooling, got {pooling_modes!r}")
     config = {
@@ -202,9 +186,7 @@ def bge_encoder(request: dict, model_id: str, revision: str):
         "sentence_transformers": version("sentence-transformers"),
         "transformers": version("transformers"),
         "weights_load_ms": round(1000 * (time.perf_counter() - load_start), 3),
-        "model_parameter_bytes": sum(
-            p.numel() * p.element_size() for p in model.parameters()
-        ),
+        "model_parameter_bytes": sum(p.numel() * p.element_size() for p in model.parameters()),
         "document_format": "search_text",
         "query_format": "unprompted",
         "threads": request["threads"],
@@ -217,6 +199,7 @@ def bge_encoder(request: dict, model_id: str, revision: str):
 
 
 def main() -> None:
+    """Parse options and run the encode command."""
     request = json.load(sys.stdin)
     model_id, revision, dimension = MODELS[request["arm"]]
     gemma = request["arm"] == "gemma2"
@@ -247,20 +230,14 @@ def main() -> None:
             rows = (json.loads(line) for line in file if line.strip())
             chunks = {row["id"]: row for row in rows}
         rows = [chunks[chunk_id] for chunk_id in request["chunk_ids"]]
-        documents = (
-            [gemma_document(row) for row in rows]
-            if gemma
-            else [row["search_text"] for row in rows]
-        )
+        documents = [gemma_document(row) for row in rows] if gemma else [row["search_text"] for row in rows]
         started = time.perf_counter()
         vectors = normalize(
             encode(documents, request["batch_size"], progress=True),
             len(rows),
             dimension,
         )
-        config["document_encoding_ms"] = round(
-            1000 * (time.perf_counter() - started), 3
-        )
+        config["document_encoding_ms"] = round(1000 * (time.perf_counter() - started), 3)
         np.save(output / "documents.npy", vectors, allow_pickle=False)
 
     questions = [
@@ -280,9 +257,7 @@ def main() -> None:
         if request["device"] == "mps":
             config["mps_driver_allocated_bytes"] = torch.mps.driver_allocated_memory()
         elif request["device"].startswith("cuda"):
-            config["cuda_peak_reserved_bytes"] = torch.cuda.max_memory_reserved(
-                request["device"]
-            )
+            config["cuda_peak_reserved_bytes"] = torch.cuda.max_memory_reserved(request["device"])
     write_json(output / "encoder.json", {"model": config, "embedding_ms": latencies})
 
 

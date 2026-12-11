@@ -4,29 +4,32 @@ import json
 import re
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup, Tag
 
 from app.catalog.media import IMAGE_SUFFIXES, local_file
-from app.pipeline.importer import digest, raw_bytes
 from app.pipeline.records import BASE, normalize_media
+from app.pipeline.snapshots import Snapshot, digest, fetch, source_bytes
 
-RESOURCE = re.compile(r"^/resources/(media|diagram)/([A-Za-z0-9]+)/?$")
+RESOURCE = re.compile(r"^/resources/(media|diagram)/([A-Za-z0-9_-]+)/?$")
 INLINE_IMAGE = 'img[src^="/media/astroedu/images/"], img[src^="/media/headshots/"]'
+MediaRow = dict[str, Any]
+
+
+def _fetch(path: Path, url: str) -> Snapshot:
+    return source_bytes(path, lambda: fetch(url, binary=True))
 
 
 def label_text(root: Tag, name: str) -> str:
-    label = root.find(
-        "b", string=re.compile(rf"^(?:Image|Diagram|Video) {name}:$", re.I)
-    )
+    """Return the label text for the current review media operation."""
+    label = root.find("b", string=re.compile(rf"^(?:Image|Diagram|Video) {name}:$", re.I))
     if not label:
         return ""
-    parts = []
+    parts: list[str] = []
     for node in label.next_siblings:
-        if isinstance(node, Tag) and (
-            node.name in ("b", "p") or str(node.get("href", "")).startswith("#")
-        ):
+        if isinstance(node, Tag) and (node.name in ("b", "p") or str(node.get("href", "")).startswith("#")):
             break
         if isinstance(node, Tag):
             if node.name == "a" and node.get_text(strip=True) == "Credit Link":
@@ -37,7 +40,8 @@ def label_text(root: Tag, name: str) -> str:
     return " ".join(" ".join(parts).split())
 
 
-def media_record(data: Path, path: str, glossary: dict[str, dict]) -> dict:
+def media_record(data: Path, path: str, glossary: dict[str, MediaRow]) -> MediaRow:
+    """Return the media record for the current review media operation."""
     if path in glossary:
         item = dict(glossary[path])
     else:
@@ -46,24 +50,16 @@ def media_record(data: Path, path: str, glossary: dict[str, dict]) -> dict:
             raise ValueError(f"Invalid OAE media URL path: {path}")
         kind, slug = match.groups()
         url = BASE + path + "/"
-        raw = raw_bytes(data / "raw" / "reviews" / f"{kind}-{slug}.html", url)
+        raw = _fetch(data / "raw" / "reviews" / f"{kind}-{slug}.html", url).content
         page = BeautifulSoup(raw, "html.parser")
-        download = next(
-            a
-            for a in page.select("a[href]")
-            if a.get_text(" ", strip=True) == "Download File"
-        )
+        download = next(a for a in page.select("a[href]") if a.get_text(" ", strip=True) == "Download File")
         source = urljoin(url, str(download["href"]))
         heading = page.find("h2")
         if not heading:
             raise ValueError(f"Cannot find media title: {url}")
         title = heading.get_text(" ", strip=True)
         license_link = page.select_one("a[rel=license]")
-        license_name = (
-            license_link.get_text(" ", strip=True)
-            if license_link
-            else label_text(page, "license")
-        )
+        license_name = license_link.get_text(" ", strip=True) if license_link else label_text(page, "license")
         caption = label_text(page, "caption")
         credit = label_text(page, "credit")
         image = page.select_one("a[href] img[alt][src*='/media/']")
@@ -83,11 +79,7 @@ def media_record(data: Path, path: str, glossary: dict[str, dict]) -> dict:
                 "diagram",
             )
         else:
-            file_type = (
-                "img"
-                if Path(urlsplit(source).path).suffix.lower() in IMAGE_SUFFIXES
-                else "vid"
-            )
+            file_type = "img" if Path(urlsplit(source).path).suffix.lower() in IMAGE_SUFFIXES else "vid"
             item = normalize_media(
                 {
                     "record_url": url,
@@ -108,69 +100,78 @@ def media_record(data: Path, path: str, glossary: dict[str, dict]) -> dict:
             )
         if license_link:
             item["license_url"] = str(license_link["href"])
-    if not item["source_url"]:
+    source_url = item["source_url"]
+    if not source_url:
         return item
-    suffix = Path(urlsplit(item["source_url"]).path).suffix.lower()
+    suffix = Path(urlsplit(str(source_url)).path).suffix.lower()
     if suffix not in IMAGE_SUFFIXES or local_file(data, item.get("original_path")):
         return item
-    content = raw_bytes(
+    snapshot = _fetch(
         data / "media" / "original" / f"{item['id'].replace(':', '_')}{suffix}",
-        item["source_url"],
+        str(source_url),
     )
-    checksum = digest(content)
+    checksum = digest(snapshot.content)
     if item.get("sha256") and item["sha256"] != checksum:
         raise ValueError(f"Original checksum differs for {item['id']}")
-    item["original_path"] = f"media/original/{item['id'].replace(':', '_')}{suffix}"
+    item["original_path"] = snapshot.path.relative_to(data).as_posix()
     item["sha256"] = checksum
-    item["size"] = len(content)
+    item["size"] = len(snapshot.content)
     return item
 
 
-def glossary_media(data: Path) -> dict[str, dict]:
-    items = {}
+def glossary_media(data: Path) -> dict[str, MediaRow]:
+    """Index glossary media rows by their source page path for reuse."""
+    items: dict[str, MediaRow] = {}
     for record in (data / "processed" / "terms").glob("*.json"):
         for item in json.loads(record.read_bytes())["media"]:
-            if item.get("record_url"):
-                items.setdefault(urlsplit(item["record_url"]).path.rstrip("/"), item)
+            record_url = item.get("record_url")
+            if isinstance(record_url, str):
+                items.setdefault(urlsplit(record_url).path.rstrip("/"), item)
     return items
 
 
 def review_media(
-    data: Path, sections: list[dict], pool: ThreadPoolExecutor, glossary: dict
-) -> list[dict]:
+    data: Path,
+    sections: list[dict[str, Any]],
+    pool: ThreadPoolExecutor,
+    glossary: dict[str, MediaRow],
+) -> list[MediaRow]:
+    """Return the review media for the current review media operation."""
     paths: list[str] = []
     seen_paths: set[str] = set()
     for section in sections:
         for link in section["links"]:
-            path = urlsplit(link["url"]).path.rstrip("/")
+            path = urlsplit(str(link["url"])).path.rstrip("/")
             if RESOURCE.fullmatch(path) and path not in seen_paths:
                 seen_paths.add(path)
                 paths.append(path)
     if not paths:
         return []
 
-    media = dict(
-        zip(paths, pool.map(lambda path: media_record(data, path, glossary), paths))
-    )
+    def record(path: str) -> MediaRow:
+        return media_record(data, path, glossary)
+
+    media: dict[str, MediaRow] = dict(zip(paths, pool.map(record, paths)))
     for section in sections:
         media_ids: list[str] = []
         seen_ids: set[str] = set()
         for link in section["links"]:
-            path = urlsplit(link["url"]).path.rstrip("/")
+            path = urlsplit(str(link["url"])).path.rstrip("/")
             if path in media:
                 identifier = media[path]["id"]
                 if identifier not in seen_ids:
                     seen_ids.add(identifier)
                     media_ids.append(identifier)
         section["media_ids"] = media_ids
-    return list(media.values())
+    return list({item["id"]: item for item in media.values()}.values())
 
 
-def cover_media(data: Path, topic: str, image: Tag, title: str, catalog: Tag) -> dict:
+def cover_media(data: Path, topic: str, image: Tag, title: str, catalog: Tag) -> MediaRow:
+    """Return the cover media for the current review media operation."""
     source_url = urljoin(BASE, str(image["src"]))
     filename = f"oae-review-{topic}{Path(urlsplit(source_url).path).suffix}"
     relative = Path("media/original") / filename
-    content = raw_bytes(data / relative, source_url)
+    snapshot = _fetch(data / relative, source_url)
     label = catalog.find("b", string=re.compile(rf"^{re.escape(title)}:$", re.I))
     credit = " ".join(str(label.next_sibling).strip(" ;\n").split()) if label else None
     return {
@@ -179,9 +180,9 @@ def cover_media(data: Path, topic: str, image: Tag, title: str, catalog: Tag) ->
         "file_type": "img",
         "source_url": source_url,
         "record_url": f"{BASE}/oae-reviews/{topic}",
-        "original_path": relative.as_posix(),
-        "sha256": digest(content),
-        "size": len(content),
+        "original_path": snapshot.path.relative_to(data).as_posix(),
+        "sha256": digest(snapshot.content),
+        "size": len(snapshot.content),
         "alt_en": str(image.get("alt", "")),
         "alt_ru": "",
         "credit": credit,
@@ -195,14 +196,15 @@ def cover_media(data: Path, topic: str, image: Tag, title: str, catalog: Tag) ->
     }
 
 
-def inline_media(data: Path, image: Tag, page_url: str) -> dict:
+def inline_media(data: Path, image: Tag, page_url: str) -> MediaRow:
+    """Return the inline media for the current review media operation."""
     source_url = urljoin(page_url, str(image["src"]))
     suffix = Path(urlsplit(source_url).path).suffix.lower()
     if suffix not in IMAGE_SUFFIXES:
         raise ValueError(f"Unsupported OAE image: {source_url}")
     slug = f"oae-inline-{digest(source_url.encode())[:20]}"
     relative = Path("media/original/review-topics") / f"{slug}{suffix}"
-    content = raw_bytes(data / relative, source_url)
+    snapshot = _fetch(data / relative, source_url)
     link = image.find_parent("a", href=True)
     return {
         "id": f"media:{slug}",
@@ -210,9 +212,9 @@ def inline_media(data: Path, image: Tag, page_url: str) -> dict:
         "file_type": "img",
         "source_url": source_url,
         "record_url": urljoin(page_url, str(link["href"])) if link else page_url,
-        "original_path": relative.as_posix(),
-        "sha256": digest(content),
-        "size": len(content),
+        "original_path": snapshot.path.relative_to(data).as_posix(),
+        "sha256": digest(snapshot.content),
+        "size": len(snapshot.content),
         "alt_en": str(image.get("alt", "")),
         "alt_ru": "",
         "title_en": "",

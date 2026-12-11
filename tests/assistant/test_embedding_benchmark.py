@@ -128,9 +128,7 @@ class EmbeddingBenchmarkTests(unittest.TestCase):
 
         modules = {
             "torch": Mock(),
-            "sentence_transformers": Mock(
-                SentenceTransformer=Mock(return_value=[Pooling()])
-            ),
+            "sentence_transformers": Mock(SentenceTransformer=Mock(return_value=[Pooling()])),
             "sentence_transformers.sentence_transformer.modules": Mock(Pooling=Pooling),
         }
         with (
@@ -138,9 +136,7 @@ class EmbeddingBenchmarkTests(unittest.TestCase):
             self.assertRaisesRegex(ValueError, "CLS pooling"),
         ):
             model, revision, _ = encode.MODELS["bge-m3"]
-            encode.bge_encoder(
-                {"device": "cpu", "dtype": "float32", "threads": 1}, model, revision
-            )
+            encode.bge_encoder({"device": "cpu", "dtype": "float32", "threads": 1}, model, revision)
 
     def test_prepare_requires_every_question_exactly_once(self):
         questions = {"q1": {}, "q2": {}}
@@ -150,9 +146,7 @@ class EmbeddingBenchmarkTests(unittest.TestCase):
         }
         with (
             TemporaryDirectory() as directory,
-            patch.object(
-                current_rerank, "replay_inputs", return_value=(questions, provenance)
-            ),
+            patch.object(current_rerank, "replay_inputs", return_value=(questions, provenance)),
         ):
             path = Path(directory) / "candidates.json"
             for ids in (["q1"], ["q1", "q1"], ["q1", "q2", "q2"], ["q1", "bad"]):
@@ -164,9 +158,7 @@ class EmbeddingBenchmarkTests(unittest.TestCase):
                                 "semantic_pool": 40,
                                 "min_score": -1.0,
                                 "arm": "qwen",
-                                "index_sha256": provenance["source_index"][
-                                    "index_sha256"
-                                ],
+                                "index_sha256": provenance["source_index"]["index_sha256"],
                                 "cases": [{"id": case_id} for case_id in ids],
                             }
                         ),
@@ -191,9 +183,7 @@ class EmbeddingBenchmarkTests(unittest.TestCase):
         }
         with (
             TemporaryDirectory() as directory,
-            patch.object(
-                current_rerank, "replay_inputs", return_value=({}, provenance)
-            ),
+            patch.object(current_rerank, "replay_inputs", return_value=({}, provenance)),
         ):
             path = Path(directory) / "candidates.json"
             cases = [
@@ -210,9 +200,7 @@ class EmbeddingBenchmarkTests(unittest.TestCase):
             ]
             for overrides, error in cases:
                 with self.subTest(error=error):
-                    path.write_text(
-                        json.dumps({**report, **overrides}), encoding="utf-8"
-                    )
+                    path.write_text(json.dumps({**report, **overrides}), encoding="utf-8")
                     with self.assertRaisesRegex(ValueError, error):
                         current_rerank.prepare([path])
 
@@ -241,9 +229,7 @@ class EmbeddingBenchmarkTests(unittest.TestCase):
             "source_index": {"manifest_sha256": "new index manifest"},
             "retrieval_code_sha256": {"app/catalog/search.py": "new search"},
         }
-        with patch.object(
-            current_rerank, "replay_inputs", return_value=({}, provenance)
-        ):
+        with patch.object(current_rerank, "replay_inputs", return_value=({}, provenance)):
             for key in provenance:
                 with self.subTest(key=key), self.assertRaisesRegex(ValueError, key):
                     current_rerank.evaluate({**provenance, key: "stale"}, {})
@@ -286,21 +272,15 @@ class EmbeddingBenchmarkTests(unittest.TestCase):
             ]
             with (
                 patch("sys.argv", argv),
-                patch.object(
-                    current_rerank, "replay_inputs", return_value=({}, provenance)
-                ),
+                patch.object(current_rerank, "replay_inputs", return_value=({}, provenance)),
             ):
                 current_rerank.main()
                 result = json.loads(output.read_bytes())
                 self.assertEqual(result["pools_sha256"], checksum(pool_path))
                 self.assertEqual(result["source_index"], provenance["source_index"])
-                self.assertEqual(
-                    result["retrieval_code_sha256"], provenance["retrieval_code_sha256"]
-                )
+                self.assertEqual(result["retrieval_code_sha256"], provenance["retrieval_code_sha256"])
                 self.assertEqual(result["embedding_arms"], arms)
-                self.assertEqual(
-                    result["rerankers"]["minilm"]["scores_sha256"], checksum(score_path)
-                )
+                self.assertEqual(result["rerankers"]["minilm"]["scores_sha256"], checksum(score_path))
                 self.assertEqual(result["rerankers"]["minilm"]["revision"], revision)
                 for key in ("pools_sha256", "revision"):
                     with self.subTest(key=key):

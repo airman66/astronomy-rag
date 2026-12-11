@@ -11,9 +11,9 @@ from app.assistant.client import AssistantUnavailable, Completion
 from app.assistant.prompts import ANSWER_PROMPT
 from app.assistant.retrieval import PACKING_VERSION
 from app.assistant.service import ModelReply
-from app.infra.config import LLMSettings
 from app.infra.files import write_json
 from app.llm.gigachat import GigaChatOAuth
+from app.llm.legacy import LLMSettings
 from app.llm.transport import LLMTransport
 from experiments.rag_ab import baseline, live, providers, report
 from experiments.rag_ab.gigachat import GigaChatClient
@@ -32,16 +32,26 @@ class ExperimentTests(unittest.IsolatedAsyncioTestCase):
         }
         with self.assertRaises(ValidationError):
             baseline.ModelReply.model_validate(reply)
-        self.assertEqual(ModelReply.model_validate({**reply, "article_fallback": "default", "article_reference": None}).blocks[0].evidence_ids[-1], "e8")
+        self.assertEqual(
+            ModelReply.model_validate({**reply, "article_fallback": "default", "article_reference": None})
+            .blocks[0]
+            .evidence_ids[-1],
+            "e8",
+        )
 
     async def test_provider_comparison_scores_complete_checkpoint_without_oauth(self) -> None:
         out = temporary_dir(self)
         case = {"id": "star", "question": "What is a star?", "locale": "en", "expected_modes": ["term"]}
         snapshot = {
-            "suite_sha256": {"legacy": "suite"}, "index": {"corpus_sha256": "corpus"},
-            "index_manifest_sha256": "index", "results": [{
-                "id": "star", "configs": {"6x8500": {"evidence": []}},
-            }],
+            "suite_sha256": {"legacy": "suite"},
+            "index": {"corpus_sha256": "corpus"},
+            "index_manifest_sha256": "index",
+            "results": [
+                {
+                    "id": "star",
+                    "configs": {"6x8500": {"evidence": []}},
+                }
+            ],
         }
         write_json(out / "legacy-retrieval.json", {**snapshot, "packing_version": PACKING_VERSION})
         rows = [
@@ -57,7 +67,9 @@ class ExperimentTests(unittest.IsolatedAsyncioTestCase):
             patch.object(providers, "questions_with_sha", return_value=([case], "suite")),
             patch.object(providers, "checksum", return_value="index"),
             patch.object(providers.storage, "corpus_version", return_value="corpus"),
-            patch.object(providers.GigaChatClient, "access_token", side_effect=AssertionError("Unexpected OAuth")),
+            patch.object(
+                providers.GigaChatClient, "access_token", side_effect=AssertionError("Unexpected OAuth")
+            ),
             patch("builtins.print"),
         ):
             await providers.compare("A")
@@ -81,7 +93,8 @@ class ExperimentTests(unittest.IsolatedAsyncioTestCase):
         response = {
             "mode": "general",
             "coverage": "complete",
-            "article_fallback": "default", "article_reference": None,
+            "article_fallback": "default",
+            "article_reference": None,
             "definition_id": None,
             "blocks": [{"text": "Gravity keeps planets in orbit.", "evidence_ids": []}],
         }
@@ -98,6 +111,13 @@ class ExperimentTests(unittest.IsolatedAsyncioTestCase):
         system, payload = writer.complete.call_args.args
         self.assertEqual(system, ANSWER_PROMPT)
         self.assertNotIn("validated_plan", payload)
+
+    async def test_trial_passes_the_answer_locale_to_evidence_hydration(self) -> None:
+        snapshot: PackedContext = {"evidence": [], "ranks": [], "retrieval_ms": 0.0, "chars": 0}
+        case = {"id": "star", "question": "Что такое звезда?", "locale": "ru"}
+        with patch.object(live, "hydrate", return_value={}) as hydrate:
+            await trial(case, snapshot, "direct", AsyncMock(), AsyncMock(), version="direct")
+        hydrate.assert_called_once_with(snapshot["evidence"], locale="ru")
 
     async def test_resume_only_runs_missing_keys(self) -> None:
         checkpoint = temporary_dir(self) / "responses.jsonl"
@@ -125,7 +145,9 @@ class ExperimentTests(unittest.IsolatedAsyncioTestCase):
 
                 worker.assert_awaited_once_with("b")
                 self.assertEqual(list(rows), ["a", "b"])
-                self.assertEqual([json.loads(line) for line in checkpoint.read_bytes().splitlines()], list(rows.values()))
+                self.assertEqual(
+                    [json.loads(line) for line in checkpoint.read_bytes().splitlines()], list(rows.values())
+                )
 
     async def test_resume_rejects_corrupt_complete_lines(self) -> None:
         checkpoint = temporary_dir(self) / "grades.jsonl"
@@ -157,16 +179,36 @@ class ExperimentTests(unittest.IsolatedAsyncioTestCase):
             "results": [{"id": "a", "configs": {"8x11000": snapshot}}],
         }
         write_json(schedule_path, {"a": ["A"]})
-        trial_mock = self.enterContext(patch.object(live, "trial", return_value={
-            "id": "a", "variant": "A", "result": {
-                "answer": "First answer", "mode": "general", "coverage": "complete", "grounding": "model",
-                "sources": [], "images": [], "blocks": [], "primary_url": None,
-            },
-        }))
+        trial_mock = self.enterContext(
+            patch.object(
+                live,
+                "trial",
+                return_value={
+                    "id": "a",
+                    "variant": "A",
+                    "result": {
+                        "answer": "First answer",
+                        "mode": "general",
+                        "coverage": "complete",
+                        "grounding": "model",
+                        "sources": [],
+                        "images": [],
+                        "blocks": [],
+                        "primary_url": None,
+                    },
+                },
+            )
+        )
         label = live.blind_label("a", "A", "repeat")
-        grade_mock = self.enterContext(patch.object(live, "grade", return_value={
-            label: {"request_met": True, "correct": True, "grounded": True},
-        }))
+        grade_mock = self.enterContext(
+            patch.object(
+                live,
+                "grade",
+                return_value={
+                    label: {"request_met": True, "correct": True, "grounded": True},
+                },
+            )
+        )
         settings = LLMSettings("deepseek", "deepseek-flash", "unused")
 
         write_json(snapshot_path, {**retrieval, "packing_version": "old"})
@@ -178,7 +220,10 @@ class ExperimentTests(unittest.IsolatedAsyncioTestCase):
 
         for path, data in (
             (suite_path, {"questions": [{**case, "question": "Updated question?"}]}),
-            (snapshot_path, {**retrieval, "results": [{"id": "a", "configs": {"8x11000": {**snapshot, "chars": 1}}}]}),
+            (
+                snapshot_path,
+                {**retrieval, "results": [{"id": "a", "configs": {"8x11000": {**snapshot, "chars": 1}}}]},
+            ),
             (schedule_path, {"a": ["B"]}),
         ):
             with self.subTest(file=path.name):
@@ -203,14 +248,32 @@ class ExperimentTests(unittest.IsolatedAsyncioTestCase):
             write_json(root / f"{name}.json", {"questions": []})
         write_json(root / "manual-review.json", {})
         write_json(root / "legacy-live.json", {"results": []})
-        write_json(root / "retrieval.json", {"metrics": {}, "results": [{
-            "id": "a", "candidates": {"lexical_sections": [1], "semantic_40": [1]},
-            "configs": {"8x8500": {"ranks": [None]}, "8x11000": {"ranks": [7]}},
-        }]})
+        write_json(
+            root / "retrieval.json",
+            {
+                "metrics": {},
+                "results": [
+                    {
+                        "id": "a",
+                        "candidates": {"lexical_sections": [1], "semantic_40": [1]},
+                        "configs": {"8x8500": {"ranks": [None]}, "8x11000": {"ranks": [7]}},
+                    }
+                ],
+            },
+        )
         row = {
-            "id": "a", "label": "blind", "variant": "A", "usage": {}, "latency_ms": 1, "calls": [],
+            "id": "a",
+            "label": "blind",
+            "variant": "A",
+            "usage": {},
+            "latency_ms": 1,
+            "calls": [],
             "result": {"mode": "explain", "coverage": "complete", "answer": "Answer", "sources": []},
-            "passed": True, "quality": True, "mode_correct": True, "coverage_correct": True, "source_valid": True,
+            "passed": True,
+            "quality": True,
+            "mode_correct": True,
+            "coverage_correct": True,
+            "source_valid": True,
             "grade": {"used_facts": [False]},
         }
         for phase in report.PHASES:

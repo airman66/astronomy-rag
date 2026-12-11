@@ -1,30 +1,55 @@
 """Resolve paths recorded in raw media metadata and illustration manifests."""
 
 import json
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Any, cast
 
 from app.catalog.corpus import record_files
 from app.infra.files import checksum
+from app.infra.json_types import object_mapping
 
 IMAGE_SUFFIXES = frozenset((".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg"))
 REVIEW_SOURCE_PDFS = Path("raw/reviews")
 REVIEW_TRANSLATED_PDFS = Path("media/ru/review-pdf")
 
 
+def previous_covers(item: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    """Read the retained cover versions, including an older single-version entry."""
+    previous: object = item.get("previous")
+    if previous is None:
+        return
+    entries = cast(list[object], previous) if isinstance(previous, list) else [previous]
+    for entry in entries:
+        yield object_mapping(entry)
+
+
+def cover_versions(item: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    """Yield every file referenced by a cover entry."""
+    if item["status"] in ("generated", "approved"):
+        yield item
+    yield from previous_covers(item)
+
+
+def recorded_file(data_root: Path, filename: str) -> Path:
+    """Interpret a stored media name without following symbolic links."""
+    stored = Path(filename)
+    if stored.is_absolute():
+        return stored
+    if stored.parts[:1] == ("data",):
+        return data_root.joinpath(*stored.parts[1:])
+    if data_root.parts and stored.parts[: len(data_root.parts)] == data_root.parts:
+        return stored
+    return data_root / stored
+
+
 def local_file(data_root: Path, filename: str | None) -> Path | None:
+    """Resolve an existing media file inside the data directory."""
     if not filename:
         return None
     root = data_root.resolve()
     stored = Path(filename)
-    if stored.is_absolute():
-        path = stored
-    elif stored.parts[:1] == ("data",):
-        path = root.joinpath(*stored.parts[1:])
-    elif data_root.parts and stored.parts[: len(data_root.parts)] == data_root.parts:
-        path = stored
-    else:
-        path = root / stored
-    path = path.resolve()
+    path = recorded_file(data_root, filename).resolve()
     if path.is_relative_to(root) and path.is_file():
         return path
     # Older imports sometimes recorded the path with the original DATA_DIR prefix.
@@ -35,7 +60,16 @@ def local_file(data_root: Path, filename: str | None) -> Path | None:
     return None
 
 
-def review_pdf(root: Path, record: dict, locale: str) -> Path | None:
+def cover_file(root: Path, filename: str | None) -> Path | None:
+    """Resolve a cover below the illustration directory."""
+    path = local_file(root, filename)
+    return (
+        path if path is not None and path.is_relative_to((root / "media/illustrations").resolve()) else None
+    )
+
+
+def review_pdf(root: Path, record: dict[str, Any], locale: str) -> Path | None:
+    """Find the source or translated PDF for an article."""
     source = record["source"]
     if source.get("type") != "oae_review_document":
         return None
@@ -51,22 +85,27 @@ def review_pdf(root: Path, record: dict, locale: str) -> Path | None:
     return None
 
 
-def localized_filename(item: dict, locale: str) -> str | None:
+def localized_filename(item: dict[str, Any], locale: str) -> str | None:
+    """Choose the requested locale's media file with an original fallback."""
     if locale == "ru" and item.get("ru_path"):
         return item["ru_path"]
     return item.get("original_path")
 
 
-def localized_digest(item: dict, locale: str) -> str | None:
+def localized_digest(item: dict[str, Any], locale: str) -> str | None:
+    """Select the digest corresponding to the file served for this locale."""
     return item.get("ru_sha256") if locale == "ru" and item.get("ru_path") else item.get("sha256")
 
 
 def media_file_url(identifier: str, locale: str, digest: str | None) -> str:
+    """Build the canonical media URL with an optional cache version."""
     url = f"/api/v1/media/{identifier}/file?locale={locale}"
     return f"{url}&v={digest}" if digest else url
 
 
-def inspect_media_files(root: Path, *, verify_hashes: bool = False, require_hashes: bool = False) -> dict:
+def inspect_media_files(
+    root: Path, *, verify_hashes: bool = False, require_hashes: bool = False
+) -> dict[str, Any]:
     """Check media references, hashing each deployed path at most once."""
     paths: dict[tuple[str, str], Path | None] = {}
     checksums: dict[tuple[str, str], str] = {}
@@ -95,7 +134,11 @@ def inspect_media_files(root: Path, *, verify_hashes: bool = False, require_hash
                 elif require_hashes:
                     invalid.append(item)
     return {
-        "expected_files": len(paths), "present_files": len(paths) - len(missing), "hashes_checked": len(checksums),
-        "missing_count": len(missing), "checksum_errors": len(invalid),
-        "missing": missing, "invalid": invalid,
+        "expected_files": len(paths),
+        "present_files": len(paths) - len(missing),
+        "hashes_checked": len(checksums),
+        "missing_count": len(missing),
+        "checksum_errors": len(invalid),
+        "missing": missing,
+        "invalid": invalid,
     }

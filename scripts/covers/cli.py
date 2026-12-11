@@ -17,6 +17,7 @@ from scripts.covers.sources import discover_all
 
 
 def main() -> None:
+    """Parse options and run the cli command."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "command",

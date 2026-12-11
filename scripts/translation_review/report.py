@@ -7,16 +7,8 @@ from typing import Any
 from app.pipeline.translate import protected_tokens
 from app.pipeline.translation_fields import fields
 from scripts.translation_review.common import (
-    APPLIED,
-    REPORT,
-    REVIEW,
-    REVIEW_CORPUS,
-    REVIEW_MODEL,
     REVIEW_PROMPT_VERSION,
     REVIEW_VERSIONS,
-    SUMMARY,
-    VERIFY,
-    VERIFY_MODEL,
     VERIFY_PROMPT_VERSION,
     VERIFY_VERSIONS,
     latest,
@@ -27,13 +19,39 @@ from scripts.translation_review.common import (
     read_jsonl,
     write_json,
 )
+from scripts.translation_review.proposals import independent, latest_decisions, verification_item
+from scripts.translation_review.settings import AuditSettings
 
 
-def run_report(records: dict[str, dict[str, Any]], units_payload: dict[str, Any]) -> dict[str, Any]:
-    units = units_payload["units"]
-    reviews = latest(read_jsonl(REVIEW), REVIEW_VERSIONS)
-    verifications = latest(read_jsonl(VERIFY), VERIFY_VERSIONS)
-    runs = json.loads(APPLIED.read_text(encoding="utf-8"))["runs"] if APPLIED.exists() else []
+def run_report(
+    records: dict[str, dict[str, Any]], units_payload: dict[str, Any], settings: AuditSettings
+) -> dict[str, Any]:
+    """Summarize review decisions and canonical edits for every record."""
+    units: dict[str, dict[str, Any]] = units_payload["units"]
+    reviews = latest(read_jsonl(settings.journal("review.jsonl")), REVIEW_VERSIONS)
+    verifier_rows = read_jsonl(settings.journal("verify.jsonl"))
+    bound = latest_decisions(verifier_rows, VERIFY_VERSIONS)
+    current_decisions: dict[tuple[str, str], dict[str, Any]] = {}
+    for unit_id, review in reviews.items():
+        unit = units.get(unit_id)
+        if not unit or unit["context_record"] not in records or review["verdict"] != "fix":
+            continue
+        proposal = verification_item(review, units, records)
+        key = (unit_id, proposal["proposal_sha256"])
+        if key in bound and independent(bound[key], review):
+            current_decisions[key] = bound[key]
+    historical = latest(
+        [row for row in verifier_rows if not row.get("proposal_sha256") and isinstance(row.get("unit"), str)],
+        VERIFY_VERSIONS,
+    )
+    historical_verifications = [
+        *historical.values(),
+        *(row for key, row in bound.items() if key not in current_decisions),
+    ]
+    applied_path = settings.journal("applied.json")
+    runs: list[dict[str, Any]] = (
+        json.loads(applied_path.read_text(encoding="utf-8"))["runs"] if applied_path.exists() else []
+    )
     applied_by_field: dict[tuple[str, str], dict[str, Any]] = {}
     for run in runs:  # later runs refine earlier fixes of the same field; keep the original "old"
         for row in run["applied"]:
@@ -41,7 +59,7 @@ def run_report(records: dict[str, dict[str, Any]], units_payload: dict[str, Any]
             applied_by_field[key] = (
                 {**row, "old": applied_by_field[key]["old"]} if key in applied_by_field else row
             )
-    for record_id, path, current, definition in manual_definition_edits(records):
+    for record_id, path, current, definition in manual_definition_edits(records, settings):
         key = (record_id, path)
         applied_by_field[key] = {
             "old": applied_by_field.get(key, {}).get("old", definition["previous_ru"]),
@@ -52,7 +70,7 @@ def run_report(records: dict[str, dict[str, Any]], units_payload: dict[str, Any]
         }
     manual = {
         (record_id, path): current
-        for edits in (manual_media_edits(records), manual_page_edits(records))
+        for edits in (manual_media_edits(records, settings), manual_page_edits(records, settings))
         for record_id, path, current in edits
     }
     for key, current in manual.items():
@@ -64,11 +82,12 @@ def run_report(records: dict[str, dict[str, Any]], units_payload: dict[str, Any]
                 "source": "manual_review",
                 "verification": "compared_to_original",
             }
-    disputed_by_field = defaultdict(list)
-    for row in runs[-1]["disputed"] if runs else []:
+    disputed_by_field: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+    disputes: list[dict[str, Any]] = runs[-1]["disputed"] if runs else []
+    for row in disputes:
         if row["unit"] in units:
             disputed_by_field[(row["record_id"], row["path"])].append(row)
-    unit_of_field = {}
+    unit_of_field: dict[tuple[str, str], dict[str, Any]] = {}
     for unit in units.values():
         for record_id, ru_path in unit["occurrences"]:
             unit_of_field[(record_id, ru_path)] = unit
@@ -79,9 +98,14 @@ def run_report(records: dict[str, dict[str, Any]], units_payload: dict[str, Any]
             if kind in ("category", "link", "heading") and len(unit["en"]) <= 80:
                 variants[(kind, unit["en"])].add(unit["ru"])
     report_records: dict[str, Any] = {}
-    totals = Counter()
+    totals: Counter[str] = Counter()
     for record_id, record in records.items():
-        checked, issues, fixed, disputed, source_errors, deterministic = [], [], [], [], [], []
+        checked: list[list[str | None]] = []
+        issues: list[dict[str, object]] = []
+        fixed: list[dict[str, object]] = []
+        disputed: list[dict[str, object]] = []
+        source_errors: list[dict[str, object]] = []
+        deterministic: list[dict[str, object]] = []
         for field in fields(record):
             key = (record_id, field["ru_path"])
             unit = unit_of_field.get(key)
@@ -199,21 +223,26 @@ def run_report(records: dict[str, dict[str, Any]], units_payload: dict[str, Any]
             "deterministic": deterministic,
         }
     review_models = Counter(row.get("model", "?") for row in reviews.values())
-    verify_models = Counter(row.get("model", "?") for row in verifications.values())
-    report = {
+    verify_models = Counter(row.get("model", "?") for row in current_decisions.values())
+    for counter in ("fields", "fixed", "disputed", "source_errors"):
+        totals.setdefault(counter, 0)
+    report: dict[str, Any] = {
         "schema_version": 1,
         "generated_at": now(),
         "method": (
             "В отчёте учтены ручная сверка, вердикты прежних автоматических проверок и "
             "детерминированные проверки. Ручная сверка подтверждается контрольными суммами "
             "пары EN/RU и отмечается как manual_ok. Статусы review записей не меняются."
-            if REVIEW_CORPUS else
-            "Автоматическое ревью: рецензент-модель проверяет каждое поле в контексте записи, каждое предложенное исправление независимо проверяет другая модель, затем детерминированные проверки. Не является подтверждением человеком; статусы review записей не меняются."
+            if settings.review_corpus
+            else "Автоматическое ревью: рецензент-модель проверяет каждое поле в контексте записи, каждое предложенное исправление независимо проверяет другая модель, затем детерминированные проверки. Не является подтверждением человеком; статусы review записей не меняются."
         ),
-        "models": {"review": REVIEW_MODEL, "verify": VERIFY_MODEL},
+        "models": {"review": settings.review_model, "verify": settings.verify_model},
         "models_used": {
             "review_units_by_model": dict(review_models),
             "verified_proposals_by_model": dict(verify_models),
+            "historical_verifications_by_model": dict(
+                Counter(row.get("model", "?") for row in historical_verifications)
+            ),
         },
         "prompt_versions": {"review": REVIEW_PROMPT_VERSION, "verify": VERIFY_PROMPT_VERSION},
         "field_columns": ["ru_path", "review_unit", "verdict"],
@@ -221,30 +250,33 @@ def run_report(records: dict[str, dict[str, Any]], units_payload: dict[str, Any]
         | {
             "records": len(report_records),
             "review_units": len(units),
-            "verified_proposals": len(verifications),
+            "verified_proposals": len(current_decisions),
+            "historical_verifications": len(historical_verifications),
         },
         "records": report_records,
     }
-    write_json(REPORT, report)
-    write_summary(report)
+    write_json(settings.journal("report.json"), report)
+    write_summary(report, settings)
     print(json.dumps(report["totals"], ensure_ascii=False), flush=True)
     return report
 
 
-def write_summary(report: dict[str, Any]) -> None:
+def write_summary(report: dict[str, Any], settings: AuditSettings) -> None:
+    """Render the machine-readable review report as editorial Markdown."""
     totals = report["totals"]
-    types = Counter()
+    types: Counter[str] = Counter()
     for record in report["records"].values():
         for item in record["fixed"]:
             types.update(item["types"])
     lines = [
-        "# Ревью переводов OAE Reviews" if REVIEW_CORPUS else "# Ревью переводов глоссария",
+        "# Ревью переводов OAE Reviews" if settings.review_corpus else "# Ревью переводов глоссария",
         "",
         report["method"],
         "",
         f"- Учтено {totals['records']} записей, {totals['fields']} полей и {totals['review_units']} уникальных пар EN/RU.",
         f"- Вердикты по полям: сверено вручную {totals.get('verdict_manual_ok', 0)}, ok {totals.get('verdict_ok', 0)}, исправить {totals.get('verdict_fix', 0)}, ошибка оригинала {totals.get('verdict_source_error', 0)}, спорно {totals.get('verdict_uncertain', 0)}, не проверено {totals.get('verdict_pending', 0) + totals.get('not_covered', 0)}.",
         f"- Исправлено полей: {totals['fixed']}, из них без независимой проверки (решение заказчика, второй проход рецензента): {totals.get('fixed_without_verification', 0)}; спорных мест: {totals['disputed']}; замечаний к английскому оригиналу: {totals['source_errors']}.",
+        f"- Актуальных решений независимой проверки — {totals['verified_proposals']}. Исторических решений — {totals['historical_verifications']}.",
         "- Типы исправлений: " + ", ".join(f"{name} {count}" for name, count in types.most_common()) + ".",
         "",
         "Модели по фактическим записям журналов: рецензент — "
@@ -268,4 +300,6 @@ def write_summary(report: dict[str, Any]) -> None:
                 continue  # the same English text is stored in several fields of one record
             seen.add(item["note"])
             lines.append(f"- `{record_id}` `{item['path']}`: {item['note']}")
-    SUMMARY.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8", newline="\n")
+    settings.journal("summary.md").write_text(
+        "\n".join(lines).rstrip() + "\n", encoding="utf-8", newline="\n"
+    )

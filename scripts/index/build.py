@@ -7,23 +7,41 @@ import json
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any, TypedDict, cast
 
 import faiss
 import numpy as np
 
+from app.catalog import index as index_store
 from app.catalog.bge import encode
 from app.catalog.embedding import ENCODING, ENCODING_SHA256
 from app.catalog.index import (
     CHUNK_MANIFEST_NAME,
     MANIFEST_NAME,
     index_writer,
-    read_chunks,
 )
 from app.infra.files import checksum, write_json
 from scripts.index.cache import cache_path, read_cache, save_cache
 
 
+class BuiltChunk(TypedDict):
+    """One chunk row as written to ``chunks.jsonl`` and needed for indexing."""
+
+    id: str
+    content_hash: str
+    search_text: str
+
+
+class VectorMapEntry(TypedDict):
+    """Position of one chunk vector inside the FAISS index."""
+
+    vector_id: int
+    chunk_id: str
+    content_hash: str
+
+
 def main() -> None:
+    """Parse command-line arguments and rebuild the index directory."""
     parser = argparse.ArgumentParser()
     parser.add_argument("index_dir", type=Path)
     parser.add_argument("--batch-size", type=int, default=16)
@@ -32,6 +50,7 @@ def main() -> None:
 
 
 def build(root: Path, batch_size: int) -> None:
+    """Rebuild the FAISS index under ``root``, holding the exclusive writer lock."""
     if not 1 <= batch_size <= 32:
         raise ValueError("Embedding batch size must be between 1 and 32")
     with index_writer(root):
@@ -39,13 +58,14 @@ def build(root: Path, batch_size: int) -> None:
 
 
 def _build(root: Path, batch_size: int) -> None:
+    """Write the index, vector map and manifest while the caller owns the lock."""
     chunks_file = root / "chunks.jsonl"
     config_file = root / CHUNK_MANIFEST_NAME
     config_bytes = config_file.read_bytes()
-    source = json.loads(config_bytes)
+    source: dict[str, Any] = json.loads(config_bytes)
     if not source.get("corpus_sha256"):
         raise ValueError("Missing corpus provenance; rebuild chunks first")
-    chunks = read_chunks(chunks_file)
+    chunks = cast("list[BuiltChunk]", cast("Any", index_store).read_chunks(chunks_file))
     if checksum(chunks_file) != source["chunks_sha256"] or len(chunks) != source["chunk_count"]:
         raise ValueError("Chunk manifest does not match chunks.jsonl")
     if not chunks:
@@ -53,7 +73,7 @@ def _build(root: Path, batch_size: int) -> None:
     cache_file = cache_path(root, ENCODING_SHA256)
     cache = read_cache(cache_file)
     keys = [row["content_hash"] for row in chunks]
-    missing_by_hash = {}
+    missing_by_hash: dict[str, BuiltChunk] = {}
     for row in chunks:
         key = row["content_hash"]
         if key not in cache:
@@ -75,8 +95,8 @@ def _build(root: Path, batch_size: int) -> None:
     if not np.allclose(np.linalg.norm(matrix, axis=1), 1.0, atol=1e-4):
         raise ValueError("Cached vectors must have unit L2 norm")
     index = faiss.IndexFlatIP(matrix.shape[1])
-    index.add(matrix)
-    mapping = [
+    cast("Any", index).add(matrix)
+    mapping: list[VectorMapEntry] = [
         {"vector_id": i, "chunk_id": row["id"], "content_hash": row["content_hash"]}
         for i, row in enumerate(chunks)
     ]

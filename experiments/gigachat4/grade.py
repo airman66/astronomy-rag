@@ -5,17 +5,20 @@ import fcntl
 import hashlib
 import json
 from collections import Counter
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, StringConstraints
 
 from app.catalog import storage
+from app.evaluation import matches_source, percentile, valid_sources
+from app.evaluation.artifacts import frozen_digest as digest
+from app.evaluation.artifacts import read_json
+from app.evaluation.metrics import usage_totals
 from app.infra.files import checksum, write_bytes, write_json
 from experiments.gigachat4.providers import MODELS
-from experiments.gigachat4.run import EVAL, QUESTIONS, digest, read_json
-from experiments.rag_ab.live import usage_totals
-from scripts.evaluation.retrieval import matches_source, percentile, valid_sources
+from experiments.gigachat4.run import EVAL, QUESTIONS
 
 RUBRIC = EVAL / "astronomy_v1_rubric.json"
 REVIEW_GUIDE = """Blindly grade the provided astronomy answer, using the rubric only as evaluation data.
@@ -34,50 +37,53 @@ from the requested coverage. If no separate note exists, note_met=true. Judge on
 
 
 class FactGrade(BaseModel):
+    """Structured fields for the fact grade."""
+
     model_config = ConfigDict(extra="forbid", strict=True)
     correct: bool
     supported: bool
 
 
 class Grade(BaseModel):
+    """Structured fields for the grade."""
+
     model_config = ConfigDict(extra="forbid", strict=True)
     facts: list[FactGrade]
     language_ok: bool
     material_error: bool
     note_met: bool
-    comment: Annotated[
-        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1400)
-    ]
+    comment: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1400)]
 
 
-def indexed(rows: list[dict]) -> dict[str, dict]:
+def indexed(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Return the indexed for the current grade operation."""
     result = {row["id"]: row for row in rows}
     if len(result) != len(rows):
         raise ValueError("Duplicate IDs")
     return result
 
 
-def matches(item: dict, option: dict) -> bool:
-    return matches_source(item, option["source"]) and " ".join(
-        option.get("quote", "").split()
-    ) in " ".join(item["text"].split())
+def matches(item: Mapping[str, Any], option: Mapping[str, Any]) -> bool:
+    """Return the matches for the current grade operation."""
+    return matches_source(item, option["source"]) and " ".join(option.get("quote", "").split()) in " ".join(
+        item["text"].split()
+    )
 
 
-def reference_key(item: dict) -> tuple[str, str, str | None]:
+def reference_key(item: Mapping[str, Any]) -> tuple[str, str, str | None]:
+    """Return the reference key for the current grade operation."""
     return item["record_id"], item["section_id"], item.get("chunk_id")
 
 
-def validate_suite() -> tuple[dict[str, dict], dict[str, dict]]:
+def validate_suite() -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
+    """Validate the suite."""
     question_file = read_json(QUESTIONS)
     rubric_file = read_json(RUBRIC)
     questions = indexed(question_file["questions"])
     rubrics = indexed(rubric_file["rubric"])
     if (question_file["schema_version"], rubric_file["schema_version"]) != (1, 1):
         raise ValueError("Unsupported dataset version")
-    if (
-        set(questions) != {f"q{i:03}" for i in range(1, 101)}
-        or questions.keys() != rubrics.keys()
-    ):
+    if set(questions) != {f"q{i:03}" for i in range(1, 101)} or questions.keys() != rubrics.keys():
         raise ValueError("Dataset and rubric must contain the same 100 IDs")
     if Counter(row["locale"] for row in questions.values()) != {"ru": 50, "en": 50}:
         raise ValueError("Dataset must contain 50 RU and 50 EN questions")
@@ -92,9 +98,7 @@ def validate_suite() -> tuple[dict[str, dict], dict[str, dict]]:
             "requested_mode",
         }:
             raise ValueError(f"{case_id}: unexpected input field")
-        if (context := case.get("context_record_id")) and not storage.get_record(
-            context
-        ):
+        if (context := case.get("context_record_id")) and not storage.get_record(context):
             raise ValueError(f"{case_id}: missing page context {context}")
         for fact in rubrics[case_id]["facts"]:
             for option in fact["sources"]:
@@ -103,7 +107,7 @@ def validate_suite() -> tuple[dict[str, dict], dict[str, dict]]:
                 texts = [
                     section.get("body_ru" if case["locale"] == "ru" else "body", "")
                     for section in (record or {}).get("sections", [])
-                    if section["id"] == section_id
+                    if section.get("id") == section_id
                 ]
                 if not any(
                     text
@@ -121,23 +125,17 @@ def validate_suite() -> tuple[dict[str, dict], dict[str, dict]]:
     return questions, rubrics
 
 
-def first_rank(sources: list[dict], options: list[dict]) -> int | None:
+def first_rank(sources: list[dict[str, Any]], options: list[dict[str, Any]]) -> int | None:
+    """Return the first rank for the current grade operation."""
     return next(
-        (
-            rank
-            for rank, item in enumerate(sources, 1)
-            if any(matches(item, option) for option in options)
-        ),
+        (rank for rank, item in enumerate(sources, 1) if any(matches(item, option) for option in options)),
         None,
     )
 
 
-def retrieval_row(snapshot: dict, rule: dict) -> dict:
-    ranks = [
-        first_rank(snapshot["evidence"], fact["sources"])
-        for fact in rule["facts"]
-        if fact["sources"]
-    ]
+def retrieval_row(snapshot: dict[str, Any], rule: dict[str, Any]) -> dict[str, Any]:
+    """Return the retrieval row for the current grade operation."""
+    ranks = [first_rank(snapshot["evidence"], fact["sources"]) for fact in rule["facts"] if fact["sources"]]
     return {
         "id": snapshot["id"],
         "category": rule["category"],
@@ -150,35 +148,37 @@ def retrieval_row(snapshot: dict, rule: dict) -> dict:
 
 
 def citation_checks(
-    result: dict, evidence: list[dict], rule: dict
-) -> tuple[dict, list[dict]]:
-    by_ref = {reference_key(item): item for item in evidence}
-    cited = [by_ref.get(reference_key(item)) for item in result["sources"]]
-    prompt_blocks = [
-        {
-            "text": block["text"],
-            "passages": [
-                {
-                    "source": f"{item['record_id']}#{item['section_id']}",
-                    "text": item["text"],
-                }
-                for index in block["source_indices"]
-                if 0 <= index < len(cited) and (item := cited[index]) is not None
-            ],
-        }
-        for block in result["blocks"]
-    ]
+    result: dict[str, Any], evidence: list[dict[str, Any]], rule: dict[str, Any]
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Return the citation checks for the current grade operation."""
+    by_ref: dict[tuple[str, str, str | None], dict[str, Any]] = {
+        reference_key(item): item for item in evidence
+    }
+    cited: list[dict[str, Any] | None] = []
+    for source in result["sources"]:
+        cited.append(by_ref.get(reference_key(source)))
+    prompt_blocks: list[dict[str, Any]] = []
+    for block in result["blocks"]:
+        passages: list[dict[str, str]] = []
+        for index in block["source_indices"]:
+            source_index = int(index)
+            cited_item = cited[source_index] if 0 <= source_index < len(cited) else None
+            if cited_item is not None:
+                passages.append(
+                    {
+                        "source": f"{cited_item['record_id']}#{cited_item['section_id']}",
+                        "text": cited_item["text"],
+                    }
+                )
+        prompt_blocks.append({"text": block["text"], "passages": passages})
     source_kind = rule.get("source_kind")
     actual_sources = [item for item in cited if item is not None]
     return {
         "citation_integrity": valid_sources(result, evidence),
         "source_kind": not source_kind
-        or all(
-            item["record_id"].startswith(f"{source_kind}:") for item in actual_sources
-        ),
+        or all(item["record_id"].startswith(f"{source_kind}:") for item in actual_sources),
         "expected_citations": all(
-            not fact["sources"]
-            or first_rank(actual_sources, fact["sources"]) is not None
+            not fact["sources"] or first_rank(actual_sources, fact["sources"]) is not None
             for fact in rule["facts"]
         ),
     }, prompt_blocks
@@ -186,7 +186,13 @@ def citation_checks(
 
 def prepare_grading(
     out: Path, *, partial: bool = False
-) -> tuple[dict, list[dict], dict[str, dict], dict[str, dict]]:
+) -> tuple[
+    dict[str, Any],
+    list[dict[str, Any]],
+    dict[str, dict[str, Any]],
+    dict[str, dict[str, Any]],
+]:
+    """Prepare the grading."""
     questions, rubric = validate_suite()
     inputs_file = out / "inputs.json"
     frozen = read_json(inputs_file)
@@ -197,13 +203,10 @@ def prepare_grading(
     snapshots = indexed(frozen["inputs"])
     if snapshots.keys() != questions.keys():
         raise ValueError("Frozen inputs do not cover the full dataset")
-    retrieval = [
-        retrieval_row(snapshot, rubric[case_id])
-        for case_id, snapshot in snapshots.items()
-    ]
-    by_label: dict[str, dict] = {}
-    audit: dict[str, dict] = {}
-    providers: dict[str, dict] = {}
+    retrieval = [retrieval_row(snapshot, rubric[case_id]) for case_id, snapshot in snapshots.items()]
+    by_label: dict[str, dict[str, Any]] = {}
+    audit: dict[str, dict[str, Any]] = {}
+    providers: dict[str, dict[str, Any]] = {}
     for provider in MODELS:
         answers = out / f"{provider}-answers.jsonl"
         if not answers.exists():
@@ -216,20 +219,14 @@ def prepare_grading(
         if partial and data and not data.endswith(b"\n"):
             data = data.rpartition(b"\n")[0]
         rows = indexed([json.loads(line) for line in data.splitlines()])
-        if not rows.keys() <= snapshots.keys() or (
-            not partial and rows.keys() != snapshots.keys()
-        ):
+        if not rows.keys() <= snapshots.keys() or (not partial and rows.keys() != snapshots.keys()):
             raise ValueError(f"{provider}: checkpoint does not cover the full dataset")
         providers[provider] = config_file
         for case_id, row in rows.items():
             snapshot = snapshots[case_id]
             if row["request_sha256"] != digest([frozen["system"], snapshot["payload"]]):
-                raise ValueError(
-                    f"{provider} {case_id}: request differs from the frozen input"
-                )
-            label = hashlib.sha256(
-                f"{provider}:{questions_sha}:{case_id}".encode()
-            ).hexdigest()[:16]
+                raise ValueError(f"{provider} {case_id}: request differs from the frozen input")
+            label = hashlib.sha256(f"{provider}:{questions_sha}:{case_id}".encode()).hexdigest()[:16]
             rule = rubric[case_id]
             detail = audit[label] = {
                 "id": case_id,
@@ -253,19 +250,14 @@ def prepare_grading(
             if result is None:
                 continue
             proposed = row["proposed"]
-            raw_ids = {
-                evidence_id
-                for block in proposed["blocks"]
-                for evidence_id in block["evidence_ids"]
-            }
+            raw_ids = {evidence_id for block in proposed["blocks"] for evidence_id in block["evidence_ids"]}
             if proposed["definition_id"]:
                 raw_ids.add(proposed["definition_id"])
             citations, blocks = citation_checks(result, snapshot["evidence"], rule)
             detail["checks"] = {
                 "mode": result["mode"] == rule["mode"],
                 "coverage": result["coverage"] == rule["coverage"],
-                "raw_citation_ids": raw_ids
-                <= {item["id"] for item in snapshot["evidence"]},
+                "raw_citation_ids": raw_ids <= {item["id"] for item in snapshot["evidence"]},
                 **citations,
             }
             detail["model_mode"] = proposed["mode"]
@@ -275,11 +267,7 @@ def prepare_grading(
             by_label[label] = {
                 "question": questions[case_id]["question"],
                 "locale": questions[case_id]["locale"],
-                "rubric": {
-                    key: rule[key]
-                    for key in ("mode", "coverage", "facts", "note")
-                    if key in rule
-                },
+                "rubric": {key: rule[key] for key in ("mode", "coverage", "facts", "note") if key in rule},
                 "answer": {
                     "mode": result["mode"],
                     "coverage": result["coverage"],
@@ -297,11 +285,12 @@ def prepare_grading(
 
 
 def summarize(
-    retrieval: list[dict],
-    audit: dict[str, dict],
-    grades: dict[str, dict],
-    configuration: dict,
-) -> dict:
+    retrieval: list[dict[str, Any]],
+    audit: dict[str, dict[str, Any]],
+    grades: dict[str, dict[str, Any]],
+    configuration: dict[str, Any],
+) -> dict[str, Any]:
+    """Return the summarize for the current grade operation."""
     retrieval_by_id = indexed(retrieval)
     expected = [row for row in retrieval if row["retrieved_all"] is not None]
     results = list(audit.values())
@@ -326,12 +315,8 @@ def summarize(
             "attempted": len(rows),
             "valid_schema": len(good),
             "errors": dict(Counter(row["error"] for row in rows if row["error"])),
-            "reasoning_observed": sum(
-                row["reasoning_observed"] is True for row in rows
-            ),
-            "reported_models": dict(
-                Counter(row["reported_model"] for row in rows if row["reported_model"])
-            ),
+            "reasoning_observed": sum(row["reasoning_observed"] is True for row in rows),
+            "reported_models": dict(Counter(row["reported_model"] for row in rows if row["reported_model"])),
             "checks_passed": {
                 key: sum(row["checks"][key] for row in good)
                 for key in (
@@ -344,9 +329,7 @@ def summarize(
                 )
             },
             "model_mode_on_auto": sum(
-                row["model_mode"] == row["expected_mode"]
-                for row in good
-                if row["requested_mode"] == "auto"
+                row["model_mode"] == row["expected_mode"] for row in good if row["requested_mode"] == "auto"
             ),
             "auto_cases": sum(row["requested_mode"] == "auto" for row in rows),
             "blind_graded": len(checked),
@@ -354,15 +337,9 @@ def summarize(
             "supported_facts": sum(fact["supported"] for fact in claims),
             "graded_facts": len(claims),
             "material_errors": sum(row["grade"]["material_error"] for row in checked),
-            "strict_pass": sum(row["passed"] for row in checked)
-            if "judge" in configuration
-            else None,
-            "pass_by_category": dict(
-                Counter(row["category"] for row in checked if row["passed"])
-            ),
-            "pass_by_locale": dict(
-                Counter(row["locale"] for row in checked if row["passed"])
-            ),
+            "strict_pass": sum(row["passed"] for row in checked) if "judge" in configuration else None,
+            "pass_by_category": dict(Counter(row["category"] for row in checked if row["passed"])),
+            "pass_by_locale": dict(Counter(row["locale"] for row in checked if row["passed"])),
             "llm_p50_ms": percentile([row["llm_ms"] for row in good], 0.50),
             "llm_p95_ms": percentile([row["llm_ms"] for row in good], 0.95),
             "usage": usage_totals(row["usage"] for row in rows if row["usage"]),
@@ -380,11 +357,7 @@ def summarize(
             "all_expected_found": sum(row["retrieved_all"] for row in expected),
             "by_category": {
                 category: {
-                    "found": sum(
-                        row["retrieved_all"]
-                        for row in expected
-                        if row["category"] == category
-                    ),
+                    "found": sum(row["retrieved_all"] for row in expected if row["category"] == category),
                     "total": sum(row["category"] == category for row in expected),
                 }
                 for category in sorted({row["category"] for row in expected})
@@ -399,9 +372,7 @@ def summarize(
             "both_pass": sum(all(values.values()) for values in paired),
             "both_fail": sum(not any(values.values()) for values in paired),
             "only_pass": {
-                provider: sum(
-                    values[provider] and sum(values.values()) == 1 for values in paired
-                )
+                provider: sum(values[provider] and sum(values.values()) == 1 for values in paired)
                 for provider in MODELS
             },
         },
@@ -410,6 +381,7 @@ def summarize(
 
 
 def main() -> None:
+    """Parse options and run the grade command."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("validate", "audit", "judge"))
     parser.add_argument("--out", type=Path)
@@ -442,29 +414,23 @@ def main() -> None:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise SystemExit(f"A grader is already writing to {args.out}") from None
-        configuration, retrieval, audit, packet = prepare_grading(
-            args.out, partial=args.partial
-        )
+        configuration, retrieval, audit, packet = prepare_grading(args.out, partial=args.partial)
         write_json(args.out / "blind-packet.json", dict(sorted(packet.items())))
         write_bytes(args.out / "review-instructions.txt", REVIEW_GUIDE.encode("utf-8"))
-        grades = {}
+        grades: dict[str, dict[str, Any]] = {}
         if args.manual:
             reviewed = read_json(args.manual)
             if (
                 reviewed["rubric_sha256"] != configuration["rubric_sha256"]
                 or reviewed["grades"].keys() != packet.keys()
             ):
-                raise ValueError(
-                    "Manual grades do not cover the same rubric and answers"
-                )
+                raise ValueError("Manual grades do not cover the same rubric and answers")
             for label, review in reviewed["grades"].items():
                 grade = Grade.model_validate(review["grade"])
-                if review["answer_sha256"] != digest(packet[label]) or len(
-                    grade.facts
-                ) != len(packet[label]["rubric"]["facts"]):
-                    raise ValueError(
-                        f"{label}: manual grade targets a different answer or rubric"
-                    )
+                if review["answer_sha256"] != digest(packet[label]) or len(grade.facts) != len(
+                    packet[label]["rubric"]["facts"]
+                ):
+                    raise ValueError(f"{label}: manual grade targets a different answer or rubric")
                 grades[label] = grade.model_dump()
             configuration["judge"] = {
                 "reviewer": reviewed["reviewer"],
@@ -475,11 +441,7 @@ def main() -> None:
             args.out / ("report.json" if args.action == "judge" else "audit.json"),
             report,
         )
-    print(
-        json.dumps(
-            {key: report[key] for key in ("models", "paired")}, ensure_ascii=False
-        )
-    )
+    print(json.dumps({key: report[key] for key in ("models", "paired")}, ensure_ascii=False))
     print(
         "retrieval",
         report["retrieval"]["all_expected_found"],

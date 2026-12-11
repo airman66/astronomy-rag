@@ -2,6 +2,8 @@ import json
 import os
 import shutil
 import sqlite3
+import subprocess
+import sys
 from contextlib import closing
 from pathlib import Path
 from unittest import TestCase
@@ -26,14 +28,51 @@ class ReleaseTests(TestCase):
     def bind_index_to_corpus(self):
         bind_vector_index(self.source, corpus_digest(self.source))
 
+    def test_cli_keeps_sqlite_and_faiss_in_same_pinned_release(self):
+        release = publish(self.source, self.target)
+        current = self.target / "current"
+        working = temporary_dir(self)
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                """
+from pathlib import Path
+from app.catalog import storage, vector
+import os
+
+current = Path(os.environ["DATA_RELEASE"])
+current.unlink()
+current.symlink_to("another-release")
+assert storage.catalogue().read_only
+assert storage.get_term(1)["id"] == "term:1"
+assert vector.load().corpus == storage.corpus_version()
+""",
+            ],
+            env={
+                **os.environ,
+                "DATA_RELEASE": str(current),
+                "DATA_DIR": str(working),
+                "CATALOG_DB_PATH": str(working / "glossary.db"),
+            },
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue((release / "glossary.db").is_file())
+        self.assertFalse((working / "glossary.db").exists())
+
     def test_changed_corpus_does_not_replace_a_valid_release(self):
         first = publish(self.source, self.target)
         self.assertEqual((self.target / "current").resolve(), first)
         self.assertFalse((first / "models").exists())
         verify_release(first)
         with closing(sqlite3.connect(first / "glossary.db")) as db:
-            self.assertEqual(db.execute("SELECT value FROM meta WHERE key='corpus_sha256'").fetchone(),
-                             (corpus_digest(self.source),))
+            self.assertEqual(
+                db.execute("SELECT value FROM meta WHERE key='corpus_sha256'").fetchone(),
+                (corpus_digest(self.source),),
+            )
         self.assertTrue((first / "processed/terms/1.json").exists())
 
         write_term(self.source, make_term(1, "Sun", "Солнце", "Our star.", "Наша звезда."))
@@ -65,6 +104,34 @@ class ReleaseTests(TestCase):
         self.assertEqual((self.target / "current").resolve(), first)
         verify_release(second)
 
+    def test_publication_keeps_the_cover_name_from_the_manifest(self):
+        media = self.source / "media/illustrations"
+        media.mkdir(parents=True)
+        actual = media / "actual.webp"
+        actual.write_bytes(b"cover bytes")
+        (media / "alias.webp").symlink_to(actual.name)
+        manifest = self.source / "illustrations/manifest.json"
+        manifest.parent.mkdir()
+        referenced = "media/illustrations/alias.webp"
+        manifest.write_text(
+            json.dumps(
+                {
+                    "items": [
+                        {
+                            "status": "approved",
+                            "term_number": 1,
+                            "path": referenced,
+                            "sha256": checksum(actual),
+                        }
+                    ]
+                }
+            )
+        )
+        release = publish(self.source, self.target)
+        self.assertEqual((release / referenced).read_bytes(), actual.read_bytes())
+        self.assertEqual((release / "illustrations/manifest.json").read_bytes(), manifest.read_bytes())
+        verify_release(release)
+
     def test_republication_rejects_another_valid_release_under_the_same_id(self):
         first = publish(self.source, self.target)
         term = self.source / "processed/terms/1.json"
@@ -87,7 +154,8 @@ class ReleaseTests(TestCase):
         term = make_term(1, "Sun", "Солнце", "A star.", "Звезда.")
         media = {"id": "media:sun", "kind": "media", "review": {"status": "draft"}}
         for locale_dir, field, digest_key in (
-            ("original", "original_path", "sha256"), ("ru", "ru_path", "ru_sha256"),
+            ("original", "original_path", "sha256"),
+            ("ru", "ru_path", "ru_sha256"),
         ):
             path = self.source / "media" / locale_dir / "sun.png"
             path.parent.mkdir(parents=True)
@@ -149,9 +217,20 @@ class ReleaseTests(TestCase):
         cover.write_bytes(b"original cover")
         manifest = self.source / "illustrations" / "manifest.json"
         manifest.parent.mkdir()
-        manifest.write_text(json.dumps({"items": [{
-            "term_number": 1, "status": "approved", "path": relative_path.as_posix(), "sha256": checksum(cover),
-        }]}))
+        manifest.write_text(
+            json.dumps(
+                {
+                    "items": [
+                        {
+                            "term_number": 1,
+                            "status": "approved",
+                            "path": relative_path.as_posix(),
+                            "sha256": checksum(cover),
+                        }
+                    ]
+                }
+            )
+        )
         return relative_path
 
     def test_broken_cover_does_not_replace_a_valid_release(self):
@@ -185,7 +264,8 @@ class ReleaseTests(TestCase):
         article = make_term(1, "Review", "Обзор", "A review.", "Обзор.")
         article["id"] = "article:oae-document-review"
         article["source"].update(
-            type="oae_review_document", pdf_path=original.as_posix(),
+            type="oae_review_document",
+            pdf_path=original.as_posix(),
         )
         for path, content in files.items():
             (self.source / path).parent.mkdir(parents=True)

@@ -34,15 +34,25 @@ class SourceSectionTests(unittest.TestCase):
     def test_unchanged_section_keeps_translation_and_link_text(self):
         link = {"url": "https://astro4edu.org/a", "text": "Read", "text_ru": "Читать"}
         previous = {
-            "sections": [{
-                "id": "definition", "heading": "Glossary term", "body": "A star",
-                "heading_ru": "Термин", "body_ru": "Звезда", "links": [link],
-            }],
+            "sections": [
+                {
+                    "id": "definition",
+                    "heading": "Glossary term",
+                    "body": "A star",
+                    "heading_ru": "Термин",
+                    "body_ru": "Звезда",
+                    "links": [link],
+                }
+            ],
         }
-        sections = [{
-            "id": "definition", "heading": "Glossary term", "body": "A star",
-            "links": [{"url": link["url"], "text": link["text"]}],
-        }]
+        sections = [
+            {
+                "id": "definition",
+                "heading": "Glossary term",
+                "body": "A star",
+                "links": [{"url": link["url"], "text": link["text"]}],
+            }
+        ]
         keep_stale = Mock()
 
         changed = merge_sections(sections, previous, keep_stale)

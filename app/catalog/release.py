@@ -5,11 +5,12 @@ import json
 import os
 import re
 from pathlib import Path
+from typing import Any
 
 from app.catalog import storage
 from app.catalog.corpus import corpus_digest
 from app.catalog.index import ARTIFACT_HASH_FIELDS, INDEX_FILES, check_chunk_manifest, read_manifest
-from app.catalog.media import inspect_media_files, local_file, review_pdf
+from app.catalog.media import cover_file, cover_versions, inspect_media_files, review_pdf
 from app.infra.files import checksum
 
 RELEASE_MANIFEST = "release-manifest.json"
@@ -24,18 +25,18 @@ def _illustrations_digest(root: Path) -> str | None:
         return None
 
     for item in json.loads(content).get("items", []):
-        if item["status"] in ("generated", "approved"):
-            path = local_file(root, item.get("path"))
+        for cover in cover_versions(item):
+            path = cover_file(root, cover.get("path"))
             number = item["term_number"]
             if path is None:
                 raise ValueError(f"Published cover for term {number} is missing")
-            if checksum(path) != item.get("sha256"):
+            if checksum(path) != cover.get("sha256"):
                 raise ValueError(f"Published cover for term {number} has a checksum mismatch")
     return hashlib.sha256(content).hexdigest()
 
 
 def _review_pdf_digests(root: Path) -> dict[str, str]:
-    digests = {}
+    digests: dict[str, str] = {}
     for file in sorted((root / "processed" / "articles").glob("*.json")):
         record = json.loads(file.read_bytes())
         if record["source"].get("type") != "oae_review_document":
@@ -64,7 +65,7 @@ def _index_digests(root: Path, corpus: str) -> dict[str, str]:
     return digests
 
 
-def _catalog_manifest(root: Path, schema_version: int) -> dict:
+def _catalog_manifest(root: Path, schema_version: int) -> dict[str, Any]:
     digest = corpus_digest(root)
     if storage.database_corpus(root / "glossary.db") != digest:
         raise ValueError("Release catalogue must match the canonical corpus")
@@ -83,14 +84,18 @@ def _catalog_manifest(root: Path, schema_version: int) -> dict:
     return manifest
 
 
-def release_manifest(root: Path, *, schema_version: int = RELEASE_SCHEMA_VERSION) -> dict:
+def release_manifest(root: Path, *, schema_version: int = RELEASE_SCHEMA_VERSION) -> dict[str, Any]:
+    """Describe the files and hashes of a ready-to-publish release."""
     root = root.resolve()
     manifest = _catalog_manifest(root, schema_version)
     manifest["index_sha256"] = _index_digests(root, manifest["corpus_sha256"])
     return manifest
 
 
-def verify_release(root: Path, *, expected_id: str | None = None, allow_unavailable_index: bool = False) -> bool:
+def verify_release(
+    root: Path, *, expected_id: str | None = None, allow_unavailable_index: bool = False
+) -> bool:
+    """Verify release identity, catalogue integrity, and linked artifacts."""
     root = root.resolve(strict=True)
     content = (root / RELEASE_MANIFEST).read_bytes()
     expected = json.loads(content)
@@ -119,8 +124,11 @@ def verify_release(root: Path, *, expected_id: str | None = None, allow_unavaila
 
 
 def verify_media_files(root: Path) -> None:
+    """Check that each released media path exists and matches its recorded digest."""
     report = inspect_media_files(root, require_hashes=True)
     if report["missing"]:
         raise ValueError(f"Published media file is missing: {report['missing'][0]['path']}")
     if report["invalid"]:
-        raise ValueError(f"Published media file has a missing or incorrect checksum: {report['invalid'][0]['path']}")
+        raise ValueError(
+            f"Published media file has a missing or incorrect checksum: {report['invalid'][0]['path']}"
+        )

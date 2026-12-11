@@ -24,7 +24,9 @@ class CatalogReadingTests(ApiCase):
             with self.subTest(route=route):
                 response = self.client.get(f"/api/v1/{route}", params={"page": page})
                 self.assertEqual(response.status_code, 200)
-                self.assertEqual(response.json(), {"items": [], "total": total, "page": page, "page_size": 20})
+                self.assertEqual(
+                    response.json(), {"items": [], "total": total, "page": page, "page_size": 20}
+                )
 
     def test_term_paths_reject_numbers_outside_sqlite_range(self):
         for number in (-(2**63) - 1, 2**63):

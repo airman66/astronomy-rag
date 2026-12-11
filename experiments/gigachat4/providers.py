@@ -2,6 +2,7 @@
 
 import json
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -25,22 +26,27 @@ PROVIDERS = {DEEPSEEK: "deepseek", GIGACHAT: "cloud_ru"}
 
 
 def make_transport(name: str, **kwargs: Any) -> LLMTransport:
+    """Make the transport."""
     return LLMTransport(provider=PROVIDERS[name], api_type="openai_chat", **kwargs)
 
 
 @dataclass(frozen=True)
 class Candidate:
+    """Configuration and state for the candidate."""
+
     name: str
     max_tokens: int
     api_key: str = field(repr=False)
 
     @classmethod
     def from_env(cls, name: str, max_tokens: int) -> "Candidate":
+        """Resolve the candidate settings from the current environment."""
         if not (key := os.getenv(KEYS[name])):
             raise SystemExit(f"Missing {KEYS[name]}")
         return cls(name, max_tokens, key)
 
     def configuration(self) -> dict[str, Any]:
+        """Return the configuration for the current candidate operation."""
         options = (
             {
                 "thinking": {"type": "enabled"},
@@ -61,8 +67,12 @@ class Candidate:
         }
 
     async def call(
-        self, http: httpx.AsyncClient | LLMTransport, system: str, payload: dict
-    ) -> dict:
+        self,
+        http: httpx.AsyncClient | LLMTransport,
+        system: str,
+        payload: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        """Call the configured candidate and preserve its reported diagnostics."""
         if isinstance(http, LLMTransport):
             transport = http
             timeout = None
@@ -95,12 +105,11 @@ class Candidate:
                 return {"error": f"HTTP {exc.status}", "http_status": exc.status}
             return {"error": exc.error_class}
         try:
-            body = response.json()
+            body: dict[str, Any] = response.json()
             result = decode_response("openai_chat", body, MODELS[self.name])
-            message = body["choices"][0]["message"]
+            message: Mapping[str, Any] = body["choices"][0]["message"]
             usage = result.usage
-            reasoning_details = usage.get("completion_tokens_details") or {}
-            reasoning_tokens = reasoning_details.get("reasoning_tokens", 0)
+            details: dict[str, Any] = usage.get("completion_tokens_details") or {}
             reasoning_visible = any(
                 isinstance(message.get(key), str) and bool(message[key])
                 for key in ("reasoning_content", "reasoning")
@@ -111,7 +120,7 @@ class Candidate:
                 "finish_reason": result.finish_reason,
                 "usage": usage,
                 "reasoning_observed": reasoning_visible
-                or (isinstance(reasoning_tokens, int) and reasoning_tokens > 0),
+                or (isinstance(details.get("reasoning_tokens"), int) and details["reasoning_tokens"] > 0),
                 "content": message.get("content"),
             }
         except (LLMResponseError, AttributeError, IndexError, KeyError, TypeError, ValueError):

@@ -1,5 +1,6 @@
 """Compare embeddings over the production chunks and RU/EN retrieval rubrics."""
 
+from typing import Any
 import argparse
 import hashlib
 import json
@@ -41,7 +42,7 @@ from experiments.rag_ab.retrieval import (
     questions_with_sha,
     stage,
 )
-from scripts.evaluation.retrieval import percentile
+from app.evaluation import percentile
 
 SUITES = (
     Path("data/eval/assistant/oae_passage_questions.json"),
@@ -56,7 +57,7 @@ RETRIEVAL_CODE_FILES = (
     "app/assistant/source_policy.py",
     "app/assistant/retrieval.py",
 )
-type ExpectedGroups = tuple[list[list[dict]], list[list[dict]]]
+type ExpectedGroups = tuple[list[list[dict[str, Any]]], list[list[dict[str, Any]]]]
 
 
 def retrieval_code_sha256() -> dict[str, str]:
@@ -64,7 +65,7 @@ def retrieval_code_sha256() -> dict[str, str]:
     return {path: checksum(REPO_ROOT / path) for path in RETRIEVAL_CODE_FILES}
 
 
-def read_source_index(root: Path) -> tuple[dict, dict[str, str]]:
+def read_source_index(root: Path) -> tuple[dict[str, Any], dict[str, str]]:
     content = (root / MANIFEST_NAME).read_bytes()
     manifest = json.loads(content)
     return manifest, {
@@ -74,7 +75,7 @@ def read_source_index(root: Path) -> tuple[dict, dict[str, str]]:
     }
 
 
-def qwen_encoder(url: str, manifest: dict):
+def qwen_encoder(url: str, manifest: dict[str, Any]):
     session = requests.Session()
 
     def encode(text: str, *, as_query: bool = True):
@@ -104,7 +105,7 @@ def qwen_encoder(url: str, manifest: dict):
 
 
 def check_qwen_pooling(
-    encode, index, mapping: list[dict], chunks: dict[str, dict]
+    encode, index, mapping: list[dict[str, Any]], chunks: dict[str, dict[str, Any]]
 ) -> None:
     """Check document embeddings against the vectors already stored in the Qwen index."""
     if not mapping:
@@ -127,7 +128,7 @@ def check_qwen_pooling(
 
 
 def encode_candidate(
-    args, mapping: list[dict], questions: list[str], chunks_file: Path, manifest: dict
+    args, mapping: list[dict[str, Any]], questions: list[str], chunks_file: Path, manifest: dict[str, Any]
 ):
     model_id, revision, dimension = MODELS[args.model]
     signature = {
@@ -239,7 +240,7 @@ def encode_candidate(
     return queries, encoder["embedding_ms"], index, config, index_sha
 
 
-def expectations(case: dict) -> ExpectedGroups:
+def expectations(case: dict[str, Any]) -> ExpectedGroups:
     sources = list(case.get("evidence", []))
     for fact in case.get("facts", []):
         sources.extend(fact.get("evidence", []))
@@ -250,7 +251,7 @@ def expectations(case: dict) -> ExpectedGroups:
     )
 
 
-def benchmark_cases() -> tuple[list[tuple[dict, ExpectedGroups]], dict[str, str]]:
+def benchmark_cases() -> tuple[list[tuple[dict[str, Any], ExpectedGroups]], dict[str, str]]:
     cases, suites = [], {}
     seen = set()
     for suite in SUITES:
@@ -267,7 +268,7 @@ def benchmark_cases() -> tuple[list[tuple[dict, ExpectedGroups]], dict[str, str]
 
 
 def run_case(
-    case: dict,
+    case: dict[str, Any],
     groups,
     encode,
     index,
@@ -277,7 +278,7 @@ def run_case(
     embedding: np.ndarray | None,
     embed_ms: float | None,
     export_semantic: bool,
-) -> dict:
+) -> dict[str, Any]:
     question, locale = case["question"], case["locale"]
     started = time.perf_counter()
     semantic = None
@@ -329,8 +330,8 @@ def run_case(
     }
 
 
-def summarize(rows: list[dict]) -> dict:
-    result: dict = {"cases": len(rows)}
+def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {"cases": len(rows)}
     for metric in ("sources", "passages"):
         subset = [row["ranks"][metric] for row in rows if metric in row["ranks"]]
         if not subset:

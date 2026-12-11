@@ -1,3 +1,5 @@
+"""Per-category request rate limiting behind the API prefix."""
+
 import logging
 import time
 from collections.abc import Awaitable, Callable
@@ -17,6 +19,7 @@ _last_warning = float("-inf")
 
 
 def warn_limiter_down() -> None:
+    """Log at most once a minute that Redis is down and read limits are not enforced."""
     global _last_warning
 
     now = time.monotonic()
@@ -26,6 +29,7 @@ def warn_limiter_down() -> None:
 
 
 def request_category(path: str) -> RequestCategory:
+    """Classify a request path as assistant, media or ordinary read traffic."""
     if path == API_PREFIX + ASSISTANT_ANSWER_PATH:
         return "assistant"
     if path.endswith(("/file", "/illustration", "/source.pdf", "/translation.pdf")):
@@ -34,8 +38,10 @@ def request_category(path: str) -> RequestCategory:
 
 
 async def request_limits(
-    request: Request, call_next: Callable[[Request], Awaitable[Response]],
+    request: Request,
+    call_next: Callable[[Request], Awaitable[Response]],
 ) -> Response:
+    """Apply the shared limiter, returning 429 with ``Retry-After`` or failing closed."""
     path = request.url.path
     if not path.startswith(API_PREFIX + "/"):
         return await call_next(request)

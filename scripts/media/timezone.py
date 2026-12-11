@@ -21,6 +21,7 @@ ET.register_namespace("xlink", XLINK)
 def inherited_number(
     element: ET.Element, parents: dict[ET.Element, ET.Element], name: str, default: float
 ) -> float:
+    """Read the nearest numeric SVG attribute inherited from a parent element."""
     current: ET.Element | None = element
     while current is not None:
         style = dict(
@@ -36,11 +37,13 @@ def inherited_number(
 
 
 def approximate_width(label: str, size: float, letter_spacing: float) -> float:
+    """Estimate a translated label's width when adjusting the SVG."""
     glyphs = sum(0.34 if char.isspace() else 0.6 for char in label)
     return size * glyphs + max(0, len(label) - 1) * letter_spacing
 
 
 def localize(source: Path, translations: dict[str, str], destination: Path) -> tuple[int, int]:
+    """Apply translated labels and render the localized timezone map."""
     tree = ET.parse(source)
     parents = {child: parent for parent in tree.iter() for child in parent}
     translated = 0
@@ -91,6 +94,7 @@ def localize(source: Path, translations: dict[str, str], destination: Path) -> t
 
 
 def main() -> None:
+    """Parse options and run the timezone command."""
     parser = argparse.ArgumentParser()
     parser.add_argument("source_svg", type=Path)
     parser.add_argument("translations_json", type=Path)

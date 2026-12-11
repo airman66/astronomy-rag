@@ -23,6 +23,16 @@ class RequestLimitTests(ApiCase):
         response = self.client.post(ANSWER_PATH, json={"question": "Что такое звезда?"})
         self.assertEqual(response.status_code, 503)
         self.assertEqual(response.headers["Retry-After"], "10")
+        self.assertEqual(response.json()["code"], "rate_limit_unavailable")
+        paths = self.client.get("/openapi.json").json()["paths"]
+        assistant = paths[ANSWER_PATH]["post"]["responses"]
+        self.assertIn("Retry-After", assistant["503"]["headers"])
+        for path, operations in paths.items():
+            if path.startswith(("/api/v1/terms", "/api/v1/articles", "/api/v1/media")):
+                with self.subTest(path=path):
+                    responses = operations["get"]["responses"]
+                    self.assertIn("Retry-After", responses["429"]["headers"])
+                    self.assertNotIn("503", responses)
 
     def test_assistant_body_limit_checks_header_and_actual_body(self):
         path = ANSWER_PATH

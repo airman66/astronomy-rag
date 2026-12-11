@@ -12,7 +12,7 @@ from collections import Counter
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import replace
 from pathlib import Path
-from typing import Annotated, Any, BinaryIO, Literal, TypedDict
+from typing import Annotated, Any, Literal, TypedDict, cast
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
@@ -29,7 +29,12 @@ from app.assistant.retrieval import PACKING_VERSION, Evidence
 from app.assistant.service import ModelReply, answer_payload, render
 from app.assistant.source_policy import allows_glossary, explicit_articles
 from app.catalog import storage
-from app.infra.config import LLMSettings, assistant_deadline, load_env
+from app.infra.config import assistant_deadline, load_env
+from app.llm.legacy import LLMSettings
+from app.evaluation import append_row, recover_rows
+from app.evaluation.checkpoint import run_batches as run_batches
+from app.evaluation.metrics import usage_totals as usage_totals
+from app.evaluation.packed import hydrate as hydrate
 from app.infra.files import write_json
 from app.llm.transport import LLMTransport
 from experiments.rag_ab import baseline
@@ -45,7 +50,8 @@ from experiments.rag_ab.retrieval import (
     packing_config,
     questions_with_sha,
 )
-from scripts.evaluation.retrieval import evaluate_response, valid_sources
+from app.evaluation import valid_sources
+from scripts.evaluation.retrieval import evaluate_response
 
 Short = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=280)]
 Eid = Annotated[str, StringConstraints(pattern=r"^e[1-8]$")]
@@ -99,32 +105,6 @@ DEFINITION = re.compile(
 )
 
 
-def hydrate(packed: Sequence[PackedEvidence]) -> dict[str, Evidence]:
-    evidence: dict[str, Evidence] = {}
-    for row in packed:
-        rid = row["record_id"]
-        record = storage.get_record(rid)
-        if record is None:
-            raise ValueError(f"Evidence record missing from catalogue: {rid}")
-        sid = row["section_id"]
-        section = next((s for s in record["sections"] if s["id"] == sid), None)
-        if section is None:
-            section = {"id": sid, "type": "caption", "media_ids": [sid]}
-        evidence[row["id"]] = Evidence(
-            record,
-            section,
-            row["kind"],
-            row["title"],
-            row["heading"],
-            row["text"],
-            row["canonical_definition"],
-            row["url"],
-            row["review_status"],
-            row["chunk_id"],
-        )
-    return evidence
-
-
 def checked_plan(raw: object, question: str, evidence: dict[str, Evidence]) -> dict[str, Any]:
     plan = Plan.model_validate(raw)
     question = " ".join(question.split())
@@ -166,19 +146,6 @@ def direct_catalog(case: dict, evidence: dict[str, Evidence]) -> dict | None:
         reply, reply.blocks, case.get("requested_mode", "auto"), case["locale"], evidence, "catalog",
         prompt_version=baseline.PROMPT_VERSION,
     )
-
-
-def usage_totals(usages: Iterable[dict[str, Any]]) -> dict[str, int]:
-    totals: Counter[str] = Counter()
-    for usage in usages:
-        for name in ("prompt_tokens", "completion_tokens", "total_tokens", "prompt_cache_hit_tokens"):
-            value = usage.get(name)
-            if isinstance(value, int):
-                totals[name] += value
-        reasoning = usage.get("completion_tokens_details", {}).get("reasoning_tokens")
-        if isinstance(reasoning, int):
-            totals["reasoning_tokens"] += reasoning
-    return dict(totals)
 
 
 class RecordedCall(TypedDict, total=False):
@@ -232,7 +199,7 @@ async def trial(
     }
     try:
         async with asyncio.timeout(assistant_deadline()):
-            evidence = hydrate(snapshot["evidence"])
+            evidence = hydrate(snapshot["evidence"], locale=case["locale"])
             if variant == "direct":
                 row["result"] = direct_catalog(case, evidence)
                 return row
@@ -337,57 +304,6 @@ async def grade(case: dict, candidates: list[dict], client: CompletionClient) ->
     raise RuntimeError(f"Judge failed for {case['id']} (response or schema)")
 
 
-def read_checkpoint(handle: BinaryIO) -> list[Any]:
-    """Recover an interrupted final write while keeping complete records."""
-    handle.seek(0)
-    lines = handle.readlines()
-    tail = lines.pop() if lines and not lines[-1].endswith(b"\n") else None
-    rows = [json.loads(line) for line in lines]
-    if tail is None:
-        return rows
-    try:
-        rows.append(json.loads(tail))
-    except (json.JSONDecodeError, UnicodeDecodeError):
-        handle.truncate(handle.tell() - len(tail))
-    else:
-        handle.write(b"\n")
-    return rows
-
-
-async def run_batches[Key, Row](
-    keys: Sequence[Key],
-    worker: Callable[[Key], Awaitable[Row]],
-    out: Path,
-    key_of: Callable[[Row], Key],
-    concurrency: int,
-) -> dict[Key, Row]:
-    with out.open("a+b") as handle:
-        existing = read_checkpoint(handle)
-        by_key: dict[Key, Row] = {key_of(row): row for row in existing}
-        if len(by_key) != len(existing) or not by_key.keys() <= set(keys):
-            raise ValueError(f"Unexpected or duplicate checkpoint keys: {out}")
-        pending = [key for key in keys if key not in by_key]
-
-        async def save(key: Key) -> None:
-            row = await worker(key)
-            assert key_of(row) == key
-            by_key[key] = row
-            handle.write((json.dumps(row, ensure_ascii=False) + "\n").encode("utf-8"))
-            handle.flush()
-
-        for offset in range(0, len(pending), concurrency):
-            results = await asyncio.gather(
-                *(save(key) for key in pending[offset : offset + concurrency]), return_exceptions=True,
-            )
-            for result in results:
-                if isinstance(result, BaseException):
-                    raise result
-            progress = min(offset + concurrency, len(pending))
-            if progress % 20 < concurrency or progress == len(pending):
-                print(out.name, progress, "/", len(pending), flush=True)
-    return by_key
-
-
 def generation_order(phase: str, cases: Iterable[dict], prior: dict[str, list[str]]) -> list[tuple[str, str]]:
     jobs = []
     for case in cases:
@@ -487,10 +403,10 @@ async def run_phase(phase: str, config: str, concurrency: int, settings: LLMSett
     )
     async with transport:
         planner_settings = replace(settings, max_tokens=1536)
-        client = LLMClient(transport, settings)
-        planner = LLMClient(transport, planner_settings)
-        thinking = LLMClient(ThinkingHTTP(transport), planner_settings)
-        judge = LLMClient(transport, replace(settings, max_tokens=2800))
+        client = LLMClient.from_defaults(transport, settings)
+        planner = LLMClient.from_defaults(transport, planner_settings)
+        thinking = LLMClient.from_defaults(ThinkingHTTP(transport), planner_settings)
+        judge = LLMClient.from_defaults(transport, replace(settings, max_tokens=2800))
 
         async def generate(key: tuple[str, str]) -> dict:
             case_id, version = key

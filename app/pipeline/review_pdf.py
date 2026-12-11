@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 
 
 def page_links(path: Path) -> dict[int, list[dict[str, str]]]:
+    """Collect HTTP link annotations per PDF page, in first-seen order."""
     output = subprocess.check_output(["pdfinfo", "-url", path], text=True)
     pages: dict[int, dict[str, dict[str, str]]] = defaultdict(dict)
     for line in output.splitlines():
@@ -21,6 +22,11 @@ def page_links(path: Path) -> dict[int, list[dict[str, str]]]:
 
 
 def extract_pages(path: Path) -> list[dict[str, str]]:
+    """Return page text in order, falling back to OCR for broken text layers.
+
+    Each entry carries the ``text`` and the ``method`` (``embedded`` or
+    ``ocr``) that produced it, so downstream code can flag recovered pages.
+    """
     text = subprocess.check_output(["pdftotext", "-enc", "UTF-8", path, "-"], text=True)
     pages = text.split("\f")[:-1]
     if not pages:

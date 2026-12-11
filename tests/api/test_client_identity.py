@@ -9,12 +9,18 @@ from app.middleware.client_identity import client_ip
 
 
 def request(peer: str, forwarded: str) -> Request:
-    return Request({
-        "type": "http", "method": "GET", "path": "/health",
-        "scheme": "http", "server": ("localhost", 80), "client": (peer, 2345),
-        "headers": [(b"x-forwarded-for", forwarded.encode())],
-        "query_string": b"",
-    })
+    return Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/health",
+            "scheme": "http",
+            "server": ("localhost", 80),
+            "client": (peer, 2345),
+            "headers": [(b"x-forwarded-for", forwarded.encode())],
+            "query_string": b"",
+        }
+    )
 
 
 class TrustedProxyTests(unittest.TestCase):

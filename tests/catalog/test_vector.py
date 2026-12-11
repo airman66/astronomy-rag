@@ -7,8 +7,9 @@ from unittest.mock import patch
 import faiss
 import numpy as np
 
-from app.catalog import bge, index as index_files, search, storage, vector
-from app.catalog.corpus import corpus_digest
+from app.catalog import bge, search, storage, vector
+from app.catalog import index as index_files
+from app.catalog.corpus import SearchChunk, corpus_digest
 from tests.catalog.fixtures import bind_vector_index, embedding_payload, seed_vector_index
 from tests.support.catalog import make_term, temporary_dir, use_catalog, use_vector_root, write_term
 
@@ -77,7 +78,7 @@ class VectorContractTests(unittest.TestCase):
         ):
             result = vector.search("Что такое Солнце?", "ru", 2)
         self.assertEqual(result[0]["record_id"], "term:1")
-        post.assert_called_once_with("embeddings", {"texts": ["Что такое Солнце?"]}, bge.QUERY_TIMEOUT)
+        post.assert_called_once_with("embeddings", {"texts": ["Что такое Солнце?"]}, bge.query_timeout())
 
     def test_checked_generation_is_rejected_if_replaced_with_legacy_manifest(self):
         vector.load()
@@ -143,14 +144,25 @@ class VectorScopeTests(unittest.TestCase):
         index = faiss.IndexFlatIP(3)
         query = np.array([[1.0, 0, 0]], dtype=np.float32)
         index.add(np.array([[1, 0, 0], [1, 0, 0], [0.8, 0.6, 0]], dtype=np.float32))
-        chunks = {
+        chunks: dict[str, SearchChunk] = {
             str(i): {
-                "id": str(i), "locale": locale, "record_id": article, "section_id": "overview",
-                "kind": "article", "title": "Star", "text": "A star", "url": "/article", "review_status": "draft",
+                "id": str(i),
+                "locale": locale,
+                "record_id": article,
+                "section_id": "overview",
+                "kind": "article",
+                "title": "Star",
+                "text": "A star",
+                "url": "/article",
+                "review_status": "draft",
             }
-            for i, (locale, article) in enumerate((
-                ("en", "article:wanted"), ("ru", "article:other"), ("ru", "article:wanted"),
-            ))
+            for i, (locale, article) in enumerate(
+                (
+                    ("en", "article:wanted"),
+                    ("ru", "article:other"),
+                    ("ru", "article:wanted"),
+                )
+            )
         }
         mapping = [{"chunk_id": str(i)} for i in range(len(chunks))]
         hits = vector.rank_chunks(index, mapping, chunks, query, "ru", 1, -1.0, record_id="article:wanted")

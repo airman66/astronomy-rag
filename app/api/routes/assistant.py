@@ -1,3 +1,5 @@
+"""Validate assistant requests and translate provider failures to HTTP responses."""
+
 import asyncio
 import sqlite3
 
@@ -10,10 +12,11 @@ from app.api.paths import ASSISTANT_ANSWER_PATH
 from app.api.responses import RETRY_HEADER
 from app.api.schemas.assistant import AnswerRequest, AnswerResponse
 from app.api.schemas.common import ErrorResponse
-from app.assistant.client import AssistantNotConfigured, AssistantUnavailable
 from app.assistant.service import AssistantOverloaded, run_answer
 from app.catalog.bge import SemanticUnavailable
+from app.catalog.reader import CatalogueUnavailable
 from app.infra.metrics import count
+from app.llm.errors import LLMNotConfigured, LLMUnavailable
 
 router = APIRouter()
 
@@ -40,13 +43,20 @@ router = APIRouter()
             "content": {
                 "application/json": {
                     "examples": {
-                        "missing_key": {"value": {
-                            "code": "assistant_unavailable", "message": "Ключ LLM не настроен", "details": None,
-                        }},
-                        "search_unavailable": {"value": {
-                            "code": "search_unavailable", "message": "Семантический поиск временно недоступен",
-                            "details": None,
-                        }},
+                        "missing_key": {
+                            "value": {
+                                "code": "assistant_unavailable",
+                                "message": "Ключ LLM не настроен",
+                                "details": None,
+                            }
+                        },
+                        "search_unavailable": {
+                            "value": {
+                                "code": "search_unavailable",
+                                "message": "Семантический поиск временно недоступен",
+                                "details": None,
+                            }
+                        },
                     }
                 }
             },
@@ -104,6 +114,7 @@ async def assistant_answer(
         }
     ),
 ) -> AnswerResponse | JSONResponse:
+    """Return the assistant answer for the current assistant operation."""
     try:
         result = await run_answer(
             body.question,
@@ -118,14 +129,14 @@ async def assistant_answer(
     except asyncio.TimeoutError:
         count("astronomy_assistant_errors_total")
         return error(504, "assistant_timeout", "Помощник не уложился во время ответа")
-    except AssistantNotConfigured as exc:
+    except LLMNotConfigured as exc:
         count("astronomy_assistant_errors_total")
         details = {"upstream_status": exc.status} if exc.status is not None else None
         return error(503, "assistant_unavailable", str(exc), details)
-    except (SemanticUnavailable, sqlite3.Error):
+    except (CatalogueUnavailable, SemanticUnavailable, sqlite3.Error):
         count("astronomy_assistant_errors_total")
         return error(503, "search_unavailable", "Семантический поиск временно недоступен")
-    except AssistantUnavailable as exc:
+    except LLMUnavailable as exc:
         count("astronomy_assistant_errors_total")
         return error(502, "assistant_error", str(exc))
     except redis.RedisError:

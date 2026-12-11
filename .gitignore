@@ -17,5 +17,14 @@ data/raw/*.svg
 data/image_ocr.json
 data/media/localization/image_ocr.json
 data/processed/.translation-cache.json
+data/processed/.translation-cache.lock
+.*.canonical-swap
 data/releases/
 /.benchmark-runs/
+.canonical-write.lock
+.canonical-intent.json
+.canonical-conflicts/
+.import-locks/
+
+.manifest.json.lock
+.staged-covers/

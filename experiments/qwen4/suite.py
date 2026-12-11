@@ -3,18 +3,21 @@
 import asyncio
 import fcntl
 import json
-from contextlib import nullcontext
+from contextlib import ExitStack
 from pathlib import Path
+from typing import Any, cast
 
-from app.api.routes.health import SemanticReadiness
 from app.assistant.prompts import ANSWER_PROMPT
 from app.assistant.service import prepare_answer
-from app.catalog import bge, storage, vector
+from app.catalog import bge
 from app.catalog.embedding import ENCODING
+from app.evaluation.artifacts import frozen_digest as digest
+from app.evaluation.artifacts import read_json
+from app.evaluation.checkpoint import run_batches
+from app.evaluation.packed import evidence_row
 from app.infra.files import checksum, write_json
-from experiments.gigachat4.run import EVAL, digest, input_provenance, read_json
-from experiments.rag_ab.live import run_batches
-from experiments.rag_ab.retrieval import evidence_row
+from app.runtime import SemanticReadiness
+from experiments.gigachat4.run import EVAL, input_provenance
 
 SCHEMA_VERSION = 2
 ASTRONOMY_RUBRIC = EVAL / "astronomy_v1_rubric.json"
@@ -29,14 +32,15 @@ SUITES = {
 REPEATS = Path("experiments/rag_ab/repeat-cases.json")
 
 
-def cases_for(suite: str, path: Path) -> list[dict]:
+def cases_for(suite: str, path: Path) -> list[dict[str, Any]]:
+    """Return the cases for for the current suite operation."""
     if suite == "holdout":
-        raw = [json.loads(line) for line in path.read_text().splitlines()]
+        raw: list[dict[str, Any]] = [json.loads(line) for line in path.read_text().splitlines()]
     else:
         raw = read_json(path)["questions"]
-    cases = []
+    cases: list[dict[str, Any]] = []
     for row in raw:
-        case = {
+        case: dict[str, Any] = {
             "id": f"{suite}/{row['id']}",
             "question": row["question"],
             "locale": row["locale"],
@@ -50,7 +54,8 @@ def cases_for(suite: str, path: Path) -> list[dict]:
     return cases
 
 
-def request_key(case: dict) -> str:
+def request_key(case: dict[str, Any]) -> str:
+    """Return the request key for the current suite operation."""
     return digest(
         [
             case["question"],
@@ -61,8 +66,9 @@ def request_key(case: dict) -> str:
     )
 
 
-async def snapshot(case: dict, key: str) -> dict:
-    trace: dict = {}
+async def snapshot(case: dict[str, Any], key: str) -> dict[str, Any]:
+    """Return the snapshot for the current suite operation."""
+    trace: dict[str, Any] = {}
     mode = case["requested_mode"]
     payload, evidence, scope = await prepare_answer(
         case["question"],
@@ -78,9 +84,7 @@ async def snapshot(case: dict, key: str) -> dict:
         "id": key,
         "payload": payload,
         "evidence": [evidence_row(name, item) for name, item in evidence.items()],
-        "scope": {"record_ids": scope.record_ids, "unresolved": scope.unresolved}
-        if scope
-        else None,
+        "scope": {"record_ids": scope.record_ids, "unresolved": scope.unresolved} if scope else None,
         "retrieval_ms": trace["retrieval_ms"],
         "search_mode": trace.get("search_mode", "skipped"),
     }
@@ -88,36 +92,42 @@ async def snapshot(case: dict, key: str) -> dict:
 
 def reuse_astronomy(
     previous: Path,
-    production: dict,
+    production: dict[str, Any],
     astronomy_questions_sha: str,
-    base: list[dict],
-) -> dict:
-    old = read_json(previous)
-    old_production = (old.get("configuration") or {}).get("production") or {}
+    base: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Return the reuse astronomy for the current suite operation."""
+    old: dict[str, Any] = read_json(previous)
+    old_configuration: dict[str, Any] = old.get("configuration") or {}
+    old_production: dict[str, Any] = old_configuration.get("production") or {}
     if old_production.get("mechanical_schema_version") != SCHEMA_VERSION:
-        raise ValueError(
-            "--reuse-astronomy requires qwen4 inputs.json frozen under the current schema"
-        )
-    mismatch = sorted(
-        key for key in production if old_production.get(key) != production[key]
-    )
+        raise ValueError("--reuse-astronomy requires qwen4 inputs.json frozen under the current schema")
+    mismatch = sorted(key for key in production if old_production.get(key) != production[key])
     if mismatch:
-        raise ValueError(
-            "--reuse-astronomy incompatible previous inputs: " + ", ".join(mismatch)
-        )
-    old_questions = (old.get("configuration") or {}).get("questions") or {}
+        raise ValueError("--reuse-astronomy incompatible previous inputs: " + ", ".join(mismatch))
+    old_questions: dict[str, Any] = old_configuration.get("questions") or {}
     if old_questions.get("astronomy") != astronomy_questions_sha:
         raise ValueError("--reuse-astronomy: astronomy question set changed")
     if old.get("system") != ANSWER_PROMPT:
         raise ValueError("--reuse-astronomy incompatible system prompt")
-    requests = old.get("requests")
-    cases = old.get("cases")
-    if not isinstance(requests, dict) or not isinstance(cases, list):
+    raw_requests = old.get("requests")
+    raw_cases = old.get("cases")
+    if not isinstance(raw_requests, dict) or not isinstance(raw_cases, list):
         raise ValueError("--reuse-astronomy requires a qwen4 v2 inputs.json")
-    cases_by_id = {
+    try:
+        requests = cast("dict[str, dict[str, Any]]", raw_requests)
+        cases = cast("list[dict[str, Any]]", raw_cases)
+        well_formed = all(raw_requests[key] is value for key, value in requests.items()) and all(
+            isinstance(value, dict) for value in cast("list[Any]", raw_cases)
+        )
+    except TypeError as exc:
+        raise ValueError("--reuse-astronomy requires a qwen4 v2 inputs.json") from exc
+    if not well_formed:
+        raise ValueError("--reuse-astronomy requires a qwen4 v2 inputs.json")
+    cases_by_id: dict[str, dict[str, Any]] = {
         case["id"]: case for case in base if case["id"].startswith("astronomy/")
     }
-    reused = {}
+    reused: dict[str, dict[str, Any]] = {}
     for case in cases:
         case_id = case["id"]
         if not case_id.startswith("astronomy/") or case["replicate"] != 0:
@@ -136,9 +146,8 @@ def reuse_astronomy(
     return reused
 
 
-async def freeze(
-    out: Path, holdout: Path | None, previous: Path | None, concurrency: int
-) -> None:
+async def freeze(out: Path, holdout: Path | None, previous: Path | None, concurrency: int) -> None:
+    """Return the freeze for the current suite operation."""
     out.mkdir(parents=True, exist_ok=True)
     with (out / ".freeze.lock").open("a") as lock:
         try:
@@ -151,20 +160,18 @@ async def freeze(
             fcntl.flock(lock, fcntl.LOCK_UN)
 
 
-async def _freeze(
-    out: Path, holdout: Path | None, previous: Path | None, concurrency: int
-) -> None:
-    paths = dict(SUITES)
+async def _freeze(out: Path, holdout: Path | None, previous: Path | None, concurrency: int) -> None:
+    paths: dict[str, Path] = dict(SUITES)
     if holdout is not None:
         paths["holdout"] = holdout
     base_production = input_provenance()
-    production = {
+    production: dict[str, Any] = {
         **base_production,
         "mechanical_schema_version": SCHEMA_VERSION,
         "encoder": ENCODING["model"],
         "encoder_revision": ENCODING["revision"],
         "encoder_dimension": ENCODING["dimension"],
-        "rerank_enabled": bge.RERANK_ENABLED,
+        "rerank_enabled": bge.rerank_enabled(),
     }
     provenance = {
         "production": production,
@@ -173,41 +180,41 @@ async def _freeze(
         "repeats": checksum(REPEATS),
         "previous": checksum(previous) if previous else None,
     }
+    provenance_questions = cast("dict[str, Any]", provenance["questions"])
     marker = out / "freeze-configuration.json"
     if marker.is_file() and read_json(marker) != provenance:
         raise ValueError("Frozen corpus, prompt, or suite changed")
     write_json(marker, provenance)
     base = [case for suite, path in paths.items() for case in cases_for(suite, path)]
-    source_cases = {}
+    source_cases: dict[str, dict[str, Any]] = {}
     for case in base:
         source_cases.setdefault(request_key(case), case)
-    reused = {}
+    reused: dict[str, dict[str, Any]] = {}
     if previous:
         reused = reuse_astronomy(
             previous,
             production,
-            provenance["questions"]["astronomy"],
+            str(provenance_questions["astronomy"]),
             base,
         )
 
     pending = [key for key in source_cases if key not in reused]
-    if pending:
-        corpus = await asyncio.to_thread(storage.corpus_version)
-        await asyncio.to_thread(vector.probe, corpus)
 
-    async def worker(key: str) -> dict:
+    async def worker(key: str) -> dict[str, Any]:
         return await snapshot(source_cases[key], key)
 
-    with SemanticReadiness().monitor() if pending else nullcontext():
-        fresh = await run_batches(
-            pending, worker, out / "freeze.jsonl", lambda row: row["id"], concurrency
-        )
+    with ExitStack() as stack:
+        if pending:
+            runtime = SemanticReadiness()
+            stack.callback(runtime.close)
+            corpus = await asyncio.to_thread(runtime.corpus)
+            await asyncio.to_thread(runtime.index.probe, corpus, encoder=runtime.encoder)
+            stack.enter_context(runtime)
+            stack.enter_context(runtime.request())
+        fresh = await run_batches(pending, worker, out / "freeze.jsonl", lambda row: row["id"], concurrency)
     requests = {**reused, **fresh}
     repeats = read_json(REPEATS)
-    rows = [
-        {"id": case["id"], "request": request_key(case), "replicate": 0}
-        for case in base
-    ]
+    rows = [{"id": case["id"], "request": request_key(case), "replicate": 0} for case in base]
     rows.extend(
         {"id": case["id"], "request": request_key(case), "replicate": replicate}
         for case in base
@@ -225,9 +232,7 @@ async def _freeze(
             "requests": requests,
         },
     )
-    print(
-        f"{len(base)} cases, {len(requests)} unique requests, {len(rows) - len(base)} repeats"
-    )
+    print(f"{len(base)} cases, {len(requests)} unique requests, {len(rows) - len(base)} repeats")
 
 
 if __name__ == "__main__":

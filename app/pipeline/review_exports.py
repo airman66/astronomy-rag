@@ -6,7 +6,7 @@ import json
 from html import escape
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Any
+from typing import Any, cast
 from urllib.parse import urlsplit
 
 from app.catalog.media import local_file, localized_filename
@@ -23,7 +23,8 @@ a { color: #174f87; }
 """
 
 
-def image_html(pdf: Any, data: Path, item: dict) -> str:
+def image_html(pdf: Any, data: Path, item: dict[str, Any]) -> str:
+    """Render a figure and its localized caption for the PDF export."""
     path = local_file(data, localized_filename(item, "ru"))
     if path is None:
         raise ValueError(f"Missing artwork: {item['id']}")
@@ -35,30 +36,36 @@ def image_html(pdf: Any, data: Path, item: dict) -> str:
     caption = escape(item.get("caption_ru") or item.get("short_caption_ru") or item.get("alt_ru") or "")
     return (
         f'<p class="picture"><img src="{source}" alt="{alt}" width="{image_width:.1f}pt">'
-        f'<br><small>{caption}</small></p>'
+        f"<br><small>{caption}</small></p>"
     )
 
 
 def web_link(url: str, label: str) -> str:
+    """Resolve a source hyperlink for use in the exported document."""
     if urlsplit(url).scheme not in {"https", "http"}:
         return escape(label)
     return f'<a href="{escape(url)}">{escape(label)}</a>'
 
 
 def export_record(
-    pdf: Any, data: Path, record: dict, archive: Any, destination: Path
+    pdf: Any,
+    data: Path,
+    record: dict[str, Any],
+    archive: Any,
+    destination: Path,
 ) -> tuple[Path, int]:
+    """Render a translated canonical article into a PDF."""
     title = record["locales"]["ru"]["title"]
-    source = record["source"]
+    source: dict[str, Any] = record["source"]
     authors = source.get("authors") or ""
     if isinstance(authors, list):
-        authors = ", ".join(authors)
+        authors = ", ".join(str(name) for name in cast(list[object], authors))
     attribution = " · ".join(filter(None, (authors, source.get("license"))))
     body = [
         f"<h1>{escape(title)}</h1>",
         f"<p>{escape(attribution)}</p>",
-        f'<p><small>{web_link(source["pdf_url"], "Оригинал Astro4Edu")}'
-        f' · Статус перевода: {escape(record["review"]["status"])}</small></p>',
+        f"<p><small>{web_link(source['pdf_url'], 'Оригинал Astro4Edu')}"
+        f" · Статус перевода: {escape(record['review']['status'])}</small></p>",
     ]
     images = {item["id"]: item for item in record["media"]}
     image_cache: dict[tuple[str, str, str], str] = {}
@@ -92,15 +99,16 @@ def export_record(
             if key not in image_cache:
                 image_cache[key] = image_html(pdf, data, item)
             body.append(image_cache[key])
-        links = {
-            link["url"]: link.get("text_ru") or link["url"]
-            for link in section.get("links", [])
-        }
+        links = {link["url"]: link.get("text_ru") or link["url"] for link in section.get("links", [])}
         if links:
-            body.append("<p><small>" + " · ".join(web_link(url, label) for url, label in links.items()) + "</small></p>")
+            body.append(
+                "<p><small>"
+                + " · ".join(web_link(url, label) for url, label in links.items())
+                + "</small></p>"
+            )
     paper = pdf.paper_rect("a4")
     area = paper + (52, 48, -52, -48)
-    outline: dict[str, list] = {}
+    outline: dict[str, list[Any]] = {}
 
     def position(item: Any) -> None:
         if item.id and item.id.startswith("source-page-") and item.open_close & 1:
@@ -109,7 +117,11 @@ def export_record(
     story = pdf.Story(html="".join(body), user_css=CSS, archive=archive)
     destination.mkdir(parents=True, exist_ok=True)
     path = destination / (record["id"].removeprefix("article:") + ".pdf")
-    with story.write_with_links(lambda _i, _filled: (paper, area, None), position) as document:
+
+    def page_layout(_index: int, _filled: str) -> Any:
+        return (paper, area, None)
+
+    with story.write_with_links(page_layout, position) as document:
         document.set_metadata({"title": title, "author": authors, "subject": source["pdf_url"]})
         document.set_toc(list(outline.values()))
         document.subset_fonts()
@@ -122,6 +134,7 @@ def export_record(
 
 
 def main() -> None:
+    """Parse options and run the review exports command."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--glob", default="oae-document-*.json")
     parser.add_argument("--output-dir", type=Path, help="export to a separate directory")
