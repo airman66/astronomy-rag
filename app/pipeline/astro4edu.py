@@ -64,8 +64,8 @@ def _term_data(content: bytes, number: int) -> JsonObject | None:
 def _page(content: bytes) -> tuple[str, list[JsonObject]]:
     html = StringIO(content.decode("utf-8"), newline=None).read()
     sections = page_sections(html, [])
-    if not any(item["type"] == "definition" and item["body"] for item in sections):
-        raise ValueError("Missing Astro4Edu term definition")
+    if not any(item["type"] == "definition" for item in sections):
+        raise ValueError("Missing Astro4Edu definition section")
     return html, sections
 
 

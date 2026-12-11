@@ -225,6 +225,27 @@ class SourceIdentityTests(ImporterCase):
         media = self.root / "raw/multimedia/1.json"
         self.assertEqual(importer.current_snapshot(media), media)
 
+    def test_definition_section_can_have_no_description(self):
+        page = PAGE.replace(b"<p>Description: A star.</p>", b"")
+        responses = [
+            b'{"results":[{"term_number":1,"term_name":"Star"}]}',
+            page,
+            b'{"results":[]}',
+            b'{"results":[]}',
+        ]
+        with patch.object(importer, "fetch", side_effect=responses):
+            result = importer.load_term_sources(1, refresh=True)
+        assert result is not None
+        self.assertEqual(result.sections[0]["body"], "")
+
+        responses[1] = b'<div class="main"></div>'
+        with (
+            patch.object(importer, "fetch", side_effect=responses),
+            self.assertRaisesRegex(ValueError, "definition section"),
+        ):
+            importer.load_term_sources(1, refresh=True)
+        self.assertEqual((self.root / "raw/pages/1.html").read_bytes(), page)
+
     def test_paginated_media_uses_every_snapshot(self):
         first = b'{"results":[{"record_url":"https://example.test/resources/media/a/"}],"count":2,"next":"page=2"}'
 
