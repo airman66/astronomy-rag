@@ -40,10 +40,12 @@ async def service_lifetime(
         await asyncio.to_thread(storage.ensure_database, True)
     action = "verification" if catalogue.read_only else "initial build" if cold_start else "check/rebuild"
     log.info("Catalogue %s completed in %.2f seconds", action, time.perf_counter() - started)
-    if encoder is None:
-        encoder = bge.Client(os.getenv("BGE_URL") or "http://bge:8080")
     readiness = SemanticReadiness(
-        index_allowed=index_allowed, root=catalogue.data, catalogue=catalogue, encoder=encoder
+        index_allowed=index_allowed,
+        root=catalogue.data,
+        catalogue=catalogue,
+        encoder=encoder,
+        encoder_url=os.getenv("BGE_URL") or "http://bge:8080",
     )
     try:
         prepare = _method(client, "prepare")

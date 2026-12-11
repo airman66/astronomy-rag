@@ -25,6 +25,7 @@ class SemanticReadiness:
         root: Path | None = None,
         corpus_reader: Callable[[], str | None] | None = None,
         encoder: bge.Client | None = None,
+        encoder_url: str | None = None,
         catalogue: storage.CatalogueConfig | None = None,
     ) -> None:
         """Bind the catalogue, artifacts and HTTP client once for this lifetime."""
@@ -32,7 +33,8 @@ class SemanticReadiness:
         self.index = vector.VectorReadiness((root if root is not None else storage.DATA) / "index")
         self._corpus_reader = corpus_reader
         self._catalogue = catalogue
-        self.encoder = encoder if encoder is not None else bge.Client()
+        self._owns_encoder = encoder is None
+        self.encoder = encoder if encoder is not None else bge.Client(encoder_url)
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -66,7 +68,7 @@ class SemanticReadiness:
         self._thread.start()
 
     def close(self) -> None:
-        """Withdraw the generation before stopping and closing the encoder."""
+        """Withdraw readiness, stop probing and close an owned encoder."""
         self.index.close()
         self._stop.set()
         thread, self._thread = self._thread, None
@@ -74,7 +76,8 @@ class SemanticReadiness:
             thread.join(STOP_TIMEOUT)
             if thread.is_alive():
                 log.warning("BGE readiness probe still running after shutdown")
-        self.encoder.close()
+        if self._owns_encoder:
+            self.encoder.close()
 
     def _check(self, stop: threading.Event) -> None:
         while not stop.is_set():

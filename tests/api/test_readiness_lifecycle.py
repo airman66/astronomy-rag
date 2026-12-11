@@ -1,13 +1,15 @@
 """Regression cases for readiness shared ownership and late probe results."""
 
+import asyncio
 import time
 import unittest
 from pathlib import Path
 from threading import Event
 from unittest.mock import patch
 
-from app.catalog import bge
+from app.catalog import bge, storage
 from app.runtime import SemanticReadiness
+from app.runtime.service import service_lifetime
 from tests.catalog.fixtures import bind_vector_index, embedding_payload, seed_vector_index
 from tests.support.catalog import temporary_dir
 
@@ -64,3 +66,19 @@ class RuntimeIsolationTests(unittest.TestCase):
             release.set()
             self.assertTrue(completed.wait(2))
             self.assertFalse(runtime.ready("first"))
+
+    def test_repeated_service_lifespan_does_not_close_the_injected_encoder(self):
+        root = temporary_dir(self)
+        config = storage.CatalogueConfig(root, root / "glossary.db", False)
+        encoder = bge.Client()
+        self.addCleanup(encoder.close)
+
+        async def restart():
+            for _ in range(2):
+                async with service_lifetime(config, object(), encoder=encoder) as runtime:
+                    self.assertIs(runtime.encoder, encoder)
+                    self.assertFalse(encoder.closed)
+                self.assertFalse(encoder.closed)
+
+        with patch.object(storage, "ensure_database"):
+            asyncio.run(restart())
