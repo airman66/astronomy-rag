@@ -7,6 +7,7 @@ from hashlib import sha256
 from pathlib import Path
 from unittest.mock import patch
 
+from app.corpus.workspace import CONFLICTS
 from app.pipeline import transactions
 from scripts.media import edits
 
@@ -134,7 +135,8 @@ class LocalizationRegistrationTests(unittest.TestCase):
         with self.assertRaisesRegex(transactions.CommitConflict, "term:1"):
             self.register()
         self.assertEqual(json.loads(self.record_one.read_text()), record)
-        self.assertTrue((self.data / transactions.INTENT_FILE).exists())
+        self.assertFalse((self.data / transactions.INTENT_FILE).exists())
+        self.assertEqual(len(list((self.data / CONFLICTS).glob("*.json"))), 1)
 
     def test_editor_save_between_replacements_keeps_the_intent(self):
         edited = json.loads(self.record_two.read_text())

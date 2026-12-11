@@ -3,13 +3,14 @@
 import argparse
 import importlib
 import json
+from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
 from app.catalog.media import local_file
 from app.infra.config import data_directory
-from app.infra.files import write_json
-from app.pipeline.importer import digest, write_immutable
+from app.pipeline.snapshots import digest, write_immutable
+from app.pipeline.transactions import Replacement, canonical_commit
 
 MediaRow = dict[str, Any]
 Section = dict[str, Any]
@@ -135,11 +136,16 @@ def main() -> None:
     pdf = importlib.import_module("pymupdf")
     data = data_directory()
     for path in sorted((data / "processed" / "articles").glob(args.glob)):
-        record = json.loads(path.read_bytes())
-        if record["source"]["type"] != "oae_review_document":
+        with canonical_commit(data) as transaction:
+            transaction.require_available([path])
+            before = json.loads(path.read_bytes())
+        if before["source"]["type"] != "oae_review_document":
             continue
+        record = deepcopy(before)
         added = attach_figures(pdf, data, record)
-        write_json(path, record)
+        if record != before:
+            with canonical_commit(data) as transaction:
+                transaction.write([Replacement(path, record["id"], before, record)])
         print(f"{record['id']}: {added} added, {len(record['media'])} total", flush=True)
 
 

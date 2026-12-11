@@ -7,6 +7,7 @@ from hashlib import sha256
 from pathlib import Path
 from unittest.mock import patch
 
+from app.corpus.workspace import CONFLICTS
 from app.pipeline import transactions
 from scripts.translation_review import apply, common, packages, report
 from scripts.translation_review.common import (
@@ -382,10 +383,35 @@ class CanonicalRecoveryTests(unittest.TestCase):
         self.path.write_text(json.dumps(record))
         with self.assertRaisesRegex(transactions.CommitConflict, r"term:1"):
             apply.sync_editorial(self.records, self.settings)
-        pending = json.loads((self.data / transactions.INTENT_FILE).read_text())
+        (archived,) = (self.data / CONFLICTS).glob("*.json")
+        pending = json.loads(archived.read_text())
         self.assertEqual(json.loads(self.path.read_text()), record)
         self.assertEqual(pending["entries"][0]["record_id"], "term:1")
         self.assertFalse(self.editorial.exists())
+
+    def test_parked_conflict_allows_unrelated_writes_but_blocks_publication(self):
+        from app.corpus.workspace import corpus_snapshot
+
+        with self.fail_before_ledger(self.editorial), self.assertRaises(OSError):
+            apply.sync_editorial(self.records, self.settings)
+        edited = json.loads(self.path.read_text())
+        edited["review"]["notes"] = "Editor"
+        self.path.write_text(json.dumps(edited))
+        other = self.data / "unrelated.json"
+        with transactions.canonical_commit(self.data) as transaction:
+            transaction.write([transactions.Replacement(other, "unrelated", None, {"created": True})])
+        self.assertTrue(other.is_file())
+        self.assertEqual(json.loads(self.path.read_text()), edited)
+        with self.assertRaisesRegex(ValueError, "Unfinished canonical writes"), corpus_snapshot(self.data):
+            self.fail("partial revision became visible to publication")
+        with self.assertRaises(transactions.CommitConflict):
+            transactions.recover_corpus(self.data)
+        (archived,) = (self.data / CONFLICTS).glob("*.json")
+        pending = json.loads(archived.read_text())
+        self.path.write_text(json.dumps(pending["entries"][0]["new"]))
+        transactions.recover_corpus(self.data)
+        with corpus_snapshot(self.data):
+            self.assertTrue(self.editorial.exists())
 
     def test_atomic_editor_save_after_check_is_kept_on_disk(self):
         self.approve(self.proposal("Звезда"))

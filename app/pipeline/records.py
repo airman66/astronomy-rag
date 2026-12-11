@@ -185,9 +185,6 @@ def page_sections(html: str, media: list[JsonObject]) -> list[JsonObject]:
     main = soup.select_one("div.main")
     if main is None:
         raise ValueError("Missing main page content")
-    media_by_url = {
-        urlparse(as_text(m.get("record_url"))).path.rstrip("/"): as_text(m.get("id")) for m in media
-    }
     result: list[JsonObject] = []
     for section in main.find_all("section"):
         heading_tag = section.select_one("h2.module-title")
@@ -219,15 +216,6 @@ def page_sections(html: str, media: list[JsonObject]) -> list[JsonObject]:
             href = anchor.get("href")
             if isinstance(href, str) and href.startswith(("/resources/", "https://")):
                 links.append({"text": anchor.get_text(" ", strip=True), "url": urljoin(BASE, href)})
-        media_ids: list[str] = []
-        seen_media: set[str] = set()
-        for link in links:
-            path = urlparse(as_text(link.get("url"))).path.rstrip("/")
-            if path in media_by_url:
-                identifier = media_by_url[path]
-                if identifier not in seen_media:
-                    seen_media.add(identifier)
-                    media_ids.append(identifier)
         result.append(
             {
                 "id": section_id,
@@ -235,11 +223,25 @@ def page_sections(html: str, media: list[JsonObject]) -> list[JsonObject]:
                 "heading": heading,
                 "body": body,
                 "links": links,
-                "media_ids": media_ids,
+                "media_ids": [],
                 "source_html": str(section),
             }
         )
+    attach_section_media(result, media)
     return result
+
+
+def attach_section_media(sections: list[JsonObject], media: list[JsonObject]) -> None:
+    """Bind the normalized outbound links to their stable media IDs."""
+    media_by_url = {
+        urlparse(as_text(m.get("record_url"))).path.rstrip("/"): as_text(m.get("id")) for m in media
+    }
+    for section in sections:
+        identifiers = (
+            media_by_url.get(urlparse(as_text(link.get("url"))).path.rstrip("/"))
+            for link in objects_at(section, "links")
+        )
+        section["media_ids"] = list(dict.fromkeys(identifier for identifier in identifiers if identifier))
 
 
 @dataclass
@@ -361,7 +363,17 @@ def merge_media(
             )
     for media_index, row in enumerate(media_rows):
         previous = old_media.get(as_text(row.get("id")), {})
-        source_file_changed = bool(previous and row.get("source_url") != previous.get("source_url"))
+        old_digest, new_digest = previous.get("sha256"), row.get("sha256")
+        source_file_changed = bool(
+            previous
+            and (
+                old_digest
+                and new_digest
+                and old_digest != new_digest
+                or row.get("source_url") != previous.get("source_url")
+                and (not old_digest or old_digest != new_digest)
+            )
+        )
         media_changed = source_file_changed
         for field in ("title", "short_caption", "caption", "alt"):
             translated = f"{field}_ru"
@@ -376,9 +388,11 @@ def merge_media(
                     opt_text(previous.get(translated)),
                 )
         if not source_file_changed:
-            for field in ("ru_path", "ru_sha256", "original_path", "sha256", "size"):
-                if field in previous:
-                    row[field] = previous[field]
+            for fields in (("ru_path", "ru_sha256"), ("original_path", "sha256", "size")):
+                if not row.get(fields[0]):
+                    for field in fields:
+                        if field in previous:
+                            row[field] = previous[field]
         # Changes to the original file or captions invalidate media review.
         if media_changed:
             source_changed = True
@@ -474,7 +488,9 @@ def merge_term(number: int, sources: TermSources, prior: JsonObject, *, refresh:
                 translation[index] if index < len(translation) else None,
             )
     source = object_at(prior, "source")
-    fetched_at = opt_text(source.get("fetched_at")) or now() if not refresh else now()
+    fetched_at = opt_text(source.get("fetched_at"))
+    if not fetched_at or refresh and source.get("sha256") != sources.sha256:
+        fetched_at = now()
     record: JsonObject = {
         "id": f"term:{number}",
         "kind": "term_page",

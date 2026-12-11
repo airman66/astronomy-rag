@@ -21,7 +21,7 @@ import os
 from pathlib import Path
 
 from app.infra.config import load_env
-from app.pipeline.transactions import canonical_commit
+from app.pipeline.transactions import CommitConflict, recover_corpus
 from scripts.translation_review.apply import run_apply, sync_editorial
 from scripts.translation_review.collect import collect
 from scripts.translation_review.common import load_records
@@ -90,8 +90,10 @@ def main() -> None:
     out = args.out or settings.output / "packages"
     units_path = settings.journal("units.json")
     if args.phase == "recover":
-        with canonical_commit(settings.data):
-            pass
+        try:
+            recover_corpus(settings.data)
+        except CommitConflict as exc:
+            parser.exit(1, f"{exc}\n")
         return
     records = load_records(settings)
     if args.phase in ("sync-editorial", "all"):

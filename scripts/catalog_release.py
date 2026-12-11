@@ -11,9 +11,10 @@ from typing import Any, cast
 
 from app.catalog import release as release_store
 from app.catalog import storage
-from app.catalog.index import INDEX_FILES
+from app.catalog.index import INDEX_FILES, index_writer
 from app.catalog.media import cover_file, cover_versions, recorded_file
 from app.catalog.release import RELEASE_MANIFEST
+from app.corpus.workspace import corpus_snapshot, file_lock
 from app.infra.config import data_directory
 from app.infra.files import checksum, write_json
 
@@ -33,22 +34,27 @@ def prepare_catalog() -> None:
 
 def publish(source: Path, releases: Path) -> Path:
     """Assemble, verify and atomically point ``current`` at a checksum-named release."""
+    with file_lock(releases / ".publish.lock"):
+        return _publish(source, releases)
+
+
+def _publish(source: Path, releases: Path) -> Path:
     from scripts.index.verify import verify_index
 
-    releases.mkdir(parents=True, exist_ok=True)
     current = releases / "current"
     if current.exists() and not current.is_symlink():
         raise ValueError("Release pointer must be a symlink")
     with tempfile.TemporaryDirectory(prefix=".build-", dir=releases) as directory:
         stage = Path(directory) / "release"
-        for relative in ("processed/terms", "processed/articles", "raw/reviews"):
-            original = source / relative
-            if original.is_dir():
-                shutil.copytree(original, stage / relative)
-        copy_media(source, stage)
-        (stage / "index").mkdir()
-        for name in INDEX_FILES:
-            shutil.copy2(source / "index" / name, stage / "index" / name)
+        with corpus_snapshot(source), index_writer(source / "index"):
+            for relative in ("processed/terms", "processed/articles", "raw/reviews"):
+                original = source / relative
+                if original.is_dir():
+                    shutil.copytree(original, stage / relative, ignore=shutil.ignore_patterns(".*.tmp"))
+            copy_media(source, stage)
+            (stage / "index").mkdir()
+            for name in INDEX_FILES:
+                shutil.copy2(source / "index" / name, stage / "index" / name)
         # Shared release helpers return plain ``dict``/``Any`` values. Going through a
         # casted module object keeps that unknown surface at this one boundary instead
         # of spreading ``Any`` through the rest of the publish flow.
@@ -83,7 +89,10 @@ def copy_media(source: Path, stage: Path) -> None:
     if media.is_dir():
 
         def exclude_covers(directory: str, _entries: list[str]) -> set[str]:
-            return {"illustrations"} if Path(directory) == media else set()
+            ignored = {name for name in _entries if name.startswith(".") and name.endswith(".tmp")}
+            if Path(directory) == media:
+                ignored.add("illustrations")
+            return ignored
 
         shutil.copytree(media, stage / "media", ignore=exclude_covers)
     if not manifest.is_file():

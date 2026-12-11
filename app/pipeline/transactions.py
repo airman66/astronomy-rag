@@ -1,7 +1,6 @@
 """Recoverable commits for canonical JSON and their existing audit ledgers."""
 
 import ctypes
-import fcntl
 import hashlib
 import json
 import os
@@ -9,15 +8,14 @@ import stat
 import sys
 from collections.abc import Generator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from uuid import uuid4
 
+from app.corpus.workspace import CONFLICTS, INTENT_FILE, LOCK_FILE, corpus_lock
+from app.infra.files import sync_directory as _sync_directory
 from app.infra.json_types import object_list, object_mapping
-
-LOCK_FILE = ".canonical-write.lock"
-INTENT_FILE = ".canonical-intent.json"
 
 
 class CommitConflict(RuntimeError):
@@ -41,22 +39,33 @@ class CanonicalCommit:
 
     root: Path
     operation_id: str
+    blocked: dict[Path, CommitConflict] = field(default_factory=dict)
+
+    def require_available(self, paths: list[Path]) -> None:
+        """Reject writes that intersect an unresolved transaction."""
+        for path in paths:
+            if conflict := self.blocked.get(path.resolve()):
+                raise CommitConflict(str(conflict))
 
     def write(self, replacements: list[Replacement]) -> None:
         """Check the latest JSON, persist intent, and publish each changed file."""
         if not replacements:
             return
+        self.require_available([item.path for item in replacements])
         if len({item.path.resolve() for item in replacements}) != len(replacements):
             raise ValueError("A canonical commit may replace a file only once")
+        relative_paths = [item.path.resolve().relative_to(self.root).as_posix() for item in replacements]
+        for relative in relative_paths:
+            _intent_path(self.root, relative)
         entries = [
             {
-                "path": item.path.resolve().relative_to(self.root).as_posix(),
+                "path": relative,
                 "record_id": item.record_id,
                 "old": _json_snapshot(item.old),
                 "new": _json_snapshot(item.new),
                 "indent": item.indent,
             }
-            for item in replacements
+            for item, relative in zip(replacements, relative_paths, strict=True)
         ]
         for item, entry in zip(replacements, entries, strict=True):
             if _read(item.path) != entry["old"]:
@@ -65,18 +74,68 @@ class CanonicalCommit:
                 )
         pending = self.root / INTENT_FILE
         _write_json(pending, {"version": 1, "id": self.operation_id, "entries": entries})
-        _recover(self.root)
+        _recover(self.root, pending)
 
 
 @contextmanager
 def canonical_commit(data_root: Path) -> Generator[CanonicalCommit, None, None]:
     """Recover pending history before taking a new canonical write snapshot."""
     root = data_root.resolve()
-    root.mkdir(parents=True, exist_ok=True)
-    with (root / LOCK_FILE).open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        _recover(root)
-        yield CanonicalCommit(root, uuid4().hex)
+    with corpus_lock(root):
+        newly_blocked: dict[Path, CommitConflict] = {}
+        if failure := _recover_active(root):
+            archived, conflict = failure
+            newly_blocked = _blocked_paths(root, archived, conflict)
+        blocked: dict[Path, CommitConflict] = {}
+        for pending in sorted((root / CONFLICTS).glob("*.json")):
+            blocked.update(_blocked_paths(root, pending))
+        blocked.update(newly_blocked)
+        yield CanonicalCommit(root, uuid4().hex, blocked)
+
+
+def recover_corpus(data_root: Path) -> None:
+    """Retry active and parked writes while retaining unresolved conflicts for review."""
+    root = data_root.resolve()
+    with corpus_lock(root):
+        _recover_active(root)
+        conflicts: list[str] = []
+        for pending in sorted((root / CONFLICTS).glob("*.json")):
+            try:
+                _recover(root, pending)
+            except CommitConflict as exc:
+                conflicts.append(str(exc))
+        if conflicts:
+            raise CommitConflict("\n".join(conflicts))
+
+
+def _recover_active(root: Path) -> tuple[Path, CommitConflict] | None:
+    pending = root / INTENT_FILE
+    try:
+        _recover(root, pending)
+    except CommitConflict as exc:
+        # Keep the entire operation, including already installed files and its ledger.
+        archive = root / CONFLICTS
+        archive.mkdir(exist_ok=True)
+        archived = archive / f"{uuid4().hex}.json"
+        pending.rename(archived)
+        _sync_directory(archive)
+        _sync_directory(root)
+        return archived, CommitConflict(str(exc).replace(str(pending), str(archived)))
+    return None
+
+
+def _blocked_paths(
+    root: Path, pending: Path, failure: CommitConflict | None = None
+) -> dict[Path, CommitConflict]:
+    document = object_mapping(_read(pending))
+    paths: dict[Path, CommitConflict] = {}
+    for entry in object_list(document["entries"]):
+        item = object_mapping(entry)
+        path = _intent_path(root, item.get("path"))
+        paths[path] = failure or CommitConflict(
+            f"{document.get('id')}: {item.get('record_id')} has an unresolved change at {pending}"
+        )
+    return paths
 
 
 def _json_snapshot(value: object) -> object:
@@ -94,8 +153,7 @@ def _read(path: Path) -> object:
     return data
 
 
-def _recover(root: Path) -> None:
-    pending = root / INTENT_FILE
+def _recover(root: Path, pending: Path) -> None:
     intent = _read(pending)
     if intent is None:
         return
@@ -115,9 +173,7 @@ def _recover(root: Path) -> None:
         indent = replacement.get("indent")
         if not isinstance(relative, str) or not isinstance(record_id, str) or not isinstance(indent, int):
             raise ValueError(f"Invalid canonical commit entry: {pending}")
-        path = (root / relative).resolve()
-        if root not in path.parents or path == pending:
-            raise ValueError(f"Invalid canonical commit path: {relative}")
+        path = _intent_path(root, relative)
         item = Replacement(path, record_id, replacement["old"], replacement["new"], indent)
         replacements.append(item)
         _recover_swap(item, pending, operation_id)
@@ -138,12 +194,24 @@ def _recover(root: Path) -> None:
                 f"{operation_id}: {item.record_id} changed after publication; intent remains at {pending}"
             )
     pending.unlink()
-    _sync_directory(root)
+    _sync_directory(pending.parent)
+
+
+def _intent_path(root: Path, relative: object) -> Path:
+    if not isinstance(relative, str):
+        raise ValueError(f"Invalid canonical commit path: {relative}")
+    path = (root / relative).resolve()
+    if (
+        root not in path.parents
+        or path in (root / LOCK_FILE, root / INTENT_FILE)
+        or root / CONFLICTS in path.parents
+    ):
+        raise ValueError(f"Invalid canonical commit path: {relative}")
+    return path
 
 
 def _needs_write(item: Replacement, pending: Path, operation_id: str) -> bool:
-    relative = item.path.relative_to(pending.parent)
-    conflict = f"{operation_id}: {item.record_id} changed at {relative}; intent remains at {pending}"
+    conflict = f"{operation_id}: {item.record_id} changed at {item.path}; intent remains at {pending}"
     try:
         actual = _read(item.path)
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -278,11 +346,3 @@ def _write_json(
                 _install(temporary, replacement, pending, operation_id)
         finally:
             temporary.unlink(missing_ok=True)
-
-
-def _sync_directory(path: Path) -> None:
-    handle = os.open(path, os.O_RDONLY)
-    try:
-        os.fsync(handle)
-    finally:
-        os.close(handle)

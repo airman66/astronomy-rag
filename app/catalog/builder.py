@@ -15,7 +15,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable
-from contextlib import closing
+from contextlib import closing, nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +23,7 @@ from app.catalog.corpus import expression, normalized_words, record_files, stemm
 from app.catalog.reader import SCHEMA_VERSION
 from app.corpus import Record, read_record
 from app.corpus.records import IllustrationView
+from app.corpus.workspace import corpus_snapshot
 from app.infra.json_types import object_mapping
 
 log = logging.getLogger("glossary.storage")
@@ -123,14 +124,15 @@ def build_database(
     destination.parent.mkdir(parents=True, exist_ok=True)
     temporary = destination.with_name(f".{destination.name}.{uuid.uuid4().hex}.building")
     try:
-        initial = current_fingerprint or fingerprint(root)
-        source_sha = corpus_digest(root)
-        stored_fingerprint_value = source_sha if immutable else initial
-        with closing(sqlite3.connect(temporary)) as db:
-            _populate_database(db, stored_fingerprint_value, root, source_sha)
-        if fingerprint(root) != initial or corpus_digest(root) != source_sha:
-            raise ValueError("Catalogue inputs changed during the build")
-        temporary.replace(destination)
+        with nullcontext() if immutable else corpus_snapshot(root):
+            initial = current_fingerprint or fingerprint(root)
+            source_sha = corpus_digest(root)
+            stored_fingerprint_value = source_sha if immutable else initial
+            with closing(sqlite3.connect(temporary)) as db:
+                _populate_database(db, stored_fingerprint_value, root, source_sha)
+            if fingerprint(root) != initial or corpus_digest(root) != source_sha:
+                raise ValueError("Catalogue inputs changed during the build")
+            temporary.replace(destination)
     finally:
         temporary.unlink(missing_ok=True)
     log.info("glossary database rebuilt")

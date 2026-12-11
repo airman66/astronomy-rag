@@ -10,7 +10,6 @@ from urllib.parse import urlsplit
 from app.catalog.media import local_file
 from app.infra.config import data_directory
 from app.infra.files import checksum
-from app.pipeline.importer import current_snapshot
 from app.pipeline.translation_fields import fields
 
 DATA = data_directory()
@@ -102,8 +101,15 @@ def check_reviews(*, skip_original_media: bool = False) -> AuditReport:
         filename = Path(urlsplit(snapshot_url).path).name
         if kind == "oae_review_topic":
             filename += ".html"
-        snap = current_snapshot(DATA / "raw" / "reviews" / filename)
-        if record["id"] != record_id or not snap.is_file() or checksum(snap) != source["sha256"]:
+        digest = str(source["sha256"])
+        if kind == "oae_review_document" and source.get("pdf_path"):
+            candidates = [local_file(DATA, source["pdf_path"])]
+        else:
+            base = DATA / "raw" / "reviews" / filename
+            candidates = [base, base.with_name(f"{base.stem}.{digest}{base.suffix}")]
+        if record["id"] != record_id or not any(
+            path is not None and path.is_file() and checksum(path) == digest for path in candidates
+        ):
             errors.append(f"{record_id}: source ID or checksum mismatch")
         metadata = record["metadata"]
         for relation in ("document_ids", "topic_ids"):

@@ -23,6 +23,8 @@ data/releases/
 /.benchmark-runs/
 .canonical-write.lock
 .canonical-intent.json
+.canonical-conflicts/
+.import-locks/
 
 .manifest.json.lock
 .staged-covers/

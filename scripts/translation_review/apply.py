@@ -49,6 +49,7 @@ def _load_history(path: Path, key: str) -> tuple[dict[str, Any] | None, dict[str
 def sync_editorial(records: dict[str, dict[str, Any]], settings: AuditSettings) -> list[dict[str, Any]]:
     """Propagate manual edits and publish their protection ledger together."""
     with canonical_commit(settings.data) as transaction:
+        transaction.require_available([record_path(record, settings) for record in records.values()])
         current = _current_records(records, settings)
         updated = deepcopy(current)
         changes = _sync_editorial(updated)
@@ -178,6 +179,7 @@ def run_apply(
 ) -> dict[str, Any]:
     """Recover pending writes and apply only decisions for the exact current proposal."""
     with canonical_commit(settings.data) as transaction:
+        transaction.require_available([record_path(record, settings) for record in records.values()])
         current = _current_records(records, settings)
         result = _apply(units, current, transaction, settings)
         records.update(current)

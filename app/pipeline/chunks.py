@@ -13,6 +13,7 @@ from tokenizers import Tokenizer
 
 from app.catalog.corpus import corpus_digest, record_files
 from app.catalog.index import CHUNK_MANIFEST_NAME, index_writer
+from app.corpus.workspace import corpus_snapshot
 from app.infra.config import data_directory
 from app.infra.files import write_bytes, write_json
 
@@ -286,7 +287,7 @@ def write_chunks(budget: int = 400, overlap: float = 0.1) -> ChunkManifest:
     canonical write cannot produce an index attributed to the wrong sources.
     """
     root = DATA / "index"
-    with index_writer(root):
+    with corpus_snapshot(DATA), index_writer(root):
         source_sha = corpus_digest(DATA)
         chunks = build_chunks(budget, overlap)
         if corpus_digest(DATA) != source_sha:

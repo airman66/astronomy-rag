@@ -146,10 +146,11 @@ def load_journal(path: Path) -> dict[str, Any] | None:
 
 
 def read_records() -> dict[Path, dict[str, Any]]:
-    """Read every canonical term record that may refer to a localized media item."""
+    """Read canonical terms and articles that may share a localized media item."""
     records: dict[Path, dict[str, Any]] = {}
-    for path in sorted((DATA / "processed" / "terms").glob("*.json")):
-        records[path] = json.loads(path.read_text(encoding="utf-8"))
+    for folder in ("terms", "articles"):
+        for path in sorted((DATA / "processed" / folder).glob("*.json")):
+            records[path] = json.loads(path.read_text(encoding="utf-8"))
     return records
 
 

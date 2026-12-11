@@ -8,4 +8,4 @@ from tests.support.catalog import temporary_dir
 class ImporterCase(TestCase):
     def setUp(self):
         self.root = temporary_dir(self) / "data"
-        self.enterContext(patch.multiple(importer, DATA=self.root, REFRESH=False))
+        self.enterContext(patch.object(importer, "DATA", self.root))

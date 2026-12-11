@@ -10,12 +10,16 @@ from urllib.parse import urljoin, urlsplit
 from bs4 import BeautifulSoup, Tag
 
 from app.catalog.media import IMAGE_SUFFIXES, local_file
-from app.pipeline.importer import digest, raw_bytes
 from app.pipeline.records import BASE, normalize_media
+from app.pipeline.snapshots import Snapshot, digest, fetch, source_bytes
 
-RESOURCE = re.compile(r"^/resources/(media|diagram)/([A-Za-z0-9]+)/?$")
+RESOURCE = re.compile(r"^/resources/(media|diagram)/([A-Za-z0-9_-]+)/?$")
 INLINE_IMAGE = 'img[src^="/media/astroedu/images/"], img[src^="/media/headshots/"]'
 MediaRow = dict[str, Any]
+
+
+def _fetch(path: Path, url: str) -> Snapshot:
+    return source_bytes(path, lambda: fetch(url, binary=True))
 
 
 def label_text(root: Tag, name: str) -> str:
@@ -46,7 +50,7 @@ def media_record(data: Path, path: str, glossary: dict[str, MediaRow]) -> MediaR
             raise ValueError(f"Invalid OAE media URL path: {path}")
         kind, slug = match.groups()
         url = BASE + path + "/"
-        raw = raw_bytes(data / "raw" / "reviews" / f"{kind}-{slug}.html", url)
+        raw = _fetch(data / "raw" / "reviews" / f"{kind}-{slug}.html", url).content
         page = BeautifulSoup(raw, "html.parser")
         download = next(a for a in page.select("a[href]") if a.get_text(" ", strip=True) == "Download File")
         source = urljoin(url, str(download["href"]))
@@ -102,16 +106,16 @@ def media_record(data: Path, path: str, glossary: dict[str, MediaRow]) -> MediaR
     suffix = Path(urlsplit(str(source_url)).path).suffix.lower()
     if suffix not in IMAGE_SUFFIXES or local_file(data, item.get("original_path")):
         return item
-    content = raw_bytes(
+    snapshot = _fetch(
         data / "media" / "original" / f"{item['id'].replace(':', '_')}{suffix}",
         str(source_url),
     )
-    checksum = digest(content)
+    checksum = digest(snapshot.content)
     if item.get("sha256") and item["sha256"] != checksum:
         raise ValueError(f"Original checksum differs for {item['id']}")
-    item["original_path"] = f"media/original/{item['id'].replace(':', '_')}{suffix}"
+    item["original_path"] = snapshot.path.relative_to(data).as_posix()
     item["sha256"] = checksum
-    item["size"] = len(content)
+    item["size"] = len(snapshot.content)
     return item
 
 
@@ -159,7 +163,7 @@ def review_media(
                     seen_ids.add(identifier)
                     media_ids.append(identifier)
         section["media_ids"] = media_ids
-    return list(media.values())
+    return list({item["id"]: item for item in media.values()}.values())
 
 
 def cover_media(data: Path, topic: str, image: Tag, title: str, catalog: Tag) -> MediaRow:
@@ -167,7 +171,7 @@ def cover_media(data: Path, topic: str, image: Tag, title: str, catalog: Tag) ->
     source_url = urljoin(BASE, str(image["src"]))
     filename = f"oae-review-{topic}{Path(urlsplit(source_url).path).suffix}"
     relative = Path("media/original") / filename
-    content = raw_bytes(data / relative, source_url)
+    snapshot = _fetch(data / relative, source_url)
     label = catalog.find("b", string=re.compile(rf"^{re.escape(title)}:$", re.I))
     credit = " ".join(str(label.next_sibling).strip(" ;\n").split()) if label else None
     return {
@@ -176,9 +180,9 @@ def cover_media(data: Path, topic: str, image: Tag, title: str, catalog: Tag) ->
         "file_type": "img",
         "source_url": source_url,
         "record_url": f"{BASE}/oae-reviews/{topic}",
-        "original_path": relative.as_posix(),
-        "sha256": digest(content),
-        "size": len(content),
+        "original_path": snapshot.path.relative_to(data).as_posix(),
+        "sha256": digest(snapshot.content),
+        "size": len(snapshot.content),
         "alt_en": str(image.get("alt", "")),
         "alt_ru": "",
         "credit": credit,
@@ -200,7 +204,7 @@ def inline_media(data: Path, image: Tag, page_url: str) -> MediaRow:
         raise ValueError(f"Unsupported OAE image: {source_url}")
     slug = f"oae-inline-{digest(source_url.encode())[:20]}"
     relative = Path("media/original/review-topics") / f"{slug}{suffix}"
-    content = raw_bytes(data / relative, source_url)
+    snapshot = _fetch(data / relative, source_url)
     link = image.find_parent("a", href=True)
     return {
         "id": f"media:{slug}",
@@ -208,9 +212,9 @@ def inline_media(data: Path, image: Tag, page_url: str) -> MediaRow:
         "file_type": "img",
         "source_url": source_url,
         "record_url": urljoin(page_url, str(link["href"])) if link else page_url,
-        "original_path": relative.as_posix(),
-        "sha256": digest(content),
-        "size": len(content),
+        "original_path": snapshot.path.relative_to(data).as_posix(),
+        "sha256": digest(snapshot.content),
+        "size": len(snapshot.content),
         "alt_en": str(image.get("alt", "")),
         "alt_ru": "",
         "title_en": "",
