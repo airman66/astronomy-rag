@@ -252,6 +252,17 @@ class GateTest(unittest.TestCase):
 
 
 class FingerprintTest(unittest.TestCase):
+    def test_artifact_or_corpus_drift_prevents_capture(self) -> None:
+        snapshot = {"manifest_corpus_sha256": "a", "corpus_sha256": "a"}
+        module._validate_snapshot(snapshot)
+        for invalid in (
+            {"index_files_absent": ["vector-map.json"]},
+            {"index_files_mismatched": ["index.faiss"]},
+            {"corpus_sha256": "b"},
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(module.CaptureError):
+                module._validate_snapshot(snapshot | invalid)
+
     def test_pycache_is_not_hashed(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -417,7 +428,7 @@ class CaptureTest(unittest.TestCase):
             }
 
         built = {"template_a": suites["template_a"], "template_b": suites["template_b"]}
-        snapshot = {"index_files": {}, "index_files_absent": [], "index_files_mismatched": []}
+        snapshot = {"manifest_corpus_sha256": "a", "corpus_sha256": "a"}
         with (
             patch.object(module, "load_public_cases", return_value=dict(suites)),
             patch.object(module, "build_templates", return_value=built),

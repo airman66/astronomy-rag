@@ -168,6 +168,7 @@ def snapshot_fingerprints() -> dict[str, Any]:
         "index_catalog_files": tree_count,
         "manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
         "manifest_files": _manifest_files(INDEX_DIR),
+        "manifest_corpus_sha256": manifest.get("corpus_sha256"),
         "index_files": files,
         "index_files_absent": absent,
         "index_files_mismatched": mismatched,
@@ -185,6 +186,31 @@ def compare_fingerprints(before: Mapping[str, Any], after: Mapping[str, Any]) ->
         if before.get(key) != after.get(key):
             drift.append(f"{key}: {before.get(key)!r} -> {after.get(key)!r}")
     return drift
+
+
+def _validate_snapshot(snapshot: Mapping[str, Any]) -> None:
+    """Fail closed on a missing or mismatched index artifact before any request.
+
+    An absent artifact is not obtainable from the manifest's own declaration,
+    and a mismatched artifact means the tree does not match what the manifest
+    claims. The manifest's ``corpus_sha256`` must equal the catalogue's actual
+    corpus version; any error reading either fails the capture rather than
+    pretending the search ran.
+    """
+    absent = sorted(snapshot.get("index_files_absent", ()))
+    if absent:
+        raise CaptureError(f"index artifacts absent before capture: {absent}")
+    mismatched = sorted(snapshot.get("index_files_mismatched", ()))
+    if mismatched:
+        raise CaptureError(f"index artifacts do not match the manifest: {mismatched}")
+    manifest_corpus = snapshot.get("manifest_corpus_sha256")
+    live_corpus = snapshot.get("corpus_sha256")
+    if live_corpus is None or str(live_corpus).startswith("error:"):
+        raise CaptureError("catalogue corpus version is unavailable")
+    if manifest_corpus is None or manifest_corpus != live_corpus:
+        raise CaptureError(
+            f"index manifest corpus {manifest_corpus!r} does not match the live {live_corpus!r}"
+        )
 
 
 # --------------------------------------------------------------------------- #
@@ -588,6 +614,19 @@ async def measure(case: Case) -> dict[str, Any]:
         require_semantic=True,
     )
     elapsed = (time.perf_counter() - started) * 1000.0
+    offline_mode = None
+    if trace.get("search_mode") == "lexical":
+        offline_mode = "lexical"
+    elif case.requested_mode == "general" and not trace.get("search_mode") and not evidence:
+        offline_mode = "general"
+    elif not trace.get("search_mode") and not evidence:
+        offline_mode = "none"
+    if case.requested_mode != "general":
+        if trace.get("search_mode") != "hybrid":
+            raise CaptureError(
+                f"{case.id}: expected hybrid retrieval, got {trace.get('search_mode')!r} "
+                f"(offline {offline_mode!r})"
+            )
     rows = evidence_rows(evidence)
     captured = COLLECTOR.report(rows)
     retrieved = {f"{item.record['id']}#{item.section['id']}" for item in evidence.values()}
@@ -599,6 +638,7 @@ async def measure(case: Case) -> dict[str, Any]:
         "locale": case.locale,
         "mode": case.requested_mode,
         "resolved_mode": str(trace.get("search_mode", "")),
+        "offline_mode": offline_mode,
         "questions": 1,
         "scope": {
             "expected": list(case.scope),
@@ -661,8 +701,17 @@ def case_hash(case: Case) -> str:
         "context": context,
         "groups": groups,
         "scope": list(case.scope),
+        "passages": case.case.get("passages"),
+        "rubric": _rubric_or_none(case.case),
+        "expected_scope": case.case.get("expected_scope"),
     }
     return hashlib.sha256(_canonical(payload).encode("utf-8")).hexdigest()
+
+
+def _rubric_or_none(case: Mapping[str, Any]) -> Any:
+    """The rubric content, or ``None`` for a case that carries no rubric."""
+    rubric = case.get("rubric")
+    return rubric if isinstance(rubric, Mapping) else None
 
 
 def row_identity(case: Case) -> dict[str, Any]:
@@ -911,6 +960,7 @@ async def capture(label: str) -> dict[str, Any]:
     )
 
     before = snapshot_fingerprints()
+    _validate_snapshot(before)
     restore = _install_hooks()
     rows: list[dict[str, Any]] = []
     try:

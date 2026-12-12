@@ -67,18 +67,18 @@ SAFE_SETTINGS = (
 )
 
 KNOWN_IDS: tuple[str, ...] = (
-    "term_star",
-    "term_black_hole",
-    "term_exoplanet",
-    "term_light_year",
-    "explain_orbits",
-    "explain_seasons",
-    "article_exoplanet_detection",
-    "article_stellar_magnitude",
-    "general_why_night",
-    "general_moon_phases",
-    "explain_star_light",
-    "article_default_definition",
+    "term-exoplanet-ru",
+    "term-light-year-en",
+    "term-dark-matter-ru",
+    "term-redshift-en",
+    "article-exoplanet-detection-ru",
+    "article-stellar-magnitudes-en",
+    "explain-no-article-ru",
+    "explain-gravity-en",
+    "general-1-ru",
+    "general-1-en",
+    "partial-ru",
+    "insufficient-en",
 )
 
 Status = Literal["ok", "schema", "unfinished", "not_configured", "error"]
@@ -106,6 +106,7 @@ class Case:
     question: str
     locale: str
     mode: str
+    context_record_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -131,6 +132,12 @@ class Priced:
     cached_input_usd: float | None = None
 
 
+def _context_record_id(row: Mapping[str, Any]) -> str | None:
+    """Read the explicit page hint from the question itself."""
+    record = row.get("context_record_id")
+    return record if isinstance(record, str) and record else None
+
+
 def known_cases(known: Sequence[str] | None, questions: Sequence[Mapping[str, Any]]) -> list[Case]:
     """Known public cases in list order; an override must exist and be unique."""
     ids = tuple(known) if known else KNOWN_IDS
@@ -148,6 +155,7 @@ def known_cases(known: Sequence[str] | None, questions: Sequence[Mapping[str, An
             question=str(by_id[case_id]["question"]),
             locale=str(by_id[case_id]["locale"]),
             mode=str(by_id[case_id].get("requested_mode", "auto")),
+            context_record_id=_context_record_id(by_id[case_id]),
         )
         for case_id in ids
     ]
@@ -323,6 +331,17 @@ def run_one(
     The model is asked exactly once, even when its reply is outside the schema:
     the row then says ``schema`` and keeps the usage the provider reported.
     """
+    return asyncio.run(_run_one_async(client, case, frozen, deadline=deadline))
+
+
+async def _run_one_async(
+    client: CompletionClient,
+    case: Case,
+    frozen: Frozen,
+    *,
+    deadline: float | None = None,
+) -> dict[str, Any]:
+    """One frozen answer call on the shared loop; returns the JSON row."""
     if case.id != frozen.id:
         raise FrozenInputError(f"{case.id} does not match frozen case {frozen.id}")
     row: dict[str, Any] = {
@@ -348,8 +367,8 @@ def run_one(
     }
     started = time.perf_counter()
     try:
-        result, completion = asyncio.run(
-            asyncio.wait_for(_answer(client, case, frozen), timeout=deadline or assistant_deadline())
+        result, completion = await asyncio.wait_for(
+            _answer(client, case, frozen), timeout=deadline or assistant_deadline()
         )
     except FrozenInputError:
         raise
@@ -567,8 +586,15 @@ async def prepare(cases: Sequence[Case]) -> list[Frozen]:
     """Pack the evidence of every case once with the production orchestration."""
     frozen: list[Frozen] = []
     for case in cases:
+        context: dict[str, object] | None = (
+            {"record_id": case.context_record_id} if case.context_record_id else None
+        )
         payload, evidence, scope = await prepare_answer(
-            case.question, cast("Any", case.mode), case.locale, None
+            case.question,
+            cast("Any", case.mode),
+            case.locale,
+            context,
+            require_semantic=True,
         )
         frozen.append(freeze(case, payload, evidence, scope))
     return frozen
@@ -613,7 +639,7 @@ async def run_profile(
     try:
         rows = await run_batches(
             [case.id for case in cases],
-            lambda case_id: asyncio.to_thread(run_one, caller, cases_by_id[case_id], by_id[case_id]),
+            lambda case_id: _run_one_async(caller, cases_by_id[case_id], by_id[case_id]),
             out / f"{profile.provider}-responses.jsonl",
             lambda row: row["id"],
             concurrency,
@@ -729,3 +755,7 @@ __all__ = [
     "summarize",
     "usage_row",
 ]
+
+
+if __name__ == "__main__":
+    entry_point()

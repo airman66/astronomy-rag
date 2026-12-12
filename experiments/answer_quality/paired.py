@@ -67,6 +67,7 @@ ARMS = ("a", "b")
 SIDES = ("left", "right")
 COMPARISONS = ("model", "application")
 JUDGE_FIELDS = ("truth", "coverage", "grounding", "unsupported", "refusal")
+QUALITY_PASS = ("ok", "refusal")
 SNAPSHOT_FIELDS = ("app", "method", "corpus", "index", "prompt", "provider", "model", "profile")
 DIFFERABLE = ("corpus", "index", "prompt")
 ANSWER_FIELDS = ("mode", "coverage", "grounding", "answer", "blocks", "sources")
@@ -813,7 +814,7 @@ class Table:
 
     @property
     def delta_pp(self) -> float:
-        """Difference in percentage points over the actual attempt count."""
+        """Percentage-point difference A−B over the actual attempt count."""
         return round(100 * (self.only_a - self.only_b) / self.attempted, 3) if self.attempted else 0.0
 
 
@@ -821,8 +822,8 @@ def table(rows: Sequence[Mapping[str, Any]]) -> Table:
     """Count the 2x2 cells; error cells stay in the denominator as ``neither``."""
     both = only_a = only_b = neither = 0
     for row in rows:
-        first = _cell(row, "a").status == "ok"
-        second = _cell(row, "b").status == "ok"
+        first = _cell(row, "a").status in QUALITY_PASS
+        second = _cell(row, "b").status in QUALITY_PASS
         both += first and second
         only_a += first and not second
         only_b += second and not first
@@ -867,14 +868,13 @@ def bootstrap(
     grouped = probability_groups(rows, probabilities)
     groups = sorted(grouped)
     if not groups:
-        return {"draws": draws, "groups": 0, "ci_low": None, "ci_high": None, "p_two_sided": None}
+        return {"draws": draws, "groups": 0, "ci_low": None, "ci_high": None}
     weights = (
         [probabilities[group] for group in groups]
         if probabilities is not None
         else [1.0 / len(groups)] * len(groups)
     )
     rng = random.Random(seed)
-    observed = table(rows).delta_pp
     values: list[float] = []
     for _ in range(draws):
         picked = rng.choices(groups, weights=weights, k=len(groups))
@@ -882,14 +882,12 @@ def bootstrap(
     ordered = sorted(values)
     low = ordered[max(0, math.floor(alpha / 2 * len(ordered)))]
     high = ordered[min(len(ordered) - 1, math.ceil((1 - alpha / 2) * len(ordered)) - 1)]
-    extreme = sum(abs(value) >= abs(observed) for value in values)
     return {
         "draws": draws,
         "seed": seed,
         "groups": len(groups),
         "ci_low": round(low, 3),
         "ci_high": round(high, 3),
-        "p_two_sided": round((extreme + 1) / (draws + 1), 4),
     }
 
 
@@ -900,7 +898,7 @@ def arm_report(rows: Sequence[Mapping[str, Any]], arm: str) -> dict[str, Any]:
     latencies = [cell.llm_ms / 1000 for cell in cells if cell.llm_ms is not None]
     usage = [cell.usage for cell in cells if cell.usage]
     costs = [cell.cost for cell in cells if cell.cost is not None]
-    confirmed = statuses["ok"]
+    confirmed = sum(statuses[status] for status in QUALITY_PASS)
     return {
         "attempted": len(cells),
         "ok": confirmed,
@@ -993,21 +991,23 @@ def complete_answers(
 
 def write_pair(
     out: Path,
+    key_dir: Path,
     rows: Sequence[Mapping[str, Any]],
     packet: Mapping[str, Any],
     key: Mapping[str, Any],
     instructions: Mapping[str, Any],
     seed: str,
 ) -> None:
-    """Publish the checkpoint, the blind packet and the separate key."""
+    """Publish the checkpoint beside a packet, and the key pair only in ``key_dir``."""
     out.mkdir(parents=True, exist_ok=True)
+    key_dir.mkdir(parents=True, exist_ok=True)
     with (out / "checkpoint.jsonl").open("wb") as handle:
         for row in rows:
             append_row(handle, {**row, "cells": _cells_public(row)})
     write_json(out / "packet.json", packet)
-    write_json(out / "blind-key.json", key)
     write_json(out / "judge-instructions.json", instructions)
-    write_json(out / "blind-seed.json", {"seed": seed})
+    write_json(key_dir / "blind-key.json", key)
+    write_json(key_dir / "blind-seed.json", {"seed": seed})
 
 
 def _cells_public(row: Mapping[str, Any]) -> dict[str, Any]:
@@ -1062,23 +1062,28 @@ def main(argv: Sequence[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     pair = commands.add_parser("pair", help="freeze the pair and export blind packets")
     pair.add_argument("--out", type=Path, required=True)
+    pair.add_argument("--key-dir", type=Path, required=True)
     pair.add_argument("--manifest", type=Path, required=True)
     pair.add_argument("--answers", type=Path, required=True)
     pair.add_argument("--snapshot", type=Path, required=True)
     pair.add_argument("--app", type=Path, help="frozen app tree, checked against the manifest hash")
     grade = commands.add_parser("grade", help="aggregate a complete experience")
     grade.add_argument("--out", type=Path, required=True)
+    grade.add_argument("--key-dir", type=Path, required=True)
     grade.add_argument("--manifest", type=Path, required=True)
     grade.add_argument("--answers", type=Path, required=True)
     grade.add_argument("--verdicts", type=Path, required=True)
     grade.add_argument("--key", type=Path, required=True)
     args = parser.parse_args(argv)
+    if args.out.resolve() == args.key_dir.resolve():
+        parser.error("--out and --key-dir must be separate directories")
     manifest = load_manifest(args.manifest)
-    snapshot = object_mapping(read_json_object(args.snapshot))
     try:
         if args.command == "pair":
+            snapshot = object_mapping(read_json_object(args.snapshot))
             assets: dict[str, Path] = {"app": args.app} if args.app is not None else {}
-            frozen = start_or_resume(args.out, manifest, snapshot, check_snapshot(manifest, snapshot, assets))
+            resolutions = check_snapshot(manifest, snapshot, assets)
+            frozen = start_or_resume(args.out, manifest, snapshot, resolutions)
             fingerprint = str(frozen["fingerprint"])
             cases = cases_of(manifest)
             answers = read_answers(args.answers)
@@ -1087,7 +1092,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(f"{len(pending)} of {len(cases) * len(ARMS)} cells still to run", flush=True)
                 return 1
             full, cells = complete_answers(manifest, answers, fingerprint)
-            seed_path = args.out / "blind-seed.json"
+            seed_path = args.key_dir / "blind-seed.json"
             seed = _seed(seed_path) if seed_path.is_file() else new_seed()
             packet, key = blind_bundle(seed, full, cells)
             review = {
@@ -1096,15 +1101,28 @@ def main(argv: Sequence[str] | None = None) -> int:
                 for arm in ARMS
             }
             rows = pair_rows(full, cells, review, str(manifest["comparison"]))
-            write_pair(args.out, rows, packet, key, judge_instructions(full, packet, key), seed)
+            write_pair(
+                args.out,
+                args.key_dir,
+                rows,
+                packet,
+                key,
+                judge_instructions(full, packet, key),
+                seed,
+            )
             print(f"{len(packet)} blind answers, no verdicts yet", flush=True)
             return 0
-        grade_fingerprint = str(object_mapping(read_json_object(args.out / "manifest.json"))["fingerprint"])
+        frozen = object_mapping(read_json_object(args.out / "manifest.json"))
+        snapshot = object_mapping(frozen["snapshot"])
+        resolutions = check_snapshot(manifest, snapshot, {})
+        fingerprint = pair_fingerprint(manifest, snapshot, resolutions)
+        if fingerprint != frozen["fingerprint"]:
+            raise ExperimentError("grade: the manifest or snapshot has drifted from the frozen pair")
         report = paired_report(
             manifest,
             read_answers(args.answers),
-            _seed(args.out / "blind-seed.json"),
-            grade_fingerprint,
+            _seed(args.key_dir / "blind-seed.json"),
+            str(fingerprint),
             read_key(args.key),
             args.verdicts,
         )

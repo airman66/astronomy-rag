@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from app.evaluation import digest
+from app.evaluation import digest, read_json_object
 from app.infra.files import checksum, write_json
 from experiments.answer_quality import paired as p
 
@@ -449,6 +449,27 @@ class AggregationTests(unittest.TestCase):
         self.assertIsNone(report["arms"]["b"]["cost_per_quality_answer_usd"])
         self.assertEqual(report["arms"]["b"]["reported_cost_usd"], 0.25)
 
+    def test_a_correct_refusal_counts_in_the_table_and_cost(self):
+        case = first_case()
+        review = {
+            ("q1", "a"): verdict(coverage=True, grounding=True, refusal=True),
+            ("q1", "b"): verdict(truth=False, refusal=True),
+        }
+        answers = {
+            ("q1", "a"): answer(case, "a", envelope_=refusal_envelope(), cost=1.0),
+            ("q1", "b"): answer(case, "b", envelope_=refusal_envelope(), cost=2.0),
+        }
+        rows = p.pair_rows([case], answers, review, "model")
+        self.assertEqual(p._cell(rows[0], "a").status, "refusal")
+        self.assertEqual(p._cell(rows[0], "b").status, "false_refusal")
+        table = p.table(rows)
+        self.assertEqual((table.attempted, table.only_a), (1, 1))
+        report = p.paired_summary(rows, {"primary": "x"})
+        self.assertEqual(report["delta_pp"], 100.0)
+        self.assertEqual(report["arms"]["a"]["cost_per_quality_answer_usd"], 1.0)
+        self.assertIsNone(report["arms"]["b"]["cost_per_quality_answer_usd"])
+        self.assertEqual(report["arms"]["b"]["reported_cost_usd"], 2.0)
+
 
 class BlindPacketTests(unittest.TestCase):
     def setUp(self):
@@ -617,6 +638,101 @@ class CommandTests(unittest.TestCase):
             report = p.paired_report(manifest(), answers, SEED, "fp", b"0123456789abcdef", path)
         self.assertEqual(report["table"]["both_ok"], 1)
         self.assertEqual(report["rows"][0]["status"], {"a": "ok", "b": "ok"})
+
+    def test_cli_pair_and_grade_keep_key_files_apart(self):
+        document, measured = manifest(), snapshot()
+        case = first_case(fingerprint=p.pair_fingerprint(document, measured, []))
+        rows = [answer(case, "a", envelope_=envelope()), answer(case, "b", envelope_=envelope())]
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            out = root / "out"
+            key_dir = root / "keys"
+            manifest_file = root / "manifest.json"
+            answers_file = root / "answers.jsonl"
+            snapshot_file = root / "snapshot.json"
+            verdicts_file = root / "verdicts.json"
+            key_file = root / "judge.key"
+            write_json(manifest_file, document)
+            p.save_answers(answers_file, rows)
+            write_json(snapshot_file, measured)
+            key_file.write_bytes(b"0123456789abcdef")
+            self.assertEqual(
+                p.main(
+                    [
+                        "pair",
+                        "--out",
+                        str(out),
+                        "--key-dir",
+                        str(key_dir),
+                        "--manifest",
+                        str(manifest_file),
+                        "--answers",
+                        str(answers_file),
+                        "--snapshot",
+                        str(snapshot_file),
+                    ]
+                ),
+                0,
+            )
+            self.assertFalse((out / "blind-key.json").exists())
+            self.assertFalse((out / "blind-seed.json").exists())
+            self.assertTrue((key_dir / "blind-key.json").is_file())
+            self.assertTrue((key_dir / "blind-seed.json").is_file())
+            packet = read_json_object(out / "packet.json")
+            entries = [
+                {
+                    "label": label,
+                    "answer_sha256": digest(body["answer"]),
+                    "verdict": verdict(),
+                    "signature": p.signature(b"0123456789abcdef", label, verdict()),
+                }
+                for label, body in packet.items()
+            ]
+            write_json(verdicts_file, {"verdicts": entries})
+            self.assertEqual(
+                p.main(
+                    [
+                        "grade",
+                        "--out",
+                        str(out),
+                        "--key-dir",
+                        str(key_dir),
+                        "--manifest",
+                        str(manifest_file),
+                        "--answers",
+                        str(answers_file),
+                        "--verdicts",
+                        str(verdicts_file),
+                        "--key",
+                        str(key_file),
+                    ]
+                ),
+                0,
+            )
+            report = read_json_object(out / "report.json")
+            self.assertEqual(report["table"]["both_ok"], 1)
+            drifted = manifest(questions=[question_payload(text="What is a star?")])
+            write_json(manifest_file, drifted)
+            self.assertEqual(
+                p.main(
+                    [
+                        "grade",
+                        "--out",
+                        str(out),
+                        "--key-dir",
+                        str(key_dir),
+                        "--manifest",
+                        str(manifest_file),
+                        "--answers",
+                        str(answers_file),
+                        "--verdicts",
+                        str(verdicts_file),
+                        "--key",
+                        str(key_file),
+                    ]
+                ),
+                2,
+            )
 
 
 if __name__ == "__main__":

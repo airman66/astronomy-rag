@@ -134,10 +134,21 @@ class LauncherTests(unittest.TestCase):
         """Each profile owns its own checkpoint directory and manifest."""
         return self.tmp / name
 
+    def test_prepare_preserves_the_page_hint_with_hybrid_required(self) -> None:
+        question = {**self.questions[0], "evidence": [["term:99#definition"]]}
+        cases = launcher.known_cases(["term_star"], [{**question, "context_record_id": "term:1"}])
+        self.assertIsNone(launcher.known_cases(["term_star"], [question])[0].context_record_id)
+        prepare = AsyncMock(return_value=({"question": cases[0].question}, evidence(), None))
+        with patch.object(launcher, "prepare_answer", prepare):
+            asyncio.run(launcher.prepare(cases))
+        prepare.assert_awaited_once_with(
+            cases[0].question, "auto", "ru", {"record_id": "term:1"}, require_semantic=True
+        )
+
     def test_default_ids_are_twelve_diverse_public_cases(self) -> None:
         self.assertEqual(len(launcher.KNOWN_IDS), 12)
         self.assertEqual(len(set(launcher.KNOWN_IDS)), 12)
-        for prefix in ("term_", "explain_", "article_", "general_"):
+        for prefix in ("term-", "explain-", "article-", "general-"):
             self.assertTrue(any(case.startswith(prefix) for case in launcher.KNOWN_IDS), prefix)
         rows = [{"id": case_id, "question": "Q?", "locale": "ru"} for case_id in launcher.KNOWN_IDS]
         self.assertEqual([case.id for case in launcher.known_cases(None, rows)], list(launcher.KNOWN_IDS))
