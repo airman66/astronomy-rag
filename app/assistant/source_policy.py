@@ -57,15 +57,22 @@ ARTICLE_ONLY = re.compile(
     re.IGNORECASE,
 )
 GLOSSARY = r"(?:the\s+)?(?:glossary|справочни\w*|глоссари\w*)"
-GLOSSARY_ACTION = (
-    rf"(?:(?:use|consult|cite|fall back to|rely on|turn to)\s+{GLOSSARY}"
-    rf"|(?:answer|explain|give|summari[sz]e)\b[^.!?;]{{0,160}}?\b(?:from|using|based on)\s+{GLOSSARY}"
-    rf"|(?:можешь|можете)\s+(?:взять|использовать)\s+{GLOSSARY}"
-    rf"|(?:используй\w*|использовать|возьми\w*)\s+{GLOSSARY}"
-    rf"|(?:ответь\w*|отвечай\w*|ответить|объясни\w*|объяснить|расскажи\w*)\b[^.!?;]{{0,160}}?\b(?:по|из)\s+{GLOSSARY})"
+RU_ANSWER_VERB = (
+    r"(?:ответь(?:те)?|отвечай(?:те)?|ответить|объясн(?:и(?:те|ть)?|яй(?:те)?|ять)|расскажи(?:те)?)"
 )
+GLOSSARY_ACTION = (
+    rf"(?:(?:use|consult|cite|fall back (?:to|on)|rely on|turn to|refer to)\s+{GLOSSARY}"
+    rf"|(?:answer|explain|give|summari[sz]e) (?:it |this |the answer )?(?:from|using|based on)\s+{GLOSSARY}"
+    rf"|(?:можешь|можете)\s+(?:взять|использовать)\s+{GLOSSARY}"
+    rf"|(?:используй\w*|использовать|возьми\w*|открой\w*|пользуй\w*|бери\w*|(?:обрати\w*|переходи\w*) к)\s+{GLOSSARY}"
+    rf"|{RU_ANSWER_VERB} (?:это |всё |все )?(?:по|из)\s+{GLOSSARY})"
+)
+# Prohibitions may include an arbitrary object ("don't explain this figure
+# using the glossary"). Grants require a more specific affirmative directive.
 GLOSSARY_FORBIDDEN = re.compile(
-    rf"\b(?:do\s+not|don['’]t|never|не)\s+{GLOSSARY_ACTION}\b"
+    rf"\b(?:do\s+not|don['’]t|never|не)\s+(?:{GLOSSARY_ACTION}"
+    rf"|(?:answer|explain|give|summari[sz]e)\b[^.!?;]{{0,160}}?\b(?:from|using|based on)\s+{GLOSSARY}"
+    rf"|{RU_ANSWER_VERB}\b[^.!?;]{{0,160}}?\b(?:по|из)\s+{GLOSSARY})\b"
     r"(?![\s,]+(?:unless|except|кроме|если\s+только)\b)",
     re.IGNORECASE,
 )
@@ -73,30 +80,50 @@ GLOSSARY_FORBIDDEN = re.compile(
 MISSING_ARTICLE = (
     rf"(?:(?:there (?:is|are) )?no (?:dedicated |separate )?{ARTICLE_LABEL}(?: is available)?"
     rf"|(?:(?:the|that|this|an?) )?(?:(?:requested|dedicated|named|separate) )?{ARTICLE_LABEL}"
-    r"(?: (?:on|about) [^.!?;,]{1,60}?)? (?:is |are )?"
-    r"(?:unavailable|missing|not (?:available|found)|can(?:not|['’]t) be (?:found|used)|(?:does not|doesn['’]t) (?:cover|address) (?:it|this|the topic))"
+    r"(?: (?:on|about) [^.!?;,]{1,60}?)? (?:is |are |be )?"
+    r"(?:unavailable|missing|absent|isn['’]t available|nowhere to be found|not (?:available|found|accessible|present)"
+    r"|can(?:not|['’]t) be (?:found|used|located)|(?:does not|doesn['’]t) (?:cover|address) (?:it|this|the topic))"
     r"(?: right now| in the catalogue)?"
-    rf"|(?:you )?(?:can(?:not|['’]t)|don['’]t) find (?:(?:the|an?|that) )?{ARTICLE_LABEL}"
-    r"|(?:в (?:справочнике|глоссарии) )?(?:нет|не найд[её]тся|не нашлось|не удалось найти) "
+    rf"|(?:you )?(?:(?:can(?:not|['’]t)|don['’]t|fail to|be unable to) (?:find|locate)|don['’]t have) "
+    rf"(?:(?:the|an?|that) )?{ARTICLE_LABEL}"
+    r"|(?:в (?:справочнике|глоссарии) )?(?:нет|не найд[её]тся|не нашлось|не найд[её]шь|не удалось найти) "
     r"(?:(?:отдельной|такой|нужной|нужную|эту|такую) )?стать(?:и|ю)"
     r"|(?:(?:отдельной|такой|этой|эта|такая|нужная|нужной|запрошенная|запрошенной) )?стать(?:я|и|ю) "
     r"(?:(?:по|о|об) (?:[^\W_]+ ){1,4})?(?:в (?:нашем |нашей )?(?:базе|каталоге|справочнике|подборке) )?"
-    r"(?:нет|недоступна|отсутствует|не найдена|не найдено|не найд[её]тся|не удалось найти|найти не удалось))"
+    r"(?:нет|недоступна|отсутствует|не находится|не будет|не окажется|не нашлось|не найдена|не найдено"
+    r"|не найд[её]тся|не удалось найти|найти не удалось))"
+)
+CONDITION_LINK = r"(?:if|when(?:ever)?|in case|should|если|когда)"
+ARTICLE_ANTECEDENT = re.compile(
+    r"\b(?:articles?|стать\w*)[.!?;, ]+(?:(?:и|а|но|лишь|только|and|but|only) ){0,2}$", re.I
 )
 FALLBACK_CONDITION = re.compile(
-    r"\b(?:(?P<relative>otherwise|if\s+not|if\s+it\s+is\s+(?:unavailable|missing|not\s+available)"
-    r"|if\s+(?:you\s+)?can(?:not|['’]t)\s+find\s+it|иначе|в\s+противном\s+случае)"
-    r"|при\s+отсутствии\s+(?:\w+\s+){0,3}статьи"
-    rf"|(?:if|если)\s+{MISSING_ARTICLE})(?=$|[.!?\s,;:—])",
+    r"\b(?:(?P<relative>otherwise|if not|иначе|в противном случае)"
+    r"|(?P<pronoun>(?:if|when) it(?: is|['’]s) (?:unavailable|missing|not available)"
+    r"|(?:if|should|when) (?:you )?(?:can(?:not|['’]t)|be unable to) (?:find|locate) it"
+    r"|(?:если|когда) (?:она|е[её]|таковой) (?:нет|недоступна|не найд[её]тся|не удастся найти|не окажется)"
+    r"|при е[её] отсутствии|в случае е[её] отсутствия)"
+    r"|при\s+отсутствии\s+(?:(?:этой|такой|нужной|отдельной|запрошенной) )?статьи"
+    rf"|{CONDITION_LINK} {MISSING_ARTICLE})(?=$|[.!?\s,;:—])",
     re.IGNORECASE,
 )
 DIRECTIVE = (
-    rf"(?:(?:then|то)\s+)?(?:(?:please|you\s+(?:may|can)|feel\s+free\s+to|пожалуйста|можно)\s+)?"
-    rf"(?:{GLOSSARY_ACTION}|{GLOSSARY}\s+is\s+(?:fine|ok|allowed)|подойд[её]т\s+{GLOSSARY})\b"
+    r"(?:(?:then|то|тогда) )?"
+    r"(?:(?:please|kindly|just|you (?:may|can)|feel free to|пожалуйста|можно|допускается) )?"
+    rf"(?:{GLOSSARY_ACTION}|{GLOSSARY}\s+(?:is\s+(?:fine|ok|allowed)|(?:can|may) be used)|подойд[её]т\s+{GLOSSARY})\b"
+    r"(?: instead| for the answer| to answer(?: instead)?| as the source| для ответа)?"
 )
-GLOSSARY_DIRECTIVE = re.compile(rf"^[\s,;:—-]*{DIRECTIVE}", re.IGNORECASE)
+# A follow-up question can be part of the same sentence. A qualification such
+# as "only after approval" cannot be discarded as if it were the question.
+QUESTION_CONTINUATION = (
+    r"(?:[,:] ?| )(?:to (?:explain|answer|describe) )?"
+    r"(?:why|how|what|where|which|почему|зачем|где|что|как(?:ие|ой|ая|ово|ое)?)\b"
+)
+GLOSSARY_DIRECTIVE = re.compile(
+    rf"^[\s,;:—-]*{DIRECTIVE}(?=[.!?;]|$|: (?:when|когда) |{QUESTION_CONTINUATION})", re.IGNORECASE
+)
 REVERSE_FALLBACK = re.compile(
-    rf"(?:^|[.!?;:]\s*){DIRECTIVE},? (?:if|если) {MISSING_ARTICLE}(?=[.!?;]|$)", re.IGNORECASE
+    rf"(?:^|[.!?;:]\s*){DIRECTIVE},? {CONDITION_LINK} {MISSING_ARTICLE}(?=[.!?;]|$)", re.IGNORECASE
 )
 GLOSSARY_EXCEPTION = re.compile(
     rf"\b(?:do\s+not|don['’]t|never|не)\s+{GLOSSARY_ACTION}\b[\s,]+"
@@ -138,7 +165,7 @@ def forbids_glossary(question: str) -> bool:
 def allows_glossary(question: str) -> bool:
     """Detect explicit permission to fall back to glossary evidence."""
     plain = " ".join(_plain(question).split())
-    plain = re.sub(r" +(?=[,.;:!?])", "", plain)
+    plain = re.sub(r" (?=[,.;:!?])", "", plain)
     if GLOSSARY_FORBIDDEN.search(plain):
         return False
     return bool(
@@ -147,6 +174,7 @@ def allows_glossary(question: str) -> bool:
         or any(
             GLOSSARY_DIRECTIVE.match(plain[condition.end() :])
             and (not condition["relative"] or ARTICLE_REQUEST.search(plain, 0, condition.start()))
+            and (not condition["pronoun"] or ARTICLE_ANTECEDENT.search(plain, 0, condition.start()))
             for condition in FALLBACK_CONDITION.finditer(plain)
         )
     )

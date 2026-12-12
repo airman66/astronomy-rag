@@ -120,3 +120,27 @@ class GlossaryConditionsTests(unittest.TestCase):
                 search.assert_called_once()
                 self.assertEqual(search.call_args.args[0], "Zenith" if allowed else question)
                 self.assertEqual(search.call_args.kwargs["include_glossary"], allowed)
+
+    def test_follow_up_questions_and_qualifications(self):
+        for clause, permitted in (
+            ("Should the article be missing, consult the glossary to explain how tides work.", True),
+            ("When the article is missing, consult the glossary only after my approval.", False),
+            ("If the article is missing, use the glossary, but do not answer from it.", False),
+            ("Если статьи не будет, объясни по справочнику, как возникают приливы.", True),
+            ("Если статьи не будет, объясни по справочнику только после согласования.", False),
+            ("При отсутствии даты статьи используй глоссарий.", False),
+            ("Когда статьи нет, ответь не по справочнику.", False),
+            ("Если статьи нет, ответь по справочнику. Не объясняй этот факт по справочнику.", False),
+        ):
+            with self.subTest(clause=clause):
+                self.assertEqual(policy.allows_glossary(clause), permitted)
+
+    def test_pronoun_needs_an_article_antecedent(self):
+        for lead, condition, permitted in (
+            ("Consult the article “A”.", "If you cannot locate it, use the glossary.", True),
+            ("Find a diagram in article “A”. Check its date.", "If it is missing, use the glossary.", False),
+            ("Возьми статью «А».", "Если её нет, пользуйся справочником.", True),
+            ("Прочитай статью «А». Найди дату.", "Если её нет, пользуйся справочником.", False),
+        ):
+            with self.subTest(lead=lead):
+                self.assertEqual(policy.allows_glossary(f"{lead} {condition}"), permitted)
