@@ -221,5 +221,105 @@
       "0": 20,
       "2": 6
     }
+  },
+  "glossary_conditions": {
+    "matrix": {
+      "before": {
+        "tp": 40,
+        "fp": 30,
+        "tn": 190,
+        "fn": 40
+      },
+      "after": {
+        "tp": 80,
+        "fp": 0,
+        "tn": 220,
+        "fn": 0
+      }
+    },
+    "hybrid": {
+      "before": {
+        "condition_first": {
+          "n": 12,
+          "allowed": 12,
+          "has_expected_record": 10,
+          "complete_expected_citation": 9,
+          "answered": 11,
+          "any_citation": 11
+        },
+        "directive_first": {
+          "n": 12,
+          "allowed": 0,
+          "has_expected_record": 0,
+          "complete_expected_citation": 0,
+          "answered": 0,
+          "any_citation": 0
+        },
+        "missing_attribute": {
+          "n": 12,
+          "allowed": 12,
+          "has_expected_record": 9,
+          "complete_expected_citation": 7,
+          "answered": 11,
+          "any_citation": 11
+        },
+        "prohibition": {
+          "n": 12,
+          "allowed": 0,
+          "has_expected_record": 0,
+          "complete_expected_citation": 0,
+          "answered": 0,
+          "any_citation": 0
+        }
+      },
+      "after": {
+        "condition_first": {
+          "n": 12,
+          "allowed": 12,
+          "has_expected_record": 12,
+          "complete_expected_citation": 11,
+          "answered": 12,
+          "any_citation": 12
+        },
+        "directive_first": {
+          "n": 12,
+          "allowed": 12,
+          "has_expected_record": 12,
+          "complete_expected_citation": 11,
+          "answered": 12,
+          "any_citation": 12
+        },
+        "missing_attribute": {
+          "n": 12,
+          "allowed": 0,
+          "has_expected_record": 0,
+          "complete_expected_citation": 0,
+          "answered": 0,
+          "any_citation": 0
+        },
+        "prohibition": {
+          "n": 12,
+          "allowed": 0,
+          "has_expected_record": 0,
+          "complete_expected_citation": 0,
+          "answered": 0,
+          "any_citation": 0
+        }
+      }
+    }
+  },
+  "speed_ms": {
+    "h2_application": {
+      "n": 293,
+      "p50_ms": 271.9,
+      "p95_ms": 736.209,
+      "mean_ms": 333.258
+    },
+    "after_glossary_conditions": {
+      "n": 293,
+      "p50_ms": 229.348,
+      "p95_ms": 632.621,
+      "mean_ms": 290.712
+    }
   }
 }

@@ -18,6 +18,7 @@ from app.assistant.source_policy import (
     forbids_glossary,
     glossary_only,
     passage_query,
+    requested_term,
 )
 from app.catalog import bge, storage
 from app.catalog.corpus import Catalogue, Record, normalized_words
@@ -289,13 +290,15 @@ def _evidence_for(
     ):
         context_record_id = None
     if scope:
+        fallback = allows_glossary(question)
+        focus = requested_term(question) if not targets and fallback and scope.unresolved else None
         hits, search_mode = search_with_mode(
-            passage_query(question, targets, catalogue),
+            focus or passage_query(question, targets, catalogue),
             locale,
             limit=80,
             allow_index_load=allow_index_load,
             record_ids=tuple(targets)[:EVIDENCE_LIMIT],
-            include_glossary=allows_glossary(question),
+            include_glossary=fallback,
             passage_candidates=True,
         )
         if not targets:
@@ -307,7 +310,7 @@ def _evidence_for(
                     for hit in hits
                     if hit["record_id"].startswith("term:") and hit["record_id"] not in excluded
                 ]
-                if allows_glossary(question)
+                if fallback
                 else []
             )
     else:

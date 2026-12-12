@@ -69,30 +69,38 @@ GLOSSARY_FORBIDDEN = re.compile(
     r"(?![\s,]+(?:unless|except|кроме|если\s+только)\b)",
     re.IGNORECASE,
 )
+# Match absence of a document, not a missing figure, date or another attribute.
 MISSING_ARTICLE = (
-    rf"(?:(?:there\s+(?:is|are)\s+)?no\b[^.!?;,]{{0,70}}\b{ARTICLE_LABEL}\b"
-    rf"|(?:the\s+|a\s+)?(?:[^\W_]+\s+){{0,3}}{ARTICLE_LABEL}\b"
-    r"[^.!?;,]{0,80}?\b(?:unavailable|missing|not\s+(?:available|found)|can(?:not|['’]t)\s+be\s+(?:found|used)"
-    r"|(?:does\s+not|doesn['’]t)\s+(?:cover|address))"
-    rf"|(?:you\s+)?(?:can(?:not|['’]t)|don['’]t)\s+find\b[^.!?;,]{{0,60}}\b{ARTICLE_LABEL}\b"
-    r"|(?=[^.!?;,]{0,100}\bстать\w*\b)[^.!?;,]{0,90}?\b(?:нет|не\s+(?:найд[её]тся|нашл\w*|найд[её]шь|найден\w*|доступ\w*)|недоступ\w*|отсутств\w*)"
-    r"[^.!?;,]{0,70}?)"
+    rf"(?:(?:there (?:is|are) )?no (?:dedicated |separate )?{ARTICLE_LABEL}(?: is available)?"
+    rf"|(?:(?:the|that|this|an?) )?(?:(?:requested|dedicated|named|separate) )?{ARTICLE_LABEL}"
+    r"(?: (?:on|about) [^.!?;,]{1,60}?)? (?:is |are )?"
+    r"(?:unavailable|missing|not (?:available|found)|can(?:not|['’]t) be (?:found|used)|(?:does not|doesn['’]t) (?:cover|address) (?:it|this|the topic))"
+    r"(?: right now| in the catalogue)?"
+    rf"|(?:you )?(?:can(?:not|['’]t)|don['’]t) find (?:(?:the|an?|that) )?{ARTICLE_LABEL}"
+    r"|(?:в (?:справочнике|глоссарии) )?(?:нет|не найд[её]тся|не нашлось|не удалось найти) "
+    r"(?:(?:отдельной|такой|нужной|нужную|эту|такую) )?стать(?:и|ю)"
+    r"|(?:(?:отдельной|такой|этой|эта|такая|нужная|нужной|запрошенная|запрошенной) )?стать(?:я|и|ю) "
+    r"(?:(?:по|о|об) (?:[^\W_]+ ){1,4})?(?:в (?:нашем |нашей )?(?:базе|каталоге|справочнике|подборке) )?"
+    r"(?:нет|недоступна|отсутствует|не найдена|не найдено|не найд[её]тся|не удалось найти|найти не удалось))"
 )
 FALLBACK_CONDITION = re.compile(
     r"\b(?:(?P<relative>otherwise|if\s+not|if\s+it\s+is\s+(?:unavailable|missing|not\s+available)"
     r"|if\s+(?:you\s+)?can(?:not|['’]t)\s+find\s+it|иначе|в\s+противном\s+случае)"
     r"|при\s+отсутствии\s+(?:\w+\s+){0,3}статьи"
-    rf"|(?:if|если)\s+{MISSING_ARTICLE}(?:[^.!?;,:—]{{0,100}}(?=[,;:—]))?)(?=\s*[,;:—]|\s)",
+    rf"|(?:if|если)\s+{MISSING_ARTICLE})(?=$|[.!?\s,;:—])",
     re.IGNORECASE,
 )
-GLOSSARY_DIRECTIVE = re.compile(
-    rf"^[\s,;:—-]*(?:(?:then|то)\s+)?(?:(?:please|you\s+(?:may|can)|feel\s+free\s+to|пожалуйста|можно)\s+)?"
-    rf"(?:{GLOSSARY_ACTION}|{GLOSSARY}\s+is\s+(?:fine|ok|allowed)|подойд[её]т\s+{GLOSSARY})\b",
-    re.IGNORECASE,
+DIRECTIVE = (
+    rf"(?:(?:then|то)\s+)?(?:(?:please|you\s+(?:may|can)|feel\s+free\s+to|пожалуйста|можно)\s+)?"
+    rf"(?:{GLOSSARY_ACTION}|{GLOSSARY}\s+is\s+(?:fine|ok|allowed)|подойд[её]т\s+{GLOSSARY})\b"
+)
+GLOSSARY_DIRECTIVE = re.compile(rf"^[\s,;:—-]*{DIRECTIVE}", re.IGNORECASE)
+REVERSE_FALLBACK = re.compile(
+    rf"(?:^|[.!?;:]\s*){DIRECTIVE},? (?:if|если) {MISSING_ARTICLE}(?=[.!?;]|$)", re.IGNORECASE
 )
 GLOSSARY_EXCEPTION = re.compile(
     rf"\b(?:do\s+not|don['’]t|never|не)\s+{GLOSSARY_ACTION}\b[\s,]+"
-    rf"(?:unless|except\s+(?:if|when)|если\s+только|кроме\s+случая,?\s+когда)\s+{MISSING_ARTICLE}",
+    rf"(?:unless|except\s+(?:if|when)|если\s+только|кроме\s+случая,?\s+когда)\s+{MISSING_ARTICLE}(?=$|[.!?;,])",
     re.IGNORECASE,
 )
 # "Only/exclusively the glossary" — a self-contained rule, no allows_glossary call.
@@ -129,11 +137,13 @@ def forbids_glossary(question: str) -> bool:
 
 def allows_glossary(question: str) -> bool:
     """Detect explicit permission to fall back to glossary evidence."""
-    plain = _plain(question)
+    plain = " ".join(_plain(question).split())
+    plain = re.sub(r" +(?=[,.;:!?])", "", plain)
     if GLOSSARY_FORBIDDEN.search(plain):
         return False
     return bool(
         GLOSSARY_EXCEPTION.search(plain)
+        or REVERSE_FALLBACK.search(plain)
         or any(
             GLOSSARY_DIRECTIVE.match(plain[condition.end() :])
             and (not condition["relative"] or ARTICLE_REQUEST.search(plain, 0, condition.start()))
@@ -161,6 +171,16 @@ def requires_article(question: str, *, requested_article: bool) -> bool:
 def _title_key(text: str) -> tuple[str, bool]:
     title = " ".join(word for word in storage.normalized_words(text) if word != "oae")
     return " ".join(MINI_REVIEW.sub("", title).split()), MINI_REVIEW.search(title) is not None
+
+
+TERM_CUE = re.compile(r"\b(?:term|термин(?:а|у|ом|е)?)\s*$", re.I)
+
+
+def requested_term(question: str) -> str | None:
+    """Identify a single explicitly quoted term without treating a title as a term."""
+    quotes = list(QUOTES.finditer(question))
+    terms = [quote[0][1:-1] for quote in quotes if TERM_CUE.search(question[: quote.start()])]
+    return terms[0] if len(terms) == 1 and len(quotes) <= 2 else None
 
 
 def passage_query(question: str, targets: list[str], catalogue: Catalogue) -> str:
