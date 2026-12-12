@@ -25,12 +25,14 @@ from app.assistant.prompts import (
     PROMPT_PAYLOAD_SCHEMAS,
     PROMPT_TEXTS,
     PROMPT_VERSION,
+    SCOPED_PROMPT_VERSION,
 )
 from app.assistant.retrieval import EVIDENCE_LIMIT, Evidence, evidence_for, image_for
 from app.assistant.source_policy import (
     ArticleScope,
     allows_glossary,
     explicit_articles,
+    forbids_glossary,
     glossary_only,
     proposed_article,
     requires_article,
@@ -238,6 +240,20 @@ def render(
 ) -> dict[str, Any]:
     """Assemble an answer from validated passages, citations, and frozen images."""
     fallback: ArticleFallback | None = None
+    only_terms = False
+    if requested_mode != "general":
+        only_terms = _glossary_only(question, requested_mode, article_scope)
+        no_terms = forbids_glossary(question)
+        if only_terms or no_terms:
+            evidence = {
+                k: item
+                for k, item in evidence.items()
+                if (not only_terms or item.record["id"].startswith("term:"))
+                and (not no_terms or not item.record["id"].startswith("term:"))
+            }
+        if only_terms and reply.mode == "general":
+            reply = reply.model_copy(update={"mode": "explain", "coverage": "insufficient"})
+            blocks = []
     if isinstance(reply, ModelReply) and requested_mode != "general":
         if allows_glossary(question):
             fallback = "allow_glossary"
@@ -247,7 +263,7 @@ def render(
             fallback = "article_only"
         else:
             fallback = "default"
-        if (article_scope is None or not article_scope.record_ids) and reply.article_reference:
+        if not article_scope and reply.article_reference and not only_terms:
             excluded_titles: set[str] = (
                 set(article_scope.excluded_ids) if article_scope is not None else set()
             )
@@ -333,7 +349,7 @@ def render(
     }
 
 
-def answer_payload(
+def scoped_answer_payload(
     question: str,
     mode: RequestMode,
     locale: str,
@@ -342,9 +358,9 @@ def answer_payload(
     *,
     article_scope: ArticleScope | None = None,
 ) -> dict[str, object]:
-    """Build the current prompt input: the baseline JSON plus a version and a source scope."""
+    """Reproduce the scoped experiment: the baseline JSON plus a version and a source scope."""
     payload = legacy_answer_payload(question, mode, locale, evidence, hint, article_scope=article_scope)
-    payload["version"] = PROMPT_VERSION
+    payload["version"] = SCOPED_PROMPT_VERSION
     if mode != "general":
         # ``ArticleScope.__bool__`` is false for an exclusion-only scope, so test ``None``.
         scope = article_scope if article_scope is not None else ArticleScope()
@@ -427,7 +443,11 @@ def payload_for(
         raise ValueError(f"unknown prompt version: {version}")
     if PROMPT_PAYLOAD_SCHEMAS.get(version) == "replay":
         return legacy_answer_payload(question, mode, locale, evidence, hint, article_scope=article_scope)
-    return answer_payload(question, mode, locale, evidence, hint, article_scope=article_scope)
+    return scoped_answer_payload(question, mode, locale, evidence, hint, article_scope=article_scope)
+
+
+# The default prompt and its payload must always move together.
+answer_payload = legacy_answer_payload
 
 
 def _resolve_with_one_snapshot(

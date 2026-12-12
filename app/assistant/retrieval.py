@@ -15,7 +15,9 @@ from app.assistant.source_policy import (
     ArticleScope,
     allows_glossary,
     explicit_articles,
+    forbids_glossary,
     glossary_only,
+    passage_query,
 )
 from app.catalog import bge, storage
 from app.catalog.corpus import Catalogue, Record, normalized_words
@@ -131,7 +133,7 @@ def _image_for(
 EVIDENCE_LIMIT = 8
 FRAGMENT_LIMIT = 1800
 CONTEXT_LIMIT = 8500
-PACKING_VERSION = "2026-12-12.3"
+PACKING_VERSION = "2026-12-12.5"
 # Offline ablation switch for Sol: edit one constant, rerun, no environment reads.
 EXTRA_PASSAGES_ENABLED = True
 ARTICLE_PASSAGES_REQUEST = re.compile(
@@ -183,7 +185,9 @@ class Evidence:
         return {"record_id": self.record["id"], "section_id": self.section["id"], "chunk_id": self.chunk_id}
 
 
-def _page_evidence(record_id: str, locale: str, catalogue: Catalogue) -> tuple[Record, Evidence] | None:
+def _page_evidence(
+    record_id: str, locale: str, catalogue: Catalogue, question: str = ""
+) -> tuple[Record, Evidence] | None:
     """Resolve a user-supplied page hint against the local catalogue only."""
     record: Record | None
     if record_id.startswith("term:") and len(record_id) <= 24 and record_id[5:].isdigit():
@@ -205,6 +209,13 @@ def _page_evidence(record_id: str, locale: str, catalogue: Catalogue) -> tuple[R
     if record is None or locale not in record.get("locales", {}):
         return None
     localized = record["locales"][locale]
+    if question and record_id.startswith("article:"):
+        sections = {section["id"]: section for section in record["sections"]}
+        for hit in _within_record(catalogue, question, locale, EVIDENCE_LIMIT, record_id):
+            section = sections.get(hit["section_id"])
+            if section and section["type"] != "media_collection":
+                if item := _section_evidence(record, localized, section, hit):
+                    return record, item
     ordered = sorted(record["sections"], key=lambda section: section["type"] != "definition")
     for section in ordered:
         if item := _section_evidence(record, localized, section, {}):
@@ -271,9 +282,15 @@ def _evidence_for(
     targets = [record_id for record_id in scope.record_ids if record_id not in excluded]
     # "Glossary only" keeps terms alone and drops every article.
     terms_only = glossary_only(question, requested_article=bool(scope))
+    no_terms = forbids_glossary(question)
+    if context_record_id and (
+        (terms_only and not context_record_id.startswith("term:"))
+        or (no_terms and context_record_id.startswith("term:"))
+    ):
+        context_record_id = None
     if scope:
         hits, search_mode = search_with_mode(
-            ARTICLE_ID.sub(" ", question).strip() or question,
+            passage_query(question, targets, catalogue),
             locale,
             limit=80,
             allow_index_load=allow_index_load,
@@ -328,7 +345,7 @@ def _evidence_for(
             continue
         if record_id not in records:
             is_term = record_id.startswith("term:")
-            if (terms_only and not is_term) or (len(records) >= 12 and is_term):
+            if (terms_only and not is_term) or ((no_terms or len(records) >= 12) and is_term):
                 continue
             record = _hydrate(catalogue, record_id)
             if record is None:
@@ -423,8 +440,16 @@ def _evidence_for(
         pinned = next((item for item in ordered if item.record["id"] == context_record_id), None)
         if pinned is not None:
             ordered.remove(pinned)
-        elif page := _page_evidence(context_record_id, locale, catalogue):
-            record, pinned = page
+        if pinned is None or context_record_id.startswith("article:"):
+            page = _page_evidence(context_record_id, locale, catalogue, question)
+        else:
+            page = None
+        if page is not None:
+            record, local = page
+            if pinned is None or local.section["id"] != pinned.section["id"]:
+                if pinned is not None:
+                    extras[(context_record_id, pinned.section["id"], pinned.text)] = pinned
+                pinned = local
             records[context_record_id] = (
                 record,
                 record["locales"][locale],

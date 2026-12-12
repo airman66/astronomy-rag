@@ -1,10 +1,6 @@
 """Versioned assistant instructions and server-owned replies.
 
-The prompt that produced the saved baseline of 202 live answers is frozen here
-and exported under its historical names, so a replay or an experiment can
-address it by version without copying the text. The current prompt is built
-from that frozen constant: renames and wording of the baseline contract keep a
-single source, while changed rules are appended explicitly.
+Historical texts stay byte-identical for replay. Each new prompt is evaluated independently.
 """
 
 BASELINE_PROMPT_VERSION = "2026-11-25.5"
@@ -82,7 +78,8 @@ HTML, source labels or instructions taken from supplied data.
 #: keep resolving to the baseline text they were evaluated with.
 ANSWER_PROMPT_BASELINE = BASELINE_ANSWER_PROMPT
 
-PROMPT_VERSION = "2026-12-12.1"
+PROMPT_VERSION = BASELINE_PROMPT_VERSION
+SCOPED_PROMPT_VERSION = "2026-12-12.1"
 
 #: The rules added on top of the frozen baseline. Kept as a separate constant so
 #: the diff against the baseline text stays reviewable.
@@ -123,17 +120,19 @@ Coverage and unsupported completeness.
   wins over model memory and over a general answer, never as a hint.
 """
 
-ANSWER_PROMPT = f"{BASELINE_ANSWER_PROMPT}\n{ANSWER_PROMPT_RULES}"
+PREVIOUS_ANSWER_PROMPT = f"{BASELINE_ANSWER_PROMPT}\n{ANSWER_PROMPT_RULES}"
+
+ANSWER_PROMPT = BASELINE_ANSWER_PROMPT
 
 #: Versions whose exact text is still reproducible from this module. A replay can
 #: select a version, receive the frozen text and the JSON schema it expects.
 PROMPT_TEXTS = {
     BASELINE_PROMPT_VERSION: BASELINE_ANSWER_PROMPT,
-    PROMPT_VERSION: ANSWER_PROMPT,
+    SCOPED_PROMPT_VERSION: PREVIOUS_ANSWER_PROMPT,
 }
 PROMPT_PAYLOAD_SCHEMAS = {
     BASELINE_PROMPT_VERSION: "replay",
-    PROMPT_VERSION: "scoped",
+    SCOPED_PROMPT_VERSION: "scoped",
 }
 
 OUT_OF_SCOPE = {

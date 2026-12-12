@@ -1,4 +1,3 @@
-# --- app/assistant/source_policy.py ---
 """Resolve explicit article sources and glossary permission from the question."""
 
 import re
@@ -12,7 +11,6 @@ ARTICLE_ID = re.compile(r"\barticle:[a-z0-9_:-]+(?:\.[a-z0-9_:-]+)*\b", re.IGNOR
 ARTICLE_LABEL = r"(?:articles?|стать\w*|mini[- ]review|мини[- ]обзор\w*)"
 TITLE_PREFIX = rf"\b(?P<kind>{ARTICLE_LABEL})\s+(?:OAE\s+)?(?:(?P<named>named|titled|called)\s+)?"
 QUOTED_TEXT = r"""«[^«»]*»|“[^“”]*”|"[^"]*"|‘[^‘’]*’|(?<!\w)'[^'\n]+'(?!\w)"""
-QUOTED_TITLE = re.compile(TITLE_PREFIX + rf"(?P<title>{QUOTED_TEXT})", re.IGNORECASE)
 QUOTES = re.compile(QUOTED_TEXT)
 MINI_REVIEW = re.compile(r"\b(?:mini review|мини обзор\w*)\b")
 OPEN_ARTICLE = re.compile(r"\b(?:this article|эт[аоуй]\s+стать\w*)\b", re.IGNORECASE)
@@ -21,7 +19,7 @@ GENERIC_ARTICLE = re.compile(r"(?:(?:the |an? )?article|(?:по |из )?стат
 TITLE_CUE = re.compile(
     rf"(?P<counted>\b(?:(?:use|using|cite|consult)\s+)?(?:the\s+|these\s+|two\s+|three\s+)?{ARTICLE_LABEL}\s*:\s*)"
     rf"|{TITLE_PREFIX}"
-    rf"|(?P<implicit>\b(?:use|using|compare)\s+)(?={QUOTED_TEXT})"
+    rf"|(?P<implicit>\b(?:use|using|compare|сравни(?:те)?|сопоставь(?:те)?|in|в)\s+)(?={QUOTED_TEXT})"
     r"|\b(?:according to|согласно)\s+",
     re.IGNORECASE,
 )
@@ -31,17 +29,23 @@ TITLE_END = re.compile(
 
 # Separators that continue the same citation list: comma, "и", "and", "vs".
 SEPARATOR = re.compile(
-    r"(?:\s*(?:[,;]|and|и|versus|vs\.?)\s*)+"
+    r"\s*(?:[,;]\s*)?(?:and\b|и\b|versus\b|with\b|с\b|vs\.?)\s*|\s*[,;]\s*"
     r"|\s+(?:for|для)\s+[^.!?;«»“”\"]{1,80}?\s+(?:and|и)\s+",
     re.IGNORECASE,
 )
 LEADING_FILLER = re.compile(r"^\s*[:：]?\s*")
 # "do not use the article “A”" / "не цитируй статью «A»" / "don't cite article:x":
-# one captured reference, evaluated only for the title after the negative command.
+# Match the first item, then consume only adjacent references in the same list.
 EXCLUDED_SOURCE = re.compile(
     r"\b(?:(?:do\s+not|don['’]t)\s+(?:use|cite)|не\s+(?:используй|цитируй)(?:те)?)\b"
     r"\s*(?:(?:the\s+)?(?:articles?|стать\w*)\s*)?"
     rf"(?P<reference>{ARTICLE_ID.pattern}|{QUOTED_TEXT})",
+    re.IGNORECASE,
+)
+
+NEXT_EXCLUSION = re.compile(
+    r"\s*(?:,\s*(?:(?:and|и)\s+)?|(?:and|or|и|или)\s+)"
+    rf"(?:(?:the\s+)?{ARTICLE_LABEL}\s+)?(?P<reference>{ARTICLE_ID.pattern}|{QUOTED_TEXT})",
     re.IGNORECASE,
 )
 
@@ -83,7 +87,7 @@ FALLBACK_CONDITION = re.compile(
 )
 GLOSSARY_DIRECTIVE = re.compile(
     rf"^[\s,;:—-]*(?:(?:then|то)\s+)?(?:(?:please|you\s+(?:may|can)|feel\s+free\s+to|пожалуйста|можно)\s+)?"
-    rf"{GLOSSARY_ACTION}\b",
+    rf"(?:{GLOSSARY_ACTION}|{GLOSSARY}\s+is\s+(?:fine|ok|allowed)|подойд[её]т\s+{GLOSSARY})\b",
     re.IGNORECASE,
 )
 GLOSSARY_EXCEPTION = re.compile(
@@ -115,7 +119,12 @@ class ArticleScope:
 
 
 def _plain(question: str) -> str:
-    return QUOTES.sub(" ", question)
+    return QUOTES.sub(lambda m: " " * len(m[0]), question)
+
+
+def forbids_glossary(question: str) -> bool:
+    """An unconditional prohibition outside quoted text."""
+    return bool(GLOSSARY_FORBIDDEN.search(_plain(question)))
 
 
 def allows_glossary(question: str) -> bool:
@@ -154,6 +163,20 @@ def _title_key(text: str) -> tuple[str, bool]:
     return " ".join(MINI_REVIEW.sub("", title).split()), MINI_REVIEW.search(title) is not None
 
 
+def passage_query(question: str, targets: list[str], catalogue: Catalogue) -> str:
+    """Remove catalogue identifiers and quoted source names from the passage search."""
+    query = ARTICLE_ID.sub(" ", question)
+    if targets and QUOTES.search(query):
+        names = {
+            _title_key(title)
+            for record_id, en, ru in catalogue.article_titles()
+            if record_id in targets
+            for title in (en, ru)
+        }
+        query = QUOTES.sub(lambda m: " " if _title_key(m[0][1:-1]) in names else m[0], query)
+    return " ".join(query.split()) or question
+
+
 def explicit_articles(question: str, page: str | None, snapshot: Catalogue | None = None) -> ArticleScope:
     """Resolve explicit IDs, quoted names, and catalogue titles after a citation cue.
 
@@ -172,38 +195,48 @@ def explicit_articles(question: str, page: str | None, snapshot: Catalogue | Non
     def remember(record_id: str, position: int) -> None:
         positions[record_id] = min(positions.get(record_id, position), position)
 
-    # A negative command outside any quote forbids exactly the reference it names.
     spans = [match.span() for match in QUOTES.finditer(question)]
+
+    def inside_quote(position: int) -> bool:
+        return any(start < position < end for start, end in spans)
+
     excluded: dict[str, int] = {}
-    excluded_spans: set[tuple[int, int]] = set()
-    for match in EXCLUDED_SOURCE.finditer(question):
-        if any(start <= match.start() < end for start, end in spans):
+    excluded_spans: dict[tuple[int, int], str] = {}
+    for command in EXCLUDED_SOURCE.finditer(question):
+        if inside_quote(command.start()):
             continue
-        span, raw = match.span("reference"), match["reference"]
-        excluded_spans.add(span)
-        if raw.casefold().startswith("article:"):
-            excluded[raw.casefold()] = span[0]
+        item: re.Match[str] | None = command
+        while item is not None:
+            span, raw = item.span("reference"), item["reference"]
+            excluded_spans[span] = raw
+            value = raw[1:-1] if QUOTES.fullmatch(raw) else raw
+            if ARTICLE_ID.fullmatch(value):
+                excluded.setdefault(value.casefold(), span[0])
+            item = NEXT_EXCLUSION.match(question, item.end())
 
     for match in ARTICLE_ID.finditer(question):
+        quoted_id = (match.start() - 1, match.end() + 1)
+        if inside_quote(match.start()) and (quoted_id not in spans or quoted_id in excluded_spans):
+            continue
+        if match.span() in excluded_spans:
+            continue
         record_id = match[0].casefold()
         explicit_ids.add(record_id)
-        if match.span() not in excluded_spans:
-            remember(record_id, match.start())
+        remember(record_id, match.start())
 
-    quoted = list(QUOTED_TITLE.finditer(question))
     cues = [
-        match for match in TITLE_CUE.finditer(question) if not ARTICLE_TOPIC.match(question, match.start())
+        match
+        for match in TITLE_CUE.finditer(question)
+        if not inside_quote(match.start()) and not ARTICLE_TOPIC.match(question, match.start())
     ]
-    if quoted or cues:
+    if excluded_spans or cues:
         titles: dict[tuple[str, bool], set[str]] = {}
         for record_id, en, ru in snapshot.article_titles():
             for title in (en, ru):
                 titles.setdefault(_title_key(title), set()).add(record_id)
-        # Each excluded title becomes its first canonical ID as soon as a catalogue exists.
-        for match in EXCLUDED_SOURCE.finditer(question):
-            span = match.span("reference")
-            if span in excluded_spans:
-                matches = titles.get(_title_key(match["reference"][1:-1]), set())
+        for span, raw in excluded_spans.items():
+            if QUOTES.fullmatch(raw):
+                matches = titles.get(_title_key(raw[1:-1]), set())
                 if len(matches) == 1:
                     excluded.setdefault(next(iter(matches)), span[0])
 
@@ -212,6 +245,9 @@ def explicit_articles(question: str, page: str | None, snapshot: Catalogue | Non
             if span in excluded_spans:
                 # A forbidden title is quoted text, not a source.
                 return False
+            if ARTICLE_ID.fullmatch(raw):
+                remember(raw.casefold(), span[0])
+                return True
             title, detected = _title_key(raw)
             matches = titles.get((title, mini or detected), set())
             matches = matches & explicit_ids or matches
@@ -221,8 +257,6 @@ def explicit_articles(question: str, page: str | None, snapshot: Catalogue | Non
             unresolved = True
             return False
 
-        for match in quoted:
-            resolve(match.span("title"), match["title"][1:-1], _title_key(match["kind"])[1])
         # One cue governs only its own contiguous list of directly quoted titles.
         for cue in cues:
             tail = question[cue.end() :]
@@ -237,6 +271,14 @@ def explicit_articles(question: str, page: str | None, snapshot: Catalogue | Non
                 continue
             if quote is not None:
                 span = (cue.end() + quote.start(), cue.end() + quote.end())
+                implicit = (cue["implicit"] or "").strip().casefold()
+                if implicit in {"in", "в"} and not _title_key(quote[0][1:-1])[1]:
+                    continue
+                if implicit.startswith(("compare", "сравни", "сопоставь")):
+                    sep = SEPARATOR.match(tail, quote.end())
+                    other = QUOTES.match(tail, sep.end()) if sep else None
+                    if not other or re.match(r"\s*(?:as terms|как термин)", tail[other.end() :], re.I):
+                        continue
                 was_unresolved = unresolved
                 if not resolve(span, quote[0][1:-1], mini_review) and cue["implicit"]:
                     unresolved = was_unresolved
@@ -274,15 +316,29 @@ def explicit_articles(question: str, page: str | None, snapshot: Catalogue | Non
                     break
             if not hit and cue["named"]:
                 unresolved = True
-    if OPEN_ARTICLE.search(_plain(question)):
+    if opened := OPEN_ARTICLE.search(_plain(question)):
         if page and ARTICLE_ID.fullmatch(page):
-            remember(page.casefold(), len(question))
+            remember(page.casefold(), opened.start())
         else:
             unresolved = True
     ordered = tuple(sorted(positions, key=lambda record_id: positions[record_id]))
     return ArticleScope(
         ordered, unresolved, excluded_ids=tuple(sorted(excluded, key=lambda key: excluded[key]))
     )
+
+
+REVIEW_LABEL = re.compile(r"\b(?:(?:mini[- ])?review|(?:мини[- ])?обзор\w*)\b", re.I)
+NAMED_CUE = re.compile(r"\b(?:named|titled|called|according to|согласно|под названием)\b", re.I)
+
+
+def _review_topics(text: str) -> set[str]:
+    """Compare topic words conservatively, allowing only a regular English plural."""
+    words = storage.normalized_words(REVIEW_LABEL.sub(" ", text))
+    return {
+        word.removesuffix("s") if len(word) > 4 and word.isascii() else word
+        for word in words
+        if word not in {"on", "of", "the", "по", "о", "об"}
+    }
 
 
 def proposed_article(
@@ -306,4 +362,20 @@ def proposed_article(
         return ArticleScope(unresolved=True) if require_match and not topic_starts else None
     key = _title_key(reference)
     matches = {record_id for record_id, title in titles if _title_key(title) == key}
+    if (
+        not matches
+        and not require_match
+        and REVIEW_LABEL.search(reference)
+        and not NAMED_CUE.search(question)
+        and not QUOTES.search(question)
+        and not ARTICLE_ID.search(question)
+        and (topics := _review_topics(reference))
+    ):
+        matches = {
+            record_id
+            for record_id, title in titles
+            if REVIEW_LABEL.search(title)
+            and (not key[1] or _title_key(title)[1])
+            and topics <= _review_topics(title)
+        }
     return ArticleScope(tuple(matches)) if len(matches) == 1 else ArticleScope(unresolved=True)
