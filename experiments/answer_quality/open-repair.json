@@ -1,0 +1,225 @@
+{
+  "final": {
+    "passed": {
+      "v1": 74,
+      "oae": 37,
+      "article": 4,
+      "full": 46
+    },
+    "attempted": 202,
+    "errors": 0,
+    "sources_valid": 202,
+    "price_usd": 0.054612582,
+    "cost_unknown": 0,
+    "model_ms_p95": 1949.31
+  },
+  "gate": {
+    "checks": {
+      "oae": {
+        "actual": 42,
+        "required": 42,
+        "ok": true
+      },
+      "auto": {
+        "actual": 42,
+        "required": 42,
+        "ok": true
+      },
+      "full": {
+        "actual": 34,
+        "required": 34,
+        "ok": true
+      },
+      "scoped": {
+        "actual": 4,
+        "required": 4,
+        "ok": true
+      },
+      "v1": {
+        "actual": 71,
+        "required": 69,
+        "ok": true
+      },
+      "v1_comparison": {
+        "actual": 11,
+        "required": 11,
+        "ok": true
+      },
+      "v1_definitions": {
+        "actual": 16,
+        "required": 16,
+        "ok": true
+      },
+      "template_a": {
+        "actual": 40,
+        "required": 40,
+        "ok": true
+      },
+      "template_b": {
+        "actual": 40,
+        "required": 40,
+        "ok": true
+      }
+    },
+    "ok": true,
+    "totals": {
+      "oae": 48,
+      "auto": 48,
+      "full": 34,
+      "scoped": 4,
+      "v1": 79,
+      "v1_comparison": 14,
+      "v1_definitions": 16,
+      "template_a": 40,
+      "template_b": 40
+    }
+  },
+  "baseline": {
+    "article": {
+      "n": 4,
+      "both": 4,
+      "only_baseline": 0,
+      "only_candidate": 0,
+      "neither": 0
+    },
+    "oae": {
+      "n": 48,
+      "both": 35,
+      "only_baseline": 4,
+      "only_candidate": 2,
+      "neither": 7
+    },
+    "full": {
+      "n": 50,
+      "both": 42,
+      "only_baseline": 0,
+      "only_candidate": 4,
+      "neither": 4
+    },
+    "v1": {
+      "n": 100,
+      "both": 62,
+      "only_baseline": 6,
+      "only_candidate": 12,
+      "neither": 20
+    }
+  },
+  "prior_pr": {
+    "article": 3,
+    "full": 45,
+    "oae": 36,
+    "v1": 74
+  },
+  "trial_2": {
+    "g0": {
+      "passed": {
+        "v1": 74,
+        "oae": 35,
+        "article": 3,
+        "full": 46
+      },
+      "attempted": 202,
+      "errors": 1,
+      "sources_valid": 201,
+      "price_usd": 0.051800286,
+      "cost_unknown": 1,
+      "model_ms_p95": 2095.9
+    },
+    "g1": {
+      "passed": {
+        "v1": 72,
+        "oae": 38,
+        "article": 4,
+        "full": 43
+      },
+      "attempted": 202,
+      "errors": 1,
+      "sources_valid": 201,
+      "price_usd": 0.15350664,
+      "cost_unknown": 0,
+      "model_ms_p95": 1956.26
+    }
+  },
+  "trial_3": {
+    "g0": {
+      "passed": {
+        "v1": 74,
+        "oae": 36,
+        "article": 4,
+        "full": 46
+      },
+      "attempted": 202,
+      "errors": 0,
+      "sources_valid": 202,
+      "price_usd": 0.054612582,
+      "cost_unknown": 0,
+      "model_ms_p95": 1949.31
+    },
+    "g1": {
+      "passed": {
+        "v1": 72,
+        "oae": 35,
+        "article": 3,
+        "full": 42
+      },
+      "attempted": 202,
+      "errors": 0,
+      "sources_valid": 202,
+      "price_usd": 0.156206604,
+      "cost_unknown": 0,
+      "model_ms_p95": 1978.0
+    }
+  },
+  "hard_repeats": {
+    "runs": [
+      {
+        "passed": {
+          "v1": 10,
+          "oae": 6,
+          "article": 0,
+          "full": 1
+        },
+        "attempted": 45,
+        "errors": 0,
+        "sources_valid": 45,
+        "price_usd": 0.0137697,
+        "cost_unknown": 0,
+        "model_ms_p95": 2337.68
+      },
+      {
+        "passed": {
+          "v1": 7,
+          "oae": 5,
+          "article": 0,
+          "full": 2
+        },
+        "attempted": 45,
+        "errors": 0,
+        "sources_valid": 45,
+        "price_usd": 0.013018499999999999,
+        "cost_unknown": 0,
+        "model_ms_p95": 2172.09
+      },
+      {
+        "passed": {
+          "v1": 11,
+          "oae": 4,
+          "article": 0,
+          "full": 1
+        },
+        "attempted": 45,
+        "errors": 0,
+        "sources_valid": 45,
+        "price_usd": 0.0130941,
+        "cost_unknown": 0,
+        "model_ms_p95": 2546.44
+      }
+    ],
+    "count_by_passes": {
+      "3": 8,
+      "1": 11,
+      "0": 20,
+      "2": 6
+    }
+  }
+}
