@@ -1,11 +1,14 @@
 """One model call for routing and grounded answers."""
 
 import asyncio
+import hashlib
+import inspect
 import logging
+import math
 import re
 import time
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from typing import Annotated, Any, Literal, Protocol, cast
 
@@ -19,6 +22,8 @@ from app.assistant.prompts import (
     MISSING_GENERAL_ANSWER,
     OUT_OF_SCOPE,
     PARTIAL_EVIDENCE,
+    PROMPT_PAYLOAD_SCHEMAS,
+    PROMPT_TEXTS,
     PROMPT_VERSION,
 )
 from app.assistant.retrieval import EVIDENCE_LIMIT, Evidence, evidence_for, image_for
@@ -26,13 +31,14 @@ from app.assistant.source_policy import (
     ArticleScope,
     allows_glossary,
     explicit_articles,
+    glossary_only,
     proposed_article,
     requires_article,
 )
 from app.catalog import storage
 from app.infra.config import assistant_deadline
 from app.infra.redis_limits import RateLimiter
-from app.llm.client import CompletionClient
+from app.llm.client import Completion, CompletionClient
 from app.llm.errors import LLMNotConfigured, LLMUnavailable
 
 EvidenceId = Annotated[str, StringConstraints(max_length=64)]
@@ -41,6 +47,16 @@ AnswerMode = Literal["term", "article", "explain", "general", "out_of_scope"]
 Coverage = Literal["complete", "partial", "insufficient"]
 ArticleFallback = Literal["default", "allow_glossary", "article_only"]
 UNSAFE_TEXT = re.compile(r"://|www\.|<\s*/?[a-z][^>]*>|\]\s*[([]", re.IGNORECASE)
+#: G2 is off for the served API until an experiment enables it explicitly.
+NEW_ANSWER_RETRY_COMPLETENESS = False
+#: Private key on a render result, removed before the answer leaves the service.
+CITATION_MARKER = "_cited_record_ids"
+#: The retry must finish this long before the outer deadline, so timer jitter cannot cancel it
+#: after the request was already counted.
+RETRY_DEADLINE_MARGIN = 0.25
+#: A slice of the remaining budget; the retry never gets the whole tail of the request.
+RETRY_MAX_SLICE_FRACTION = 0.5
+RETRY_MIN_SLICE = 0.5
 log = logging.getLogger(__name__)
 
 
@@ -54,7 +70,19 @@ class _ValidatedClient(Protocol):
     def validate(self) -> object: ...
 
 
-def _declared_method(instance: object, name: str) -> object | None:
+class _DeadlineCompletionClient(Protocol):
+    """A client whose ``complete`` accepts the shared absolute deadline.
+
+    ``CompletionClient`` is deliberately the legacy two-key protocol; the retry
+    needs this narrower shape and is cast only after the runtime check passes.
+    """
+
+    async def complete(
+        self, system: str, payload: dict[str, Any], *, deadline: float | None = None
+    ) -> Completion: ...
+
+
+def _declared_method(instance: object, name: str) -> Callable[..., object] | None:
     # Type lookup keeps Mock autoattributes from faking lifecycle hooks.
     method = getattr(type(instance), name, None)
     return method if callable(method) else None
@@ -104,6 +132,9 @@ def _select_blocks(
     mode = reply.mode
     if mode == "out_of_scope":
         return mode, "complete", []
+    excluded: set[str] = set(scope.excluded_ids) if scope is not None else set()
+    # A forbidden source is never published, but an allowed one still answers: the
+    # per-ID filter below drops forbidden citations and nothing else.
     article_first = fallback in {"article_only", "allow_glossary"} or bool(scope)
     if article_first and requested_mode == "explain" and mode == "article":
         mode = "explain"
@@ -117,6 +148,9 @@ def _select_blocks(
     if mode == "term":
         key = reply.definition_id or ""
         item = evidence.get(key)
+        # Checked on the record itself, so an excluded term record would be refused too.
+        if item is not None and item.record["id"] in excluded:
+            return mode, "insufficient", []
         if item and item.kind == "term" and item.canonical_definition and reply.coverage == "complete":
             return mode, "complete", [(item.canonical_definition, [key])]
         return mode, "insufficient", []
@@ -127,7 +161,10 @@ def _select_blocks(
         ids = block.evidence_ids
         if bool(ids) != grounded:
             continue
+        # One unsupported block is dropped on its own and never masks the others.
         if any(key not in evidence for key in ids):
+            continue
+        if excluded and any(evidence[key].record["id"] in excluded for key in ids):
             continue
         if UNSAFE_TEXT.search(block.text):
             continue
@@ -149,11 +186,15 @@ def _select_blocks(
             for key in keys
             if evidence[key].kind == "article"
         }
+        # A scope that names articles must cite all of them; an unresolved reference is
+        # likewise not fully supported. Either lowers coverage once any article is cited.
+        incomplete_scope = bool(
+            scope and (scope.unresolved or not cited_articles.issuperset(scope.record_ids))
+        )
         if cited_articles:
-            missing_sources = bool(
-                scope and (scope.unresolved or not cited_articles.issuperset(scope.record_ids))
+            coverage = (
+                "partial" if incomplete_scope or len(article_blocks) < len(proposed) else reply.coverage
             )
-            coverage = "partial" if len(article_blocks) < len(proposed) or missing_sources else reply.coverage
             return ("article" if requested_mode == "article" else mode), coverage, article_blocks
         if fallback != "allow_glossary":
             return "explain", "insufficient", []
@@ -206,16 +247,34 @@ def render(
             fallback = "article_only"
         else:
             fallback = "default"
-        if not article_scope and reply.article_reference:
+        if (article_scope is None or not article_scope.record_ids) and reply.article_reference:
+            excluded_titles: set[str] = (
+                set(article_scope.excluded_ids) if article_scope is not None else set()
+            )
             titles = [
                 (item.record["id"], localized["title"])
                 for item in evidence.values()
                 if item.kind == "article"
                 for localized in item.record["locales"].values()
             ]
-            article_scope = proposed_article(
+            # A forbidden title must not be proposed as the scope either.
+            titles = [entry for entry in titles if entry[0] not in excluded_titles]
+            inherited = article_scope.excluded_ids if article_scope is not None else ()
+            proposed = proposed_article(
                 question, reply.article_reference, titles, require_match=fallback != "default"
             )
+            if proposed is not None:
+                # A forbidden title is not offered as a source, and existing exclusions survive.
+                proposed = ArticleScope(
+                    tuple(record_id for record_id in proposed.record_ids if record_id not in inherited),
+                    proposed.unresolved,
+                    excluded_ids=tuple(dict.fromkeys((*inherited, *proposed.excluded_ids))),
+                )
+            if proposed:
+                # A truthy scope, including an unresolved reference, replaces the old one so a
+                # named-but-unmatched article earlier in the question cannot leak other articles.
+                article_scope = proposed
+            # ``None`` changes nothing: an existing scope (exclusion-only included) stays.
     mode, coverage, passages = _select_blocks(
         reply,
         blocks,
@@ -268,6 +327,9 @@ def render(
             {"text": text, "source_indices": [indices[key] for key in keys]} for text, keys in passages
         ],
         "diagnostics": diagnostics,
+        # Internal marker for the retry comparison: the records the blocks cite. It is
+        # stripped before a response leaves render, so the public schema is unchanged.
+        CITATION_MARKER: [sorted({evidence[key].record["id"] for key in keys}) for _, keys in passages],
     }
 
 
@@ -280,7 +342,37 @@ def answer_payload(
     *,
     article_scope: ArticleScope | None = None,
 ) -> dict[str, object]:
-    """Build the prompt input from the question and packed evidence."""
+    """Build the current prompt input: the baseline JSON plus a version and a source scope."""
+    payload = legacy_answer_payload(question, mode, locale, evidence, hint, article_scope=article_scope)
+    payload["version"] = PROMPT_VERSION
+    if mode != "general":
+        # ``ArticleScope.__bool__`` is false for an exclusion-only scope, so test ``None``.
+        scope = article_scope if article_scope is not None else ArticleScope()
+        if "requested_articles" not in payload:
+            # The current schema always tells the model which sources are required and absent.
+            payload["requested_articles"] = {}
+            payload["unresolved_article_reference"] = False
+        groups = cast("dict[str, object]", payload["requested_articles"])
+        payload["requested_sources"] = {
+            "required": list(scope.record_ids),
+            "missing": [record_id for record_id in scope.record_ids if not groups[record_id]],
+            "excluded": list(scope.excluded_ids),
+            "unresolved": scope.unresolved,
+        }
+        payload["source_policy"] = {"glossary_only": _glossary_only(question, mode, article_scope)}
+    return payload
+
+
+def legacy_answer_payload(
+    question: str,
+    mode: RequestMode,
+    locale: str,
+    evidence: dict[str, Evidence],
+    hint: str | None,
+    *,
+    article_scope: ArticleScope | None = None,
+) -> dict[str, object]:
+    """The frozen baseline JSON, kept callable so a saved run can be replayed as it was sent."""
     payload: dict[str, object] = {
         "question": question,
         "locale": locale,
@@ -305,6 +397,37 @@ def answer_payload(
         }
         payload["unresolved_article_reference"] = article_scope.unresolved
     return payload
+
+
+def prompt_for(version: str) -> str:
+    """Return the exact system text recorded under ``version`` or fail closed."""
+    try:
+        return PROMPT_TEXTS[version]
+    except KeyError:
+        raise ValueError(f"unknown prompt version: {version}") from None
+
+
+def prompt_fingerprint(version: str) -> str:
+    """SHA-256 of one version's exact text, for traces and offline reports only."""
+    return hashlib.sha256(prompt_for(version).encode()).hexdigest()
+
+
+def payload_for(
+    version: str,
+    question: str,
+    mode: RequestMode,
+    locale: str,
+    evidence: dict[str, Evidence],
+    hint: str | None,
+    *,
+    article_scope: ArticleScope | None = None,
+) -> dict[str, object]:
+    """Rebuild the user JSON that a recorded prompt version was sent with."""
+    if version not in PROMPT_TEXTS:
+        raise ValueError(f"unknown prompt version: {version}")
+    if PROMPT_PAYLOAD_SCHEMAS.get(version) == "replay":
+        return legacy_answer_payload(question, mode, locale, evidence, hint, article_scope=article_scope)
+    return answer_payload(question, mode, locale, evidence, hint, article_scope=article_scope)
 
 
 def _resolve_with_one_snapshot(
@@ -368,11 +491,164 @@ async def prepare_answer(
     payload = answer_payload(question, mode, locale, evidence, hint, article_scope=scope)
     if trace is not None:
         trace["retrieval_ms"] = round((time.perf_counter() - started) * 1000, 3)
+        trace["prompt_version"] = PROMPT_VERSION
         trace["evidence"] = [
             {"id": key, **item.reference(), "url": item.url, "text": item.text}
             for key, item in evidence.items()
         ]
     return payload, evidence, scope
+
+
+def retry_contract() -> str:
+    """The exact condition under which a second content request is allowed.
+
+    The service never re-runs retrieval or preprocessing for it: the same
+    evidence, the same deadline and the same lease cover both calls.
+    """
+    return (
+        "G2 runs only with retry_completeness=True, a non-general request, a first answer in "
+        "article/explain with an unsupported required scope article that has unused real "
+        "evidence, time left before the shared loop deadline, a client whose complete() "
+        "accepts keyword-only deadline, and a profile with retry_json=False. It is blocked "
+        "when the first call already used a JSON repair (previous_usage). The retry is "
+        "accepted only if the whole re-render adds the missing article and raises coverage "
+        "without dropping any source shown before."
+    )
+
+
+def _track_call(trace: dict[str, Any] | None, completion: Completion) -> None:
+    """Record the first call's usage; ``previous_usage`` stays its own JSON repair."""
+    if trace is None:
+        return
+    trace["usage"] = completion.usage
+    if completion.previous_usage is not None and "previous_usage" not in trace:
+        trace["previous_usage"] = completion.previous_usage
+    trace["calls"] = [completion.usage]
+
+
+def _accepts_deadline(client: CompletionClient) -> bool:
+    """``LLMClient.complete`` takes ``deadline`` as a keyword; both calls share it."""
+    complete = _declared_method(client, "complete")
+    if complete is None:
+        return False
+    try:
+        signature = inspect.signature(complete)
+    except (TypeError, ValueError):
+        # A builtin or an extension method has no introspectable signature.
+        return False
+    parameter = signature.parameters.get("deadline")
+    return parameter is not None and parameter.kind is inspect.Parameter.KEYWORD_ONLY
+
+
+def _json_repair_enabled(client: CompletionClient) -> bool:
+    """True when the profile repairs an unparsable body itself, which the opt-in must not retry.
+
+    A client that does not expose a resolved profile is assumed to have no repair,
+    so a plain async stub with the real ``complete`` signature stays eligible.
+    """
+    if _declared_method(client, "validate") is None:
+        return False
+    try:
+        profile = cast(_ValidatedClient, client).validate()
+    except LLMUnavailable:
+        return False
+    return bool(getattr(profile, "retry_json", False))
+
+
+def _glossary_only(question: str, mode: RequestMode, scope: ArticleScope | None = None) -> bool:
+    """The canonical glossary-only rule; fallback permission stays a separate policy."""
+    if mode == "general":
+        return False
+    return glossary_only(question, requested_article=mode == "article" or bool(scope))
+
+
+def _answer_rules(question: str, mode: RequestMode) -> str:
+    """The existing source policy, restated for the second request only."""
+    if allows_glossary(question):
+        return "source_policy: glossary fallback allowed if a required article cannot be used."
+    return "source_policy: keep the stated article or glossary restriction."
+
+
+def _held_out_sources(
+    scope: ArticleScope | None,
+    evidence: dict[str, Evidence],
+    reply: ModelReply,
+) -> tuple[list[str], list[str]]:
+    """Required scope articles the first answer did not cite, and their unused real passages."""
+    if scope is None or scope.unresolved:
+        # An unresolved reference names nothing, so there is no concrete side to fill.
+        return [], []
+    cited = {key for block in reply.blocks for key in block.evidence_ids}
+    cited_records = {evidence[key].record["id"] for key in cited if key in evidence}
+    missing = [record_id for record_id in scope.record_ids if record_id not in cited_records]
+    candidates = [
+        key
+        for record_id in missing
+        for key, item in evidence.items()
+        if item.record["id"] == record_id and item.kind == "article" and key not in cited
+    ]
+    return missing, candidates[:8]
+
+
+def _render_for_validation(
+    data: object,
+    requested_mode: RequestMode,
+    locale: str,
+    evidence: dict[str, Evidence],
+    model: str,
+    question: str,
+    scope: ArticleScope | None,
+) -> dict[str, Any] | None:
+    """Validate a whole reply exactly as it would be served, or reject it."""
+    try:
+        reply = ModelReply.model_validate(data)
+    except ValidationError:
+        return None
+    try:
+        return render(
+            reply,
+            reply.blocks,
+            requested_mode,
+            locale,
+            evidence,
+            model,
+            question=question,
+            article_scope=scope,
+        )
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _cited_records(rendered: dict[str, Any]) -> set[str]:
+    """Records cited by the blocks render actually showed."""
+    return {str(record_id) for block in rendered[CITATION_MARKER] for record_id in block}
+
+
+def _public(rendered: dict[str, Any]) -> dict[str, Any]:
+    """A render result exactly as the public schema serves it."""
+    return {key: value for key, value in rendered.items() if key != CITATION_MARKER}
+
+
+def _shown_records(rendered: dict[str, Any]) -> set[str]:
+    return {str(source["record_id"]) for source in cast("list[dict[str, Any]]", rendered["sources"])}
+
+
+def _improves(
+    first: dict[str, Any],
+    candidate: dict[str, Any],
+    missing: Sequence[str],
+) -> bool:
+    """The retry is accepted only for a proven gain with no loss of cited records."""
+    order = {"insufficient": 0, "partial": 1, "complete": 2}
+    if not set(missing).issubset(_shown_records(candidate)):
+        return False
+    # Preservation is checked on cited records: a source may be shown only because an
+    # earlier block cited it, and the candidate must keep citing everything already cited.
+    if not _cited_records(candidate).issuperset(_cited_records(first)):
+        return False
+    if order[candidate["coverage"]] <= order[first["coverage"]]:
+        return False
+    return candidate["coverage"] == "complete" or bool(_shown_records(candidate) - _shown_records(first))
 
 
 async def answer(
@@ -385,8 +661,15 @@ async def answer(
     trace: dict[str, Any] | None = None,
     allow_index_load: bool = True,
     require_semantic: bool = False,
+    deadline: float | None = None,
+    retry_completeness: bool = False,
 ) -> dict[str, Any]:
-    """Complete and validate one answer, recording timings when requested."""
+    """Complete and validate one answer; an optional opt-in retry fills one missing side.
+
+    ``deadline`` is an absolute loop timestamp shared by both calls. The retry
+    reuses the evidence collected once, the same lease and the first answer
+    when the improvement fails, so a failed retry never loses a usable reply.
+    """
     payload, evidence, scope = await prepare_answer(
         question,
         mode,
@@ -396,6 +679,8 @@ async def answer(
         allow_index_load=allow_index_load,
         require_semantic=require_semantic,
     )
+    # prepare_answer closed its snapshot before this point: no SQLite connection is
+    # held across either LLM call, and the retry never re-enters retrieval.
     started = time.perf_counter()
     try:
         completion = await client.complete(ANSWER_PROMPT, payload)
@@ -408,21 +693,14 @@ async def answer(
     finally:
         if trace is not None:
             trace["llm_ms"] = round((time.perf_counter() - started) * 1000, 3)
+    _track_call(trace, completion)
     if trace is not None:
-        trace["usage"] = completion.usage
-        if completion.previous_usage is not None:
-            trace["previous_usage"] = completion.previous_usage
-        if completion.provider is not None:
-            trace["provider"] = completion.provider
-        if completion.api_type is not None:
-            trace["api_type"] = completion.api_type
-    try:
-        reply = ModelReply.model_validate(completion.data)
-    except ValidationError:
-        raise LLMUnavailable("Модель вернула ответ вне схемы", usage=completion.usage) from None
-    return render(
-        reply,
-        reply.blocks,
+        # The first call keeps its own slot; the retry writes retry_usage separately.
+        trace["first_usage"] = completion.usage
+    first = _validated_reply(completion)
+    first_render = render(
+        first,
+        first.blocks,
         mode,
         locale,
         evidence,
@@ -432,6 +710,116 @@ async def answer(
         provider=completion.provider,
         api_type=completion.api_type,
     )
+    missing, candidates = _held_out_sources(scope, evidence, first)
+
+    blocked = (
+        not retry_completeness
+        or mode == "general"
+        or first.mode not in {"article", "explain"}
+        or not missing
+        or not candidates
+        # The JSON repair already spent the budget/snapshot; a third call is not allowed.
+        or completion.previous_usage is not None
+        or deadline is None
+        or not _accepts_deadline(client)
+        # Ollama repairs JSON on its own: an opt-in second content call would double it.
+        or _json_repair_enabled(client)
+    )
+    retry_deadline = None if blocked else _retry_deadline(deadline)
+    if blocked or retry_deadline is None:
+        return _public(first_render)
+    if trace is not None:
+        trace["retry_parts"] = missing
+        trace["first_render"] = {
+            "coverage": first_render["coverage"],
+            "sources": [source["record_id"] for source in first_render["sources"]],
+        }
+    retry_payload: dict[str, Any] = {
+        **payload,
+        "retry_completeness": {
+            "unsupported_parts": missing,
+            "new_evidence_ids": candidates,
+            "rules": _answer_rules(question, mode),
+        },
+    }
+    retry_started = time.perf_counter()
+    try:
+        # The inner slice ends before the outer wait_for deadline; an expired inner slice
+        # is our own TimeoutError, not the caller's cancellation.
+        retry_client = cast(_DeadlineCompletionClient, client)
+        async with asyncio.timeout_at(retry_deadline):
+            retry_completion = await retry_client.complete(
+                ANSWER_PROMPT, retry_payload, deadline=retry_deadline
+            )
+    except (LLMUnavailable, TimeoutError) as exc:
+        # Usage the provider reported for a failed retry is still accounted for, separately.
+        _record_retry_usage(trace, exc)
+        if trace is not None:
+            trace["retry_outcome"] = "failed"
+        log.info("Completeness retry failed; keeping the first answer")
+        return _public(first_render)
+    _record_retry_usage(trace, retry_completion)
+    candidate = _render_for_validation(
+        retry_completion.data, mode, locale, evidence, retry_completion.model, question, scope
+    )
+    if candidate is None:
+        # An invalid citation makes the whole candidate unusable, not just its block.
+        accepted = False
+    else:
+        accepted = _improves(first_render, candidate, missing)
+        if trace is not None:
+            trace["candidate_render"] = {
+                "coverage": candidate["coverage"],
+                "sources": [source["record_id"] for source in candidate["sources"]],
+            }
+    if trace is not None:
+        trace["retry_outcome"] = "applied" if accepted else "rejected"
+        trace["retry_ms"] = round((time.perf_counter() - retry_started) * 1000, 3)
+    return _public(candidate) if accepted and candidate is not None else _public(first_render)
+
+
+def _retry_deadline(deadline: float | None) -> float | None:
+    """An absolute loop time for the retry, or ``None`` when the budget cannot vouch for it.
+
+    The slice keeps a reserve before the outer deadline and never takes the whole
+    remaining tail, so timer jitter cannot fire the outer wait_for first.
+    """
+    if deadline is None:
+        return None
+    if not math.isfinite(deadline):
+        return None
+    now = asyncio.get_running_loop().time()
+    reserve = min(RETRY_DEADLINE_MARGIN, max(0.0, (deadline - now) / 4))
+    remaining = deadline - now - reserve
+    if remaining <= RETRY_MIN_SLICE:
+        # Too little time for a meaningful second request; skip instead of racing the deadline.
+        return None
+    return now + remaining * RETRY_MAX_SLICE_FRACTION
+
+
+def _record_retry_usage(trace: dict[str, Any] | None, outcome: object) -> None:
+    """Keep the retry's own usage, separate from the first call, on success or failure."""
+    if trace is None:
+        return
+    if isinstance(outcome, LLMUnavailable):
+        usage, previous = outcome.usage, outcome.previous_usage
+    else:
+        completion = cast(Completion, outcome)
+        usage, previous = completion.usage, completion.previous_usage
+    trace["retry_usage"] = usage
+    existing = trace.get("calls")
+    calls: list[dict[str, Any]] = cast("list[dict[str, Any]]", existing) if isinstance(existing, list) else []
+    calls.append(usage)
+    trace["calls"] = calls
+    if previous is not None and trace.get("previous_usage") is None:
+        trace["previous_usage"] = previous
+
+
+def _validated_reply(completion: Completion) -> ModelReply:
+    try:
+        return ModelReply.model_validate(completion.data)
+    except ValidationError:
+        raise LLMUnavailable("Модель вернула ответ вне схемы", usage=completion.usage) from None
 
 
 async def run_answer(
@@ -449,12 +837,24 @@ async def run_answer(
     except ValueError:
         raise LLMNotConfigured("Некорректный таймаут помощника") from None
 
+    loop = asyncio.get_running_loop()
+    limit = loop.time() + deadline
     token = str(uuid.uuid4())
     if not await run_in_threadpool(limiter.acquire_call, token):
         raise AssistantOverloaded("Помощник перегружен")
     try:
         return await asyncio.wait_for(
-            answer(question, mode, locale, context, client, allow_index_load=False, require_semantic=True),
+            answer(
+                question,
+                mode,
+                locale,
+                context,
+                client,
+                allow_index_load=False,
+                require_semantic=True,
+                deadline=limit,
+                retry_completeness=NEW_ANSWER_RETRY_COMPLETENESS,
+            ),
             timeout=deadline,
         )
     finally:
