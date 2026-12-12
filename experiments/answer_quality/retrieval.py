@@ -780,8 +780,8 @@ def summarize_v1(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     groups: dict[str, list[dict[str, Any]]] = {}
     for row in entries:
         groups.setdefault(str(row["group"]), []).append(row)
-    comparison = [row for row in entries if row["group"] == "comparison"]
-    definitions = [row for row in entries if row["group"] == "definitions"]
+    comparison = groups.get("cross_source", [])
+    definitions = groups.get("definition", [])
     return {
         **_score(entries),
         "categories": {name: _score(values) for name, values in sorted(groups.items())},

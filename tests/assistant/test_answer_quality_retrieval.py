@@ -240,6 +240,9 @@ class GateTest(unittest.TestCase):
         self.assertTrue(report["ok"])
         self.assertEqual(report["totals"]["v1_comparison"], 14)
         self.assertEqual(report["totals"]["v1_definitions"], 16)
+        summary = module.summarize_v1(rows)
+        self.assertEqual(summary["comparison"], {"passed": 14, "total": 14})
+        self.assertEqual(summary["definitions"], {"passed": 16, "total": 16})
 
     def test_percentile_interpolates_like_nearest_rank(self) -> None:
         values = list(range(1, 101))
