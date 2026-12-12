@@ -249,6 +249,8 @@ def pair_fingerprint(
             "harness": HARNESS,
             "schema_version": SCHEMA_VERSION,
             "methodology": manifest["method"],
+            "arms": manifest["arms"],
+            "hypotheses": manifest["hypotheses"],
             "comparison": manifest["comparison"],
             "snapshot": {key: snapshot[key] for key in SNAPSHOT_FIELDS},
             "resolutions": list(resolutions),
@@ -257,6 +259,8 @@ def pair_fingerprint(
                     "id": case["case"],
                     "question": case["question"],
                     "mode": case["requested_mode"],
+                    "locale": case["locale"],
+                    "context_record_id": case["context_record_id"],
                     "rubric": case["rubric"],
                 }
                 for case in cases_of(manifest)
@@ -464,36 +468,32 @@ def citation_quote_match(
     result: Mapping[str, Any],
     evidence: Sequence[Mapping[str, Any]],
 ) -> bool:
-    """Whether one accepted part is cited with its exact quote fragment.
-
-    The answer must cite a source of that record and section, and the quote
-    must occur in that source's text. A rubric with no source options leaves
-    the check vacuously true; so does a policy refusal (``out_of_scope`` or
-    ``insufficient``), which answers without evidence by design. A token in the
-    answer proves nothing.
-    """
-    options = source_options(rubric)
-    if not options:
-        return True
+    """Each sourced part needs a witness in a cited chunk, not merely on its page."""
     if result["mode"] == "out_of_scope" or result["coverage"] == "insufficient":
         return not result["sources"]
-    sources = cast(Sequence[Mapping[str, Any]], result["sources"])
-    cited = {
-        (str(source["record_id"]), str(source["section_id"]))
-        for source in sources
-        if source.get("record_id") and source.get("section_id")
-    }
-    for option in options:
-        if (option["record_id"], option["section_id"]) not in cited:
-            continue
-        if any(
-            str(row.get("record_id")) == option["record_id"]
-            and str(row.get("section_id")) == option["section_id"]
-            and option["quote"] in " ".join(str(row.get("text", "")).split())
-            for row in evidence
-        ):
-            return True
-    return False
+
+    def key(row: Mapping[str, Any]) -> tuple[str, str, str | None]:
+        return row["record_id"], row["section_id"], row.get("chunk_id")
+
+    cited = {key(source) for source in result["sources"]}
+    # A missing chunk ID is valid for a whole section. Two different excerpts
+    # sharing a key make it impossible to tell which text the citation used.
+    if len({key(row) for row in evidence}) != len(evidence):
+        return False
+    witnesses = [
+        (row["record_id"], row["section_id"], " ".join(str(row.get("text", "")).split()))
+        for row in evidence
+        if key(row) in cited
+    ]
+    return all(
+        any(
+            record == option["record_id"] and section == option["section_id"] and option["quote"] in text
+            for option in part["source_options"]
+            for record, section, text in witnesses
+        )
+        for part in required_parts(rubric)
+        if part["source_options"]
+    )
 
 
 def canonical_result(result: Mapping[str, Any]) -> dict[str, Any]:
@@ -548,10 +548,12 @@ def status_of(
     """
     if error:
         return "error"
-    if verdict is None or checks is None or not all(checks.values()) or required == 0:
+    if verdict is None or checks is None or required == 0:
         return "unsupported"
     if verdict["truth"] is not True:
         return "false_refusal" if verdict["refusal"] else "unsupported"
+    if not all(checks.values()) or verdict["coverage"] is not True:
+        return "unsupported"
     if verdict["grounding"] is not True or verdict["unsupported"]:
         return "unsupported"
     return "refusal" if verdict["refusal"] else "ok"

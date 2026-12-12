@@ -315,6 +315,38 @@ class LauncherTests(unittest.TestCase):
         self.assertNotIn("fake-test-key", text)
         self.assertNotIn("https://example.test", text)
 
+    def test_resume_rejects_replaced_rows_and_orphan_provider_files(self) -> None:
+        client = StubClient(REPLY)
+        out = self.out_for("replaced")
+
+        def run() -> None:
+            asyncio.run(
+                launcher.run_profile(
+                    profile(),
+                    self.cases,
+                    self.frozen,
+                    suite_digest="same",
+                    out=out,
+                    concurrency=1,
+                    client=client,
+                )
+            )
+
+        run()
+        run()
+        self.assertEqual(len(client.calls), 2)
+        responses = out / "deepseek-responses.jsonl"
+        rows = [json.loads(line) for line in responses.read_text().splitlines()]
+        for field in ("payload_sha256", "system_sha256", "profile_sha256"):
+            damaged = [dict(rows[0], **{field: "different"}), rows[1]]
+            responses.write_text("".join(json.dumps(row) + "\n" for row in damaged))
+            with self.assertRaises(launcher.FrozenInputError):
+                run()
+        (out / "run.json").unlink()
+        with self.assertRaisesRegex(SystemExit, "manifest missing"):
+            run()
+        self.assertEqual(len(client.calls), 2)
+
     def test_a_changed_checkpoint_is_refused(self) -> None:
         client = StubClient(REPLY)
         out = self.out_for("changed")

@@ -216,6 +216,16 @@ class ManifestAndSnapshotTests(unittest.TestCase):
             saved = json.loads((out / "manifest.json").read_text())
             self.assertEqual(saved["fingerprint"], first["fingerprint"])
 
+    def test_fingerprint_includes_both_models_locale_and_open_page(self):
+        initial = p.pair_fingerprint(manifest(), snapshot(), [])
+        for field in ("locale", "context_record_id", "model"):
+            spec = manifest()
+            if field == "model":
+                spec["arms"]["a"]["model"] = "other"
+            else:
+                spec["questions"][0][field] = "ru" if field == "locale" else "term:1"
+            self.assertNotEqual(initial, p.pair_fingerprint(spec, snapshot(), []))
+
     def test_a_frozen_checkpoint_resumes_with_its_own_fingerprint(self):
         with tempfile.TemporaryDirectory() as folder:
             out = Path(folder)
@@ -276,6 +286,24 @@ class EnvelopeAndCheckTests(unittest.TestCase):
         self.assertFalse(p.citation_quote_match(wrong, envelope(), EVIDENCE))
         uncited = envelope(sources=[], blocks=[{"text": "x", "source_indices": []}])
         self.assertFalse(p.citation_quote_match(rubric(), uncited, EVIDENCE))
+
+    def test_citations_do_not_borrow_text_or_skip_a_required_part(self):
+        ambiguous = [dict(EVIDENCE[0], chunk_id=None), dict(EVIDENCE[0], chunk_id=None, text="Different.")]
+        source = dict(envelope()["sources"][0], chunk_id=None)
+        self.assertFalse(p.citation_quote_match(rubric(), envelope(sources=[source]), ambiguous))
+        adjacent = dict(EVIDENCE[0], chunk_id="c2")
+        self.assertFalse(p.citation_quote_match(rubric(), envelope(), [*OTHER_EVIDENCE, adjacent]))
+        extra = rubric()["parts"][0]
+        extra["source_options"][0]["quote"] = "missing"
+        self.assertFalse(
+            p.citation_quote_match(rubric(parts=[*rubric()["parts"], extra]), envelope(), EVIDENCE)
+        )
+
+    def test_incomplete_judgment_and_refusal_despite_wrong_shape(self):
+        checks = p.check_result(rubric(), envelope(), EVIDENCE)
+        self.assertEqual(p.status_of(None, checks, verdict(coverage=False), 1), "unsupported")
+        checks["coverage"] = False
+        self.assertEqual(p.status_of(None, checks, verdict(truth=False, refusal=True), 1), "false_refusal")
 
     def test_bad_coverage_mode_or_grounding_fails_the_syntactic_checks(self):
         for broken in (

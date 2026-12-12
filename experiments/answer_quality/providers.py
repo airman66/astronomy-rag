@@ -608,8 +608,7 @@ def open_checkpoint(out: Path, inputs: Mapping[str, Any]) -> None:
         if json.loads(manifest.read_bytes()) != _canonical(inputs):
             raise SystemExit(f"Checkpoint inputs differ: {manifest}. Use another --out directory.")
         return
-    for name in ("responses", "summary"):
-        stray = out / f"{name}.jsonl"
+    for stray in (*out.glob("*responses.jsonl"), *out.glob("*summary.json*")):
         if stray.exists() and stray.stat().st_size:
             raise SystemExit(f"Checkpoint manifest missing for {stray}. Use another --out directory.")
     write_json(manifest, _canonical(inputs))
@@ -633,15 +632,34 @@ async def run_profile(
     if set(by_id) != set(cases_by_id):
         raise FrozenInputError("The frozen inputs do not cover exactly the selected cases")
     open_checkpoint(out, provenance(profile, cases, frozen, suite_digest))
+
+    def checkpoint_key(row: dict[str, Any]) -> str:
+        identity = str(row["id"])
+        item = by_id.get(identity)
+        if (
+            item is None
+            or row.get("payload_sha256") != item.payload_sha256
+            or row.get("system_sha256") != item.system_sha256
+            or row.get("profile_sha256") != profile_hash
+        ):
+            raise FrozenInputError("Checkpoint row differs from the frozen request or model")
+        return identity
+
+    profile_hash = profile_view(profile)["profile_sha256"]
+
+    async def record(case_id: str) -> dict[str, Any]:
+        row = await _run_one_async(caller, cases_by_id[case_id], by_id[case_id])
+        return {**row, "profile_sha256": profile_hash}
+
     owned = client is None
     transport = build_transport(profile) if owned else None
     caller = client if client is not None else LLMClient(profile, transport=transport)
     try:
         rows = await run_batches(
             [case.id for case in cases],
-            lambda case_id: _run_one_async(caller, cases_by_id[case_id], by_id[case_id]),
+            record,
             out / f"{profile.provider}-responses.jsonl",
-            lambda row: row["id"],
+            checkpoint_key,
             concurrency,
         )
     finally:
