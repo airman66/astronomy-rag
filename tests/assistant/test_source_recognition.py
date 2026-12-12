@@ -168,6 +168,63 @@ class ExplicitArticlesTest(unittest.TestCase):
         self.assertFalse(scope.unresolved)
 
 
+class ExcludedSourceTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.catalogue = cast(Catalogue, FakeCatalogue(ARTICLES))
+
+    def resolve(self, question: str) -> source_policy.ArticleScope:
+        return source_policy.explicit_articles(question, None, self.catalogue)
+
+    def test_scope_keeps_legacy_positional_form_and_ignores_exclusions_in_bool(self) -> None:
+        legacy = source_policy.ArticleScope(("article:doppler-effect",), False)
+        self.assertEqual(legacy.excluded_ids, ())
+        self.assertTrue(legacy)
+        self.assertFalse(source_policy.ArticleScope((), False, ("article:doppler-effect",)))
+
+    def test_negative_id_is_excluded_from_both_lists(self) -> None:
+        scope = self.resolve("Do not cite article:doppler-effect. Why do lines shift?")
+        self.assertEqual(scope.excluded_ids, ("article:doppler-effect",))
+        self.assertEqual(scope.record_ids, ())
+        self.assertFalse(scope.unresolved)
+        self.assertFalse(scope)
+
+    def test_negative_quoted_title_is_excluded_and_kept_by_positive_cue(self) -> None:
+        question = (
+            "Do not use the article “Doppler effect in astronomy”; "
+            "use the article “How astronomers find exoplanets”."
+        )
+        scope = self.resolve(question)
+        self.assertEqual(scope.excluded_ids, ("article:doppler-effect",))
+        self.assertEqual(scope.record_ids, ("article:exoplanet-detection",))
+        self.assertFalse(scope.unresolved)
+
+    def test_positive_russian_imperative_is_not_an_exclusion(self) -> None:
+        for question in (
+            "Используй статью «Эффект Доплера в астрономии» и объясни сдвиг линий.",
+            "Используйте статью «Как астрономы находят экзопланеты».",
+            "Цитируй статью «Эффект Доплера в астрономии».",
+        ):
+            with self.subTest(question=question):
+                scope = self.resolve(question)
+                self.assertEqual(scope.excluded_ids, ())
+                self.assertTrue(scope.record_ids)
+                self.assertFalse(scope.unresolved)
+
+    def test_russian_negative_order_excludes_the_named_title(self) -> None:
+        question = "Не используй статью «Эффект Доплера в астрономии». Объясни сдвиг линий."
+        scope = self.resolve(question)
+        self.assertEqual(scope.excluded_ids, ("article:doppler-effect",))
+        self.assertFalse(scope.record_ids)
+        self.assertFalse(scope.unresolved)
+
+    def test_unknown_negative_title_does_not_mark_unresolved(self) -> None:
+        question = "Не цитируй статью «Неизвестный справочник по кометам». Расскажи про затмения."
+        scope = self.resolve(question)
+        self.assertEqual(scope.excluded_ids, ())
+        self.assertFalse(scope.record_ids)
+        self.assertFalse(scope.unresolved)
+
+
 class GlossaryTest(unittest.TestCase):
     def test_q073_fallback_is_allowed(self) -> None:
         self.assertTrue(source_policy.allows_glossary(Q073))

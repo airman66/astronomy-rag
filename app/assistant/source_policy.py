@@ -36,6 +36,14 @@ SEPARATOR = re.compile(
     re.IGNORECASE,
 )
 LEADING_FILLER = re.compile(r"^\s*[:：]?\s*")
+# "do not use the article “A”" / "не цитируй статью «A»" / "don't cite article:x":
+# one captured reference, evaluated only for the title after the negative command.
+EXCLUDED_SOURCE = re.compile(
+    r"\b(?:(?:do\s+not|don['’]t)\s+(?:use|cite)|не\s+(?:используй|цитируй)(?:те)?)\b"
+    r"\s*(?:(?:the\s+)?(?:articles?|стать\w*)\s*)?"
+    rf"(?P<reference>{ARTICLE_ID.pattern}|{QUOTED_TEXT})",
+    re.IGNORECASE,
+)
 
 ARTICLE_ONLY = re.compile(
     r"\b(?:(?:only|exclusively)\s+(?:(?:use|cite|from)\s+)?(?:(?:the|an?|this|that)\s+)?"
@@ -99,9 +107,10 @@ class ArticleScope:
 
     record_ids: tuple[str, ...] = ()
     unresolved: bool = False
+    excluded_ids: tuple[str, ...] = ()
 
     def __bool__(self) -> bool:
-        """Report whether the question constrained the answer to article sources."""
+        """Report whether the question asked for article sources."""
         return bool(self.record_ids or self.unresolved)
 
 
@@ -163,10 +172,23 @@ def explicit_articles(question: str, page: str | None, snapshot: Catalogue | Non
     def remember(record_id: str, position: int) -> None:
         positions[record_id] = min(positions.get(record_id, position), position)
 
+    # A negative command outside any quote forbids exactly the reference it names.
+    spans = [match.span() for match in QUOTES.finditer(question)]
+    excluded: dict[str, int] = {}
+    excluded_spans: set[tuple[int, int]] = set()
+    for match in EXCLUDED_SOURCE.finditer(question):
+        if any(start <= match.start() < end for start, end in spans):
+            continue
+        span, raw = match.span("reference"), match["reference"]
+        excluded_spans.add(span)
+        if raw.casefold().startswith("article:"):
+            excluded[raw.casefold()] = span[0]
+
     for match in ARTICLE_ID.finditer(question):
         record_id = match[0].casefold()
         explicit_ids.add(record_id)
-        remember(record_id, match.start())
+        if match.span() not in excluded_spans:
+            remember(record_id, match.start())
 
     quoted = list(QUOTED_TITLE.finditer(question))
     cues = [
@@ -177,9 +199,19 @@ def explicit_articles(question: str, page: str | None, snapshot: Catalogue | Non
         for record_id, en, ru in snapshot.article_titles():
             for title in (en, ru):
                 titles.setdefault(_title_key(title), set()).add(record_id)
+        # Each excluded title becomes its first canonical ID as soon as a catalogue exists.
+        for match in EXCLUDED_SOURCE.finditer(question):
+            span = match.span("reference")
+            if span in excluded_spans:
+                matches = titles.get(_title_key(match["reference"][1:-1]), set())
+                if len(matches) == 1:
+                    excluded.setdefault(next(iter(matches)), span[0])
 
         def resolve(span: tuple[int, int], raw: str, mini: bool) -> bool:
             nonlocal unresolved
+            if span in excluded_spans:
+                # A forbidden title is quoted text, not a source.
+                return False
             title, detected = _title_key(raw)
             matches = titles.get((title, mini or detected), set())
             matches = matches & explicit_ids or matches
@@ -200,6 +232,9 @@ def explicit_articles(question: str, page: str | None, snapshot: Catalogue | Non
             cursor = LEADING_FILLER.match(tail)
             cursor_pos = cursor.end() if cursor else 0
             quote = QUOTES.match(tail, cursor_pos)
+            if quote is not None and (cue.end() + quote.start(), cue.end() + quote.end()) in excluded_spans:
+                # The negative command names the title right after the cue.
+                continue
             if quote is not None:
                 span = (cue.end() + quote.start(), cue.end() + quote.end())
                 was_unresolved = unresolved
@@ -245,7 +280,9 @@ def explicit_articles(question: str, page: str | None, snapshot: Catalogue | Non
         else:
             unresolved = True
     ordered = tuple(sorted(positions, key=lambda record_id: positions[record_id]))
-    return ArticleScope(ordered, unresolved)
+    return ArticleScope(
+        ordered, unresolved, excluded_ids=tuple(sorted(excluded, key=lambda key: excluded[key]))
+    )
 
 
 def proposed_article(
