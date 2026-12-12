@@ -56,6 +56,14 @@ DATA_RELEASE=/app/data/releases/current docker compose up -d --build --force-rec
 
 В Docker из macOS прокси на хосте доступен как `host.docker.internal`; в другой сети используйте hostname, разрешимый из контейнера. `GIGACHAT_CA_FILE` указывает на путь внутри контейнера; сертификат с хоста монтируется read-only, например `- ./certs:/certs:ro` и `GIGACHAT_CA_FILE=/certs/ca.pem`.
 
+### Область доказательств и поиск ассистента
+
+Открытая страница (`context.record_id`) влияет на ранжирование. Названия, ID и указание «только эта статья» ограничивают источники. Сервис учитывает несколько статей и явные исключения. Если запрошенная статья недоступна, переход к глоссарию требует явного разрешения.
+
+Ассистент использует закреплённый BGE-M3, FAISS и чанкинг v3. В контекст помещается до восьми точных фрагментов в пределах 8 500 символов с названиями и заголовками. Режим `general` обращается сразу к модели. При отказе BGE публичные запросы с обязательным гибридным поиском возвращают `503 search_unavailable`.
+
+API делает один содержательный вызов. Для офлайн-эксперимента G2 можно явно задать `retry_completeness=True`. Повтор использует тот же снимок свидетельств, дедлайн и слот. В диагностике ответа указана версия промпта. Базовый `2026-11-25.5` и текущий `2026-12-12.1` доступны для воспроизведения. [Контракт ассистента](SPEC.md#6-ассистент-llm)
+
 ## Структура проекта
 
 [Карта архитектуры](docs/architecture.md) описывает границы подсистем и потоки данных.
@@ -175,6 +183,15 @@ docker compose run --rm --build --no-deps --publish 127.0.0.1:8082:8080 bge
 ```sh
 BGE_URL=http://127.0.0.1:8082 python -m scripts.evaluate --retrieval-only --require-search-mode hybrid \
   --suite data/eval/assistant/oae_passage_questions.json --output /tmp/rag-oae.json
+```
+
+Гибридная проверка в CI измеряет поиск и подготовленный контекст. [Результаты экспериментов](experiments/answer_quality/REPORT.md)
+
+```sh
+docker compose run -T --rm --no-deps \
+  -v "$PWD/experiments:/app/experiments:ro" \
+  glossary-rag python -m experiments.answer_quality.retrieval \
+  --label ci --output /tmp/answer-quality.json --check
 ```
 
 Оценка проверяет цитату в переданном помощнику тексте. В отчёте есть режим и результат по каждому вопросу, число совпадений и MRR. [Прогон v3 и сравнение моделей](data/eval/assistant/oae_v3_experiments.md). Основной eval — 50 полных запросов (25 RU, 25 EN), включая статьи, неполный ответ, отсутствие статьи и границы темы. Исторический отчёт лежит в `data/eval/assistant/report.json`.
