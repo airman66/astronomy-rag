@@ -78,6 +78,12 @@ jobs:
           echo "Smoke peer ready after $((SECONDS - peer_start)) seconds"
           .venv/bin/python -m scripts.smoke_http http://127.0.0.1:8001 --peer http://127.0.0.1:8002 --session-secret ci-smoke-only
           docker compose exec -T glossary-rag python -m scripts.smoke_redis
+      - name: Check hybrid retrieval quality without an LLM
+        run: |
+          docker compose run -T --rm --no-deps \
+            -v "$PWD/experiments:/app/experiments:ro" \
+            glossary-rag python -m experiments.answer_quality.retrieval \
+            --label ci --output /tmp/answer-quality.json --check
       - name: Check BGE outage and recovery
         run: |
           check_readiness() {

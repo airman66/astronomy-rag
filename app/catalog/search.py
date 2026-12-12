@@ -36,6 +36,41 @@ def _fuse(lexical: list[dict[str, Any]], semantic: list[dict[str, Any]], limit: 
     ]
 
 
+def _enrich_passages(rows: list[dict[str, Any]], semantic: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    by_section: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for index, item in enumerate(semantic, start=1):
+        chunk_id = item.get("chunk_id")
+        evidence_text = item.get("evidence_text")
+        if not chunk_id or not evidence_text:
+            continue
+        record_id = item.get("record_id")
+        section_id = item.get("section_id")
+        if not record_id or not section_id:
+            continue
+        key = (str(record_id), str(section_id))
+        selected = by_section.setdefault(key, [])
+        if any(
+            passage["chunk_id"] == chunk_id or passage["evidence_text"] == evidence_text
+            for passage in selected
+        ):
+            continue
+        if len(selected) >= 2:
+            continue
+        selected.append(
+            {
+                "chunk_id": chunk_id,
+                "evidence_text": evidence_text,
+                "rank": index,
+                "score": item["score"],
+            }
+        )
+    enriched: list[dict[str, Any]] = []
+    for row in rows:
+        passages = by_section.get((str(row["record_id"]), str(row["section_id"])), [])
+        enriched.append({**row, "passages": passages})
+    return enriched
+
+
 def search_with_mode(
     query: str,
     locale: str,
@@ -44,6 +79,7 @@ def search_with_mode(
     allow_index_load: bool = True,
     record_ids: tuple[str, ...] = (),
     include_glossary: bool = False,
+    passage_candidates: bool = False,
 ) -> tuple[list[dict[str, Any]], SearchMode]:
     """Fuse catalogue hits or return lexical evidence when semantic retrieval is unavailable."""
     global _last_semantic_error
@@ -65,10 +101,12 @@ def search_with_mode(
     try:
         if record_ids:
             index, embedding = vector.encode_query(query, corpus, allow_index_load=allow_index_load)
-            within_articles = [
-                _scoped_rank(local, vector.rank(index, embedding, locale, 8, -1.0, record_id=record_id))
-                for record_id, local in zip(record_ids, scope_hits)
-            ]
+            scope_semantic: list[list[dict[str, Any]]] = []
+            within_articles: list[list[dict[str, Any]]] = []
+            for record_id, local in zip(record_ids, scope_hits):
+                ranked = vector.rank(index, embedding, locale, 8, -1.0, record_id=record_id)
+                scope_semantic.append(ranked)
+                within_articles.append(_scoped_rank(local, ranked))
             if include_glossary:
                 semantic = vector.rank(index, embedding, locale, SEMANTIC_POOL, -1.0)
                 glossary = [
@@ -76,6 +114,13 @@ def search_with_mode(
                 ]
             else:
                 glossary = []
+                semantic = []
+            if passage_candidates:
+                within_articles = [
+                    _enrich_passages(group, ranked) for group, ranked in zip(within_articles, scope_semantic)
+                ]
+                if glossary:
+                    glossary = _enrich_passages(glossary, semantic)
             results = [item for group in within_articles for item in group] + glossary
         elif corpus:
             semantic = vector.search(
@@ -86,6 +131,8 @@ def search_with_mode(
                 allow_index_load=allow_index_load,
             )
             results = _fuse(lexical, semantic, limit)
+            if passage_candidates:
+                results = _enrich_passages(results, semantic)
         else:
             raise bge.SemanticUnavailable("No catalogue is available")
     except (OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
