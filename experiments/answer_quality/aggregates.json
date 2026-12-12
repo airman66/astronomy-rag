@@ -185,6 +185,13 @@
       "sections": 3842
     }
   },
+  "definition_compaction": {
+    "cases": 16,
+    "eligible": 16,
+    "kept": 14,
+    "median_compact_chars_on_kept": 1092.0,
+    "median_full_chars_on_kept": 8181.5
+  },
   "g2_positive_control": [
     {
       "case": "q057",
@@ -979,6 +986,22 @@
       }
     }
   },
+  "open_page_local_fts": [
+    {
+      "groups": 1,
+      "id": "q077",
+      "local_fts_found": 2,
+      "original": 0,
+      "ranked_page": 1
+    },
+    {
+      "groups": 1,
+      "id": "q078",
+      "local_fts_found": 1,
+      "original": 1,
+      "ranked_page": 1
+    }
+  ],
   "open_retrieval_cases": {
     "oae-07-ru/oae": [
       false,
@@ -1060,6 +1083,20 @@
       false,
       false
     ]
+  },
+  "provider_cli_verification": {
+    "answered": 12,
+    "attempts": 12,
+    "cases": 12,
+    "cost_usd": {
+      "complete": true,
+      "reported": 0.00407301,
+      "rows_priced": 12,
+      "unknown_rows": 0
+    },
+    "failed": 0,
+    "llm_p95_ms": 4707.246,
+    "resumed_rows": 12
   },
   "retrieval_ablation": {
     "R0": [
