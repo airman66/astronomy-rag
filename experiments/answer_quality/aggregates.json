@@ -135,6 +135,88 @@
       "p95_ms": 2172.31
     }
   ],
+  "chunk_integrity": {
+    "250-0.1": {
+      "artifact_bytes": 42305533,
+      "atomic_expected": 2680,
+      "chunks": 6095,
+      "issues": {},
+      "measured_build_seconds": 2257,
+      "sections": 3842
+    },
+    "400-0.0": {
+      "artifact_bytes": 36556462,
+      "atomic_expected": 2680,
+      "chunks": 4954,
+      "issues": {},
+      "measured_build_seconds": 391,
+      "sections": 3842
+    },
+    "600-0.1": {
+      "artifact_bytes": 33439261,
+      "atomic_expected": 2680,
+      "chunks": 4321,
+      "issues": {},
+      "measured_build_seconds": 2578,
+      "sections": 3842
+    },
+    "structural-400-0.0": {
+      "artifact_bytes": 36535971,
+      "atomic_expected": 2680,
+      "chunks": 4950,
+      "issues": {},
+      "measured_build_seconds": 376,
+      "sections": 3842
+    },
+    "structural-400-0.1": {
+      "artifact_bytes": 36597315,
+      "atomic_expected": 2680,
+      "chunks": 4956,
+      "issues": {},
+      "measured_build_seconds": 411,
+      "sections": 3842
+    },
+    "v3": {
+      "artifact_bytes": 36663076,
+      "atomic_expected": 2680,
+      "chunks": 4964,
+      "issues": {},
+      "measured_build_seconds": null,
+      "sections": 3842
+    }
+  },
+  "g2_positive_control": [
+    {
+      "case": "q057",
+      "coverage": "complete",
+      "first_model_call": false,
+      "omission": "injected",
+      "outcome": "applied",
+      "retry_live_calls": 1,
+      "retry_ms": 1507.556,
+      "source_count": 2
+    },
+    {
+      "case": "q060",
+      "coverage": "complete",
+      "first_model_call": false,
+      "omission": "injected",
+      "outcome": "applied",
+      "retry_live_calls": 1,
+      "retry_ms": 1147.345,
+      "source_count": 2
+    },
+    {
+      "case": "q070",
+      "coverage": "complete",
+      "first_model_call": false,
+      "omission": "injected",
+      "outcome": "applied",
+      "retry_live_calls": 1,
+      "retry_ms": 1760.844,
+      "source_count": 2
+    }
+  ],
   "holdout": {
     "application": {
       "baseline": "0860def5df679f2764028f623a9ec6639c21e6c0",
