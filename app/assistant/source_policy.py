@@ -218,6 +218,42 @@ def requested_term(question: str) -> str | None:
     return terms[0] if len(terms) == 1 and len(quotes) <= 2 else None
 
 
+def question_parts(question: str) -> tuple[str, ...]:
+    """Split explicit questions only. Quoted titles may themselves contain '?'."""
+    masked = QUOTES.sub(lambda m: "x" * len(m[0]), question)
+    ends = list(re.finditer(r"\?[?!]*(?=\s|$)", masked))
+    if not 2 <= len(ends) <= 4:
+        return ()
+    start = 0
+    parts: list[str] = []
+    for end in ends:
+        # Drop a separate introductory sentence naming the sources.
+        if start == 0:
+            boundaries = list(re.finditer(r"[.!]\s+(?=[A-ZА-ЯЁ])", masked[: end.start()]))
+            if boundaries:
+                start = boundaries[-1].end()
+        part = question[start : end.end()].strip()
+        if not any(c.isalpha() for c in part):
+            return ()
+        parts.append(part)
+        start = end.end()
+    return tuple(parts)
+
+
+def ordered_pair(question: str, scope: ArticleScope) -> bool:
+    """Match explicit first/second assignments, never infer them from two titles alone."""
+    if scope.unresolved or len(scope.record_ids) != 2 or len(question_parts(question)) != 2:
+        return False
+    prefix = _plain(question).split("?", 1)[0].casefold()
+    markers = re.findall(r"\b(?:first|second|перв\w*|втор\w*)\b", prefix)
+    return (
+        len(markers) == 2
+        and markers[0].startswith(("first", "перв"))
+        and markers[1].startswith(("second", "втор"))
+        and bool(re.search(r"\b(?:first|second|перв\w*|втор\w*)\s+(?:question|вопрос\w*)\b", prefix))
+    )
+
+
 def passage_query(question: str, targets: list[str], catalogue: Catalogue) -> str:
     """Remove catalogue identifiers and quoted source names from the passage search."""
     query = ARTICLE_ID.sub(" ", question)

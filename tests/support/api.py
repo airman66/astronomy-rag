@@ -92,5 +92,14 @@ class AssistantApiCase(ApiCase):
     def setUp(self) -> None:
         super().setUp()
         self.enterContext(patch.object(vector, "search", return_value=[]))
-        self.enterContext(patch.object(vector, "encode_query", return_value=(Mock(), Mock())))
+        self.enterContext(
+            patch.object(
+                vector,
+                "encode_query",
+                side_effect=lambda *args, **kw: (
+                    Mock(),
+                    [[0.0] for _ in range(1 + len(kw.get("parts", ())))],
+                ),
+            )
+        )
         self.enterContext(patch.object(vector, "rank", return_value=[]))

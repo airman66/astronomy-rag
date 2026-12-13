@@ -4,6 +4,7 @@ import logging
 import sqlite3
 import time
 from collections.abc import Callable
+from itertools import zip_longest
 from typing import Any, Literal
 
 from app.catalog import bge, storage, vector
@@ -80,6 +81,8 @@ def search_with_mode(
     record_ids: tuple[str, ...] = (),
     include_glossary: bool = False,
     passage_candidates: bool = False,
+    parts: tuple[str, ...] = (),
+    assigned: bool = False,
 ) -> tuple[list[dict[str, Any]], SearchMode]:
     """Fuse catalogue hits or return lexical evidence when semantic retrieval is unavailable."""
     global _last_semantic_error
@@ -91,8 +94,11 @@ def search_with_mode(
             hits, corpus = storage.lexical_search_snapshot(query, locale, limit)
             lexical: list[dict[str, Any]] = [dict(hit) for hit in hits]
         scope_hits: list[list[dict[str, Any]]] = []
-        for record_id in record_ids:
-            local, local_corpus = storage.lexical_search_snapshot(query, locale, 8, record_id=record_id)
+        assigned = assigned and len(parts) == len(record_ids) == 2
+        for position, record_id in enumerate(record_ids):
+            local, local_corpus = storage.lexical_search_snapshot(
+                parts[position] if assigned else query, locale, 8, record_id=record_id
+            )
             if local_corpus != corpus:
                 raise bge.SemanticUnavailable("Catalogue changed during search")
             scope_hits.append([dict(hit) for hit in local])
@@ -100,13 +106,31 @@ def search_with_mode(
         raise bge.SemanticUnavailable("Catalogue is unavailable") from exc
     try:
         if record_ids:
-            index, embedding = vector.encode_query(query, corpus, allow_index_load=allow_index_load)
+            index, embeddings = vector.encode_query(
+                query, corpus, allow_index_load=allow_index_load, parts=parts
+            )
+            embedding = embeddings[:1]
             scope_semantic: list[list[dict[str, Any]]] = []
             within_articles: list[list[dict[str, Any]]] = []
-            for record_id, local in zip(record_ids, scope_hits):
+            for position, (record_id, local) in enumerate(zip(record_ids, scope_hits), 1):
                 ranked = vector.rank(index, embedding, locale, 8, -1.0, record_id=record_id)
+                if parts:
+                    individual = [
+                        vector.rank(index, embeddings[i : i + 1], locale, 8, -1.0, record_id=record_id)
+                        for i in ([position] if assigned else range(1, len(parts) + 1))
+                    ]
+                    if assigned and local:
+                        # Prefer an exact passage from the best lexical page.
+                        match = next(
+                            (hit for hit in individual[0] if hit["section_id"] == local[0]["section_id"]),
+                            None,
+                        )
+                        if match:
+                            individual[0].insert(1, match)
+                    ranked = _interleave_parts(ranked, individual)
                 scope_semantic.append(ranked)
-                if passage_candidates and len(record_ids) > 1:
+                pages = any(hit["section_id"].startswith("page-") for hit in ranked)
+                if passage_candidates and (len(record_ids) > 1 or parts or pages):
                     within_articles.append(_scoped_passages(local, ranked))
                 else:
                     within_articles.append(_scoped_rank(local, ranked))
@@ -151,6 +175,20 @@ def search_with_mode(
         return lexical, "lexical"
     count("astronomy_search_hybrid_total")
     return results, "hybrid"
+
+
+def _interleave_parts(
+    combined: list[dict[str, Any]], individual: list[list[dict[str, Any]]]
+) -> list[dict[str, Any]]:
+    """Keep distinct passages from each question and the shared context, within one article."""
+    selected: dict[str, dict[str, Any]] = {}
+    for row in zip_longest(*individual, combined):
+        for hit in row:
+            if hit is not None:
+                selected.setdefault(hit["chunk_id"], hit)
+                if len(selected) == 8:
+                    return list(selected.values())
+    return list(selected.values())
 
 
 def _scoped_rank(lexical: list[dict[str, Any]], semantic: list[dict[str, Any]]) -> list[dict[str, Any]]:

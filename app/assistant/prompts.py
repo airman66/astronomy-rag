@@ -123,16 +123,34 @@ Coverage and unsupported completeness.
 PREVIOUS_ANSWER_PROMPT = f"{BASELINE_ANSWER_PROMPT}\n{ANSWER_PROMPT_RULES}"
 
 ANSWER_PROMPT = BASELINE_ANSWER_PROMPT
+FACT_PROMPT_VERSION = "2026-12-13.1"
+FACT_PROMPT = (
+    BASELINE_ANSWER_PROMPT
+    + """
+For this multipart request use question_parts (numbered from 1) as a checklist.
+The original question determines the source restrictions and all other requirements.
+For article or explain replace the block format above with:
+{"part":1,"text":"answer to this part","evidence_ids":["e1"],"quote":"exact supporting phrase"}.
+Write one distinct block per supported question, in order. Cite the passage that answers
+that question, including BOTH pages when a sentence continues across a page break.
+Copy a short, contiguous, verbatim quote (at least 12 characters) from one of that
+block's cited passages in its original language, without ellipses or corrections.
+The text itself must give the answer. Omit unsupported parts and mark partial if any
+part is missing, insufficient if none is supported. Never guess a missing detail.
+"""
+)
 
 #: Versions whose exact text is still reproducible from this module. A replay can
 #: select a version, receive the frozen text and the JSON schema it expects.
 PROMPT_TEXTS = {
     BASELINE_PROMPT_VERSION: BASELINE_ANSWER_PROMPT,
     SCOPED_PROMPT_VERSION: PREVIOUS_ANSWER_PROMPT,
+    FACT_PROMPT_VERSION: FACT_PROMPT,
 }
 PROMPT_PAYLOAD_SCHEMAS = {
     BASELINE_PROMPT_VERSION: "replay",
     SCOPED_PROMPT_VERSION: "scoped",
+    FACT_PROMPT_VERSION: "facts",
 }
 
 OUT_OF_SCOPE = {

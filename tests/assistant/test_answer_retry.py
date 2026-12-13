@@ -107,7 +107,15 @@ class PromptCompatibilityTests(unittest.TestCase):
         self.assertIn("empty evidence_ids", ANSWER_PROMPT)
         self.assertNotIn("Every block names", ANSWER_PROMPT)
         self.assertEqual(ANSWER_PROMPT, BASELINE_ANSWER_PROMPT)
-        self.assertIs(service.answer_payload, service.legacy_answer_payload)
+        scope = ArticleScope(("article:alpha",))
+        self.assertEqual(
+            service.answer_payload("Why?", "auto", "en", {}, None, article_scope=scope),
+            service.legacy_answer_payload("Why?", "auto", "en", {}, None, article_scope=scope),
+        )
+        self.assertEqual(
+            service.prompt_fingerprint("2026-12-13.1"),
+            "841a159250171c3e95bafd64e7c249c2d17edfd8ddade40687ca0ea78ed349c2",
+        )
 
     def test_fingerprint_is_available_offline(self) -> None:
         self.assertEqual(

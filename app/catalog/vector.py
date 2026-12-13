@@ -324,10 +324,11 @@ def encode_query(
     timeout: float | None = None,
     allow_index_load: bool = True,
     encoder: bge.Client | None = None,
+    parts: tuple[str, ...] = (),
 ) -> tuple[VectorIndex, NDArray[np.float32]]:
     """Return a query embedding and the same verified index generation."""
     loaded = compatible_index(corpus, allow_index_load=allow_index_load)
-    query_vector = bge.encode_with(encoder or active_encoder(), [query], timeout=timeout)
+    query_vector = bge.encode_with(encoder or active_encoder(), [query, *parts], timeout=timeout)
     if allow_index_load:
         valid = loaded.generation == bound_generation()
     else:

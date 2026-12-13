@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, Mapping
 from unittest.mock import AsyncMock, patch
 
-from app.assistant.prompts import ANSWER_PROMPT
+from app.assistant.prompts import ANSWER_PROMPT, FACT_PROMPT
 from app.assistant.retrieval import Evidence
 from app.llm.client import Completion
 from app.llm.errors import LLMNotConfigured, LLMUnavailable
@@ -179,6 +179,23 @@ class LauncherTests(unittest.TestCase):
             launcher.check_frozen(drifted, shared, inputs_sha256=None)
         with self.assertRaisesRegex(launcher.FrozenInputError, "--inputs-sha256"):
             launcher.check_frozen(self.frozen, shared, inputs_sha256="other")
+
+    def test_manifest_binds_each_prompt_but_preserves_the_single_prompt_digest(self):
+        baseline = self.frozen[0]
+        self.assertEqual(
+            launcher.manifest_sha256([baseline]),
+            launcher.digest(
+                {
+                    "system_sha256": launcher.digest(ANSWER_PROMPT),
+                    "requests": {baseline.id: baseline.prepared_sha256},
+                }
+            ),
+        )
+        payload = {**baseline.payload, "question_parts": ["Why?", "Where?"]}
+        multipart = launcher.freeze(self.cases[0], payload, {}, None)
+        legacy = launcher.freeze(self.cases[0], payload, {}, None, system=ANSWER_PROMPT)
+        self.assertEqual(multipart.system_sha256, launcher.digest(FACT_PROMPT))
+        self.assertNotEqual(launcher.manifest_sha256([multipart]), launcher.manifest_sha256([legacy]))
 
     def test_one_frozen_call_reaches_the_client(self) -> None:
         # Case mode is auto; the stub replies term over e1, which is a term

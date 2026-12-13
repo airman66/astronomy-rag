@@ -17,7 +17,7 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
 from app.assistant.prompts import (
-    ANSWER_PROMPT,
+    FACT_PROMPT_VERSION,
     MISSING_EVIDENCE,
     MISSING_GENERAL_ANSWER,
     OUT_OF_SCOPE,
@@ -34,7 +34,9 @@ from app.assistant.source_policy import (
     explicit_articles,
     forbids_glossary,
     glossary_only,
+    ordered_pair,
     proposed_article,
+    question_parts,
     requires_article,
 )
 from app.catalog import storage
@@ -101,6 +103,8 @@ class ModelBlock(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2400)]
     evidence_ids: list[EvidenceId] = Field(max_length=EVIDENCE_LIMIT)
+    part: int | None = None
+    quote: Annotated[str, StringConstraints(max_length=2400)] | None = None
 
 
 class ReplyDecision(BaseModel):
@@ -250,11 +254,12 @@ def _select_blocks(
 _MISSING_REPORT = re.compile(
     r"\b(?:article|passages?|sources?|materials?|text|glossary|example|excerpt|review)"
     r"\b[^.!?\n]{0,80}?\b(?:(?:does|do|did) not (?:specify|provide|state|mention|report|give|list)"
-    r"|(?:has|have) not (?:specified|stated|provided|reported)|contains? no (?:information|data|details))\b"
+    r"|(?:has|have) not (?:specified|stated|provided|reported)|contains? no (?:information|data|details)"
+    r"|(?:is|are|was|were) not named)\b"
     r"|\b(?:is|are|was|were) not (?:specified|provided|stated|mentioned|reported|given|listed) "
     r"in (?:the |these )?(?:supplied |provided |available )?(?:article|passages?|sources?|materials?|text|glossary|excerpt|review)\b"
-    r"|\bв (?:данн\w+ |доступн\w+ |предоставленн\w+ |приведённ\w+ )?"
-    r"(?:статье|источник(?:е|ах)|материал(?:е|ах)|тексте|обзоре|справочнике|фрагмент(?:е|ах))\b[^.!?\n]{0,80}?"
+    r"|\bв (?:данн\w+ |доступн\w+ |предоставленн\w+ |приведённ\w+ |численном )?"
+    r"(?:статье|примере|источник(?:е|ах)|материал(?:е|ах)|тексте|обзоре|справочнике|фрагмент(?:е|ах))\b[^.!?\n]{0,80}?"
     r"\b(?:не (?:указан\w*|сказано|привед[её]н\w*|сообща\w+|упомянут\w*|назван\w*)|нет (?:данных|сведений|информации))\b",
     re.IGNORECASE,
 )
@@ -265,6 +270,33 @@ _ONLY_GAP = re.compile(
     r"(?!.*\b(?:but|however|although|yet|но|однако|зато|хотя|а)\b)[^.!?;\n]*[.!?]?",
     re.IGNORECASE,
 )
+
+
+def _verified_parts(
+    question: str, blocks: Sequence[ModelBlock], evidence: dict[str, Evidence], scope: ArticleScope | None
+) -> bool:
+    """A complete multipart answer needs a local citation witness per question."""
+    parts = question_parts(question)
+    if not parts or len(blocks) != len(parts):
+        return False
+    seen: set[str] = set()
+    assigned = scope.record_ids if scope and ordered_pair(question, scope) else ()
+    for number, block in enumerate(blocks, 1):
+        text = " ".join(block.text.casefold().split())
+        quote = " ".join((block.quote or "").split())
+        if block.part != number or text in seen or len(quote) < 12:
+            return False
+        if assigned and any(
+            key not in evidence or evidence[key].record["id"] != assigned[number - 1]
+            for key in block.evidence_ids
+        ):
+            return False
+        if not any(
+            key in evidence and quote in " ".join(evidence[key].text.split()) for key in block.evidence_ids
+        ):
+            return False
+        seen.add(text)
+    return True
 
 
 def render(
@@ -343,6 +375,10 @@ def render(
         scope=article_scope,
     )
     if mode in {"article", "explain"} and coverage == "complete" and passages:
+        if prompt_version == FACT_PROMPT_VERSION and not _verified_parts(
+            question, blocks, evidence, article_scope
+        ):
+            coverage = "partial"
         # A permitted glossary response may correctly explain that an article
         # was unavailable. That notice does not make the fallback incomplete.
         fallback_used = fallback == "allow_glossary" and all(
@@ -494,13 +530,40 @@ def payload_for(
     """Rebuild the user JSON that a recorded prompt version was sent with."""
     if version not in PROMPT_TEXTS:
         raise ValueError(f"unknown prompt version: {version}")
+    if version == FACT_PROMPT_VERSION:
+        payload = legacy_answer_payload(question, mode, locale, evidence, hint, article_scope=article_scope)
+        payload["question_parts"] = list(question_parts(question))
+        return payload
     if PROMPT_PAYLOAD_SCHEMAS.get(version) == "replay":
         return legacy_answer_payload(question, mode, locale, evidence, hint, article_scope=article_scope)
     return scoped_answer_payload(question, mode, locale, evidence, hint, article_scope=article_scope)
 
 
-# The default prompt and its payload must always move together.
-answer_payload = legacy_answer_payload
+def answer_payload(
+    question: str,
+    mode: RequestMode,
+    locale: str,
+    evidence: dict[str, Evidence],
+    hint: str | None,
+    *,
+    article_scope: ArticleScope | None = None,
+) -> dict[str, object]:
+    """Keep single questions and unscoped requests on the frozen baseline."""
+    version = PROMPT_VERSION
+    if (
+        mode in {"auto", "article", "explain"}
+        and article_scope
+        and article_scope.record_ids
+        and not allows_glossary(question)
+        and question_parts(question)
+    ):
+        version = FACT_PROMPT_VERSION
+    return payload_for(version, question, mode, locale, evidence, hint, article_scope=article_scope)
+
+
+def prompt_version_for(payload: dict[str, object]) -> str:
+    """Select the system text from server-owned payload fields."""
+    return FACT_PROMPT_VERSION if "question_parts" in payload else PROMPT_VERSION
 
 
 def _resolve_with_one_snapshot(
@@ -564,7 +627,7 @@ async def prepare_answer(
     payload = answer_payload(question, mode, locale, evidence, hint, article_scope=scope)
     if trace is not None:
         trace["retrieval_ms"] = round((time.perf_counter() - started) * 1000, 3)
-        trace["prompt_version"] = PROMPT_VERSION
+        trace["prompt_version"] = prompt_version_for(payload)
         trace["evidence"] = [
             {"id": key, **item.reference(), "url": item.url, "text": item.text}
             for key, item in evidence.items()
@@ -671,6 +734,7 @@ def _render_for_validation(
     model: str,
     question: str,
     scope: ArticleScope | None,
+    prompt_version: str = PROMPT_VERSION,
 ) -> dict[str, Any] | None:
     """Validate a whole reply exactly as it would be served, or reject it."""
     try:
@@ -687,6 +751,7 @@ def _render_for_validation(
             model,
             question=question,
             article_scope=scope,
+            prompt_version=prompt_version,
         )
     except (KeyError, TypeError, ValueError):
         return None
@@ -754,9 +819,11 @@ async def answer(
     )
     # prepare_answer closed its snapshot before this point: no SQLite connection is
     # held across either LLM call, and the retry never re-enters retrieval.
+    version = prompt_version_for(payload)
+    system = prompt_for(version)
     started = time.perf_counter()
     try:
-        completion = await client.complete(ANSWER_PROMPT, payload)
+        completion = await client.complete(system, payload)
     except LLMUnavailable as exc:
         if trace is not None:
             trace["usage"] = exc.usage
@@ -780,6 +847,7 @@ async def answer(
         completion.model,
         question=question,
         article_scope=scope,
+        prompt_version=version,
         provider=completion.provider,
         api_type=completion.api_type,
     )
@@ -821,9 +889,7 @@ async def answer(
         # is our own TimeoutError, not the caller's cancellation.
         retry_client = cast(_DeadlineCompletionClient, client)
         async with asyncio.timeout_at(retry_deadline):
-            retry_completion = await retry_client.complete(
-                ANSWER_PROMPT, retry_payload, deadline=retry_deadline
-            )
+            retry_completion = await retry_client.complete(system, retry_payload, deadline=retry_deadline)
     except (LLMUnavailable, TimeoutError) as exc:
         # Usage the provider reported for a failed retry is still accounted for, separately.
         _record_retry_usage(trace, exc)
@@ -833,7 +899,7 @@ async def answer(
         return _public(first_render)
     _record_retry_usage(trace, retry_completion)
     candidate = _render_for_validation(
-        retry_completion.data, mode, locale, evidence, retry_completion.model, question, scope
+        retry_completion.data, mode, locale, evidence, retry_completion.model, question, scope, version
     )
     if candidate is None:
         # An invalid citation makes the whole candidate unusable, not just its block.

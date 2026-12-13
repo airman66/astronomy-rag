@@ -132,3 +132,27 @@ class PassageCandidatesTest(unittest.TestCase):
             results, mode = search.search_with_mode("q", "ru", passage_candidates=True)
         self.assertEqual(mode, "lexical")
         self.assertEqual(results, lexical)
+
+    def test_assigned_articles_use_their_own_lexical_and_dense_questions_in_one_batch(self):
+        def rank(index, embedding, locale, limit, threshold, *, record_id):
+            return [_hit(record_id, "page-1", 0.8, record_id + str(embedding[0]), "evidence")]
+
+        with (
+            patch.object(search.storage, "corpus_version", return_value="sha"),
+            patch.object(search.storage, "lexical_search_snapshot", return_value=([], "sha")) as lexical,
+            patch.object(search.vector, "encode_query", return_value=("idx", [0, 1, 2])) as encode,
+            patch.object(search.vector, "rank", side_effect=rank),
+        ):
+            results, mode = search.search_with_mode(
+                "both",
+                "en",
+                record_ids=("a", "b"),
+                parts=("one", "two"),
+                assigned=True,
+                passage_candidates=True,
+            )
+        self.assertEqual(mode, "hybrid")
+        self.assertEqual([c.args[0] for c in lexical.call_args_list], ["one", "two"])
+        encode.assert_called_once()
+        self.assertEqual(encode.call_args.kwargs["parts"], ("one", "two"))
+        self.assertEqual([r["chunk_id"] for r in results], ["a1", "a0", "b2", "b0"])

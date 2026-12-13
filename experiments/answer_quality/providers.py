@@ -31,7 +31,7 @@ from typing import Any, Literal, cast
 
 from app.assistant.client import AssistantUnavailable, Completion
 from app.assistant.prompts import ANSWER_PROMPT, PROMPT_VERSION
-from app.assistant.service import ModelReply, prepare_answer, render
+from app.assistant.service import ModelReply, prepare_answer, prompt_for, prompt_version_for, render
 from app.evaluation import digest, index_manifest_sha256, percentile, suite_sha256
 from app.evaluation.checkpoint import run_batches
 from app.infra.config import assistant_deadline, data_directory, load_env
@@ -177,10 +177,12 @@ def freeze(
     evidence: Mapping[str, Any],
     scope: Any,
     *,
-    system: str = ANSWER_PROMPT,
+    system: str | None = None,
 ) -> Frozen:
     """Bind one prepared case to the bytes that every profile receives."""
     canonical = _canonical(payload)
+    if system is None:
+        system = prompt_for(prompt_version_for(canonical))
     encoded = json.dumps(canonical, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
     return Frozen(
         id=case.id,
@@ -196,8 +198,16 @@ def freeze(
 
 def manifest_sha256(frozen: Sequence[Frozen], *, system: str = ANSWER_PROMPT) -> str:
     """System prompt plus every prepared request, as one frozen identity."""
+    if all(item.system_sha256 == digest(system) for item in frozen):
+        return digest(
+            {"system_sha256": digest(system), "requests": {item.id: item.prepared_sha256 for item in frozen}}
+        )
     return digest(
-        {"system_sha256": digest(system), "requests": {item.id: item.prepared_sha256 for item in frozen}}
+        {
+            "schema_version": 2,
+            "system_sha256": digest(system),
+            "requests": {item.id: [item.prepared_sha256, item.system_sha256] for item in frozen},
+        }
     )
 
 
@@ -409,9 +419,11 @@ async def _run_one_async(
 
 async def _answer(client: CompletionClient, case: Case, frozen: Frozen) -> tuple[dict[str, Any], Completion]:
     """Send the frozen request once and render it on the frozen evidence."""
-    if digest(ANSWER_PROMPT) != frozen.system_sha256:
+    version = prompt_version_for(frozen.payload)
+    system = prompt_for(version)
+    if digest(system) != frozen.system_sha256:
         raise FrozenInputError(f"Case {frozen.id} changed the system prompt")
-    completion = await client.complete(ANSWER_PROMPT, dict(frozen.payload))
+    completion = await client.complete(system, dict(frozen.payload))
     try:
         reply = ModelReply.model_validate(completion.data)
     except ValueError as exc:
@@ -425,6 +437,7 @@ async def _answer(client: CompletionClient, case: Case, frozen: Frozen) -> tuple
         completion.model,
         question=case.question,
         article_scope=frozen.scope,
+        prompt_version=version,
         provider=completion.provider,
         api_type=completion.api_type,
     )
@@ -557,7 +570,8 @@ def provenance(
     suite_digest: str,
 ) -> dict[str, Any]:
     """Inputs compared byte-for-byte before a checkpoint is reused."""
-    return {
+    versions = {item.id: prompt_version_for(item.payload) for item in frozen}
+    metadata = {
         "schema_version": SCHEMA_VERSION,
         "phase": PHASE,
         "prompt_version": PROMPT_VERSION,
@@ -570,6 +584,15 @@ def provenance(
         "max_tokens": profile.max_tokens,
         "deadline_s": assistant_deadline(),
     }
+    if any(v != PROMPT_VERSION for v in versions.values()):
+        metadata.update(
+            schema_version=2,
+            prompt_version="per_case",
+            system_sha256=None,
+            case_prompts=versions,
+            case_system_sha256={item.id: item.system_sha256 for item in frozen},
+        )
+    return metadata
 
 
 def load_suite(path: Path) -> tuple[list[dict[str, Any]], str]:

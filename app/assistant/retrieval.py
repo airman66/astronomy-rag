@@ -17,7 +17,9 @@ from app.assistant.source_policy import (
     explicit_articles,
     forbids_glossary,
     glossary_only,
+    ordered_pair,
     passage_query,
+    question_parts,
     requested_term,
 )
 from app.catalog import bge, storage
@@ -139,7 +141,7 @@ ARTICLE_EVIDENCE_LIMIT = 10
 COMPARISON_CONTEXT_LIMIT = 16000
 COMPARISON_EVIDENCE_LIMIT = 12
 COMPARISON_FRAGMENT_LIMIT = 3200
-PACKING_VERSION = "2026-12-13.2"
+PACKING_VERSION = "2026-12-13.3"
 # Offline ablation switch for Sol: edit one constant, rerun, no environment reads.
 EXTRA_PASSAGES_ENABLED = True
 ARTICLE_PASSAGES_REQUEST = re.compile(
@@ -297,14 +299,17 @@ def _evidence_for(
     if scope:
         fallback = allows_glossary(question)
         focus = requested_term(question) if not targets and fallback and scope.unresolved else None
+        query = focus or passage_query(question, targets, catalogue)
         hits, search_mode = search_with_mode(
-            focus or passage_query(question, targets, catalogue),
+            query,
             locale,
             limit=80,
             allow_index_load=allow_index_load,
             record_ids=tuple(targets)[:EVIDENCE_LIMIT],
             include_glossary=fallback,
             passage_candidates=True,
+            parts=question_parts(query) if targets else (),
+            assigned=ordered_pair(question, scope),
         )
         if not targets:
             # A falsey scope still carries its exclusions: keep terms only when
@@ -523,6 +528,7 @@ def _evidence_for(
         dense = _dense_pair(passage_pool, packable, records, locale, by_chunk, chosen_texts)
         if dense:
             packable = _promote_dense(dense, packable)
+    packable = _page_context(packable, locale)
     packed = _pack_context(packable)
     if prefer_article and article and not any(item.kind == "term" for item in packed.values()):
         glossary = next((item for item in ordered if item.kind == "term"), None)
@@ -691,7 +697,8 @@ def _pack_scoped(
         ):
             passages.insert(0, page[1])
         if passages:
-            groups.append(sorted(passages, key=lambda item: item.kind != "article"))
+            ranked = sorted(passages, key=lambda item: item.kind != "article")
+            groups.append(_page_context(ranked, locale))
     glossary = [item for record_id, item in primary.items() if record_id.startswith("term:")]
     for (record_id, _, _), item in extras.items():
         if record_id.startswith("term:"):
@@ -705,6 +712,59 @@ def _pack_scoped(
 
 def _cost(item: Evidence) -> int:
     return len(item.title) + len(item.heading) + len(item.text)
+
+
+def _page_context(ranked: list[Evidence], locale: str) -> list[Evidence]:
+    """Keep both ends of a broken sentence, with distinct source identities."""
+    result = list(ranked)
+    for anchor in ranked[:3]:
+        page = re.fullmatch(r"page-([1-9]\d*)", anchor.section["id"])
+        if not page or anchor.kind != "article" or not anchor.chunk_id:
+            continue
+        record = anchor.record
+        localized = record["locales"][locale]
+        blocks = localized["blocks"]
+        number = int(page[1])
+        for left in (number - 1, number):
+            before, after = f"page-{left}", f"page-{left + 1}"
+            end = (blocks.get(before, {}).get("body") or "").strip()
+            start = (blocks.get(after, {}).get("body") or "").strip()
+            # Ignore a standalone PDF footer only when detecting the break.
+            tail = re.sub(rf"\n+\s*{left}$", "", end).rstrip()
+            if not (tail and start and start[0].islower() and (tail[-1].isalpha() or tail[-1] in ",-")):
+                continue
+            forward = left == number
+            text = " ".join(anchor.text.split())
+            if forward and not any(" ".join(body.split()).endswith(text) for body in (end, tail)):
+                continue
+            if not forward and not " ".join(start.split()).startswith(text):
+                continue
+            sid = after if forward else before
+            section = next((s for s in record["sections"] if s["id"] == sid), None)
+            if not section or section["type"] != "article_body":
+                continue
+            # Use a complete canonical paragraph when the exact neighbour
+            # is outside top K. Never invent a chunk ID for this excerpt.
+            fragment = (start.split("\n\n", 1)[0] if forward else tail.rsplit("\n\n", 1)[-1]).strip()
+            if not fragment or len(fragment) > FRAGMENT_LIMIT:
+                continue
+            same = [
+                item for item in result if item.record["id"] == record["id"] and item.section["id"] == sid
+            ]
+            neighbour = next(
+                (item for item in same if " ".join(fragment.split()) in " ".join(item.text.split())), None
+            )
+            if neighbour is not None:
+                result.remove(neighbour)
+            elif any(not item.chunk_id for item in same):
+                continue
+            else:
+                neighbour = _section_evidence(record, localized, section, {"evidence_text": fragment})
+                if neighbour is None:
+                    continue
+            result.insert(result.index(anchor) + int(forward), neighbour)
+            return result
+    return result
 
 
 def _pack_scoped_context(
@@ -732,6 +792,11 @@ def _pack_scoped_context(
     comparison = sum(any(item.chunk_id and item.kind == "article" for item in group) for group in groups) >= 2
     context_limit = COMPARISON_CONTEXT_LIMIT if comparison else CONTEXT_LIMIT
     evidence_limit = COMPARISON_EVIDENCE_LIMIT if comparison else EVIDENCE_LIMIT
+    if len(groups) == 1 and any(
+        item.kind == "article" and item.chunk_id and item.section["id"].startswith("page-")
+        for item in groups[0]
+    ):
+        context_limit, evidence_limit = ARTICLE_CONTEXT_LIMIT, ARTICLE_EVIDENCE_LIMIT
     budgets = [min(_cost(item) for item in group) for group in groups if group]
     firsts = [group[0] for group in groups if group]
     if sum(budgets) > context_limit or sum(_cost(item) for item in firsts) <= context_limit:
