@@ -13,7 +13,7 @@ current working tree. Three case sets are measured, each once per label:
 
 The report carries snapshot fingerprints taken before and after the pass, the
 legacy ``missing_requirements`` / ``first_rank`` audit per case, the first rank
-at which each pipeline stage satisfies the case (dense, fusion, candidates,
+at which each pipeline stage satisfies the case (FTS excerpts, dense, fusion, packing,
 final), and p50/p95 wall-clock retrieval speed. Nothing is written unless
 ``--output`` names a path, and that path is replaced atomically.
 
@@ -39,7 +39,6 @@ from types import ModuleType
 from typing import Any, cast
 
 from app.assistant import retrieval as retrieval_module
-from app.assistant import service
 from app.assistant.service import prepare_answer
 from app.catalog import bge, search, storage, vector
 from app.catalog.index import ARTIFACT_HASH_FIELDS, MANIFEST_NAME
@@ -81,7 +80,7 @@ GATE = {
 # Stage keys captured through the production call chain, in packing order.
 # ``rank`` keeps every dense call (global and in-article); ``rrf`` keeps every
 # fusion; ``final`` is the packed evidence the model would have seen.
-STAGES = ("rank", "rrf", "payload", "final")
+STAGES = ("fts", "rank", "rrf", "payload", "final")
 TIMED = ("rank", "rrf", "fts", "payload", "final", "bge")
 
 
@@ -427,6 +426,8 @@ def _raw_row(row: Mapping[str, Any], position: int) -> dict[str, Any]:
     ``record_id``, ``section_id`` and ``text`` are the names
     ``app.evaluation.matches_source`` and ``passage_rank`` consume, so the
     stored row can be scored by the same functions as production evidence.
+    FTS candidates only expose the first 400 characters of their section.
+    A missing quote at that stage does not imply a missing section.
     """
     return {
         "position": position,
@@ -494,12 +495,13 @@ class Collector:
             totals[call.key] = round(totals.get(call.key, 0.0) + call.elapsed_ms, 3)
         return totals
 
-    def report(self, final_rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    def report(self, final_rows: Sequence[Mapping[str, Any]], *, elapsed: float = 0.0) -> dict[str, Any]:
         """Timings, per-stage calls in order, and the rewritten query for the case."""
         if self.case is None:
             raise CaptureError("collector has no case")
-        final = Stage("final", self.sequence + 1)
-        self.calls.append(final)
+        # The final stage covers prepare_answer, including scope and image resolution.
+        final = self.begin("final")
+        self.finish(final, elapsed)
         self.rows(final, final_rows)
         return {
             "timings_ms": self.timings(),
@@ -552,6 +554,12 @@ def _install_hooks() -> Callable[[], None]:
                 COLLECTOR.finish(stage, time.perf_counter() - started)
             if keep:
                 COLLECTOR.rows(stage, cast(Sequence[Mapping[str, Any]], result))
+            elif key == "payload":
+                COLLECTOR.rows(stage, evidence_rows(result))
+            elif key == "fts":
+                # ``lexical_search_snapshot`` returns ``(hits, version)``; record
+                # the hits (the first element), one call per original invocation.
+                COLLECTOR.rows(stage, cast(Sequence[Mapping[str, Any]], result[0]))
             return result
 
         return captured
@@ -569,7 +577,6 @@ def _install_hooks() -> Callable[[], None]:
         "_pack_context",
         hook("payload", cast(Callable[..., Any], retrieval_module._pack_context)),
     )
-    patch(service, "evidence_for", hook("final", cast(Callable[..., Any], service.evidence_for)))
 
     def restore() -> None:
         for target, attr, value in reversed(originals):
@@ -628,7 +635,7 @@ async def measure(case: Case) -> dict[str, Any]:
                 f"(offline {offline_mode!r})"
             )
     rows = evidence_rows(evidence)
-    captured = COLLECTOR.report(rows)
+    captured = COLLECTOR.report(rows, elapsed=elapsed)
     retrieved = {f"{item.record['id']}#{item.section['id']}" for item in evidence.values()}
     resolved = list(scope.record_ids) if scope else []
     return {
@@ -793,6 +800,20 @@ def _stage_rates(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     }
 
 
+def _dense_cutoffs(rows: Sequence[Mapping[str, Any]]) -> dict[str, int]:
+    """Score only single searches. Ranks from independent article lists are incomparable."""
+    ranks: list[int | None] = []
+    for row in rows:
+        dense = [call for call in row.get("calls", []) if call["key"] == "rank"]
+        if len(dense) == 1:
+            ranks.append(dense[0]["first_rank"])
+    return {
+        "single_searches": len(ranks),
+        "passed_at_20": sum(rank is not None and rank <= 20 for rank in ranks),
+        "passed_at_40": sum(rank is not None and rank <= 40 for rank in ranks),
+    }
+
+
 def _speeds(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     values = [float(row["retrieval_ms"]) for row in rows]
     return {
@@ -817,6 +838,7 @@ def summarize_suites(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
                 for locale in sorted({str(r["locale"]) for r in entries})
             },
             "stages": _stage_rates(entries),
+            "dense": _dense_cutoffs(entries),
             "speed": _speeds(entries),
             "failed": sorted(str(r["id"]) for r in entries if not r["passed"]),
         }

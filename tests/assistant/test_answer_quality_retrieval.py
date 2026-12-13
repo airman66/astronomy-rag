@@ -15,7 +15,7 @@ import unittest
 from itertools import count
 from pathlib import Path
 from typing import Any
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from app.evaluation.evidence import passage_rank
 from experiments.answer_quality import retrieval as module
@@ -348,6 +348,15 @@ class TraceTest(unittest.TestCase):
         self.assertEqual([call["items"][0]["record_id"] for call in ranks], ["article:a", "article:b"])
         self.assertEqual([call["items"][0]["position"] for call in ranks], [1, 1])
 
+    def test_dense_cutoffs_do_not_merge_independent_article_searches(self) -> None:
+        def example(*ranks: int | None) -> dict[str, Any]:
+            return {"calls": [{"key": "rank", "first_rank": rank} for rank in ranks]}
+
+        rows = [example(), example(1, 1), example(20), example(21), example(40), example(None)]
+        self.assertEqual(
+            module._dense_cutoffs(rows), {"single_searches": 4, "passed_at_20": 1, "passed_at_40": 3}
+        )
+
     def test_timing_is_not_doubled_by_the_report(self) -> None:
         collector = module.Collector()
         collector.reset(module.Case("q", "full", _case("q")))
@@ -384,6 +393,48 @@ class TraceTest(unittest.TestCase):
         collector.reset(case)
         report = collector.report([_row("article:a", "s2", "текст")])
         self.assertIsNone(report["stages"]["final"]["first_rank"])
+
+
+class InstallHooksTest(unittest.TestCase):
+    def test_packed_rows_are_captured_before_one_timed_final_stage(self) -> None:
+        collector = module.Collector()
+        collector.reset(module.Case("packing", "full", _case("packing")))
+        item = Mock(text="kept", url="/article", title="title", heading="section")
+        item.reference.return_value = {"record_id": "article:a", "section_id": "s1", "chunk_id": "c1"}
+        with patch.object(module, "COLLECTOR", collector):
+            restore = module._install_hooks()
+            try:
+                packed = module.retrieval_module._pack_context([item])
+            finally:
+                restore()
+        report = collector.report(module.evidence_rows(packed), elapsed=0.25)
+        self.assertEqual([call["key"] for call in report["calls"]], ["payload", "final"])
+        self.assertEqual(report["stages"]["payload"]["first_rank"], 1)
+        self.assertEqual(report["calls"][0]["items"][0]["text"], "kept")
+        self.assertEqual(report["stages"]["final"]["ms"], 250.0)
+
+    def test_fts_hits_recorded_separately_and_restored(self) -> None:
+        case = module.Case("fts", "full", _case("fts", evidence=[["article:a#s1"]]))
+        collector = module.Collector()
+        collector.reset(case)
+        first = ([{"record_id": "article:a", "section_id": "s1", "excerpt": "a" * 400}], "v1")
+        second = ([{"record_id": "article:b", "section_id": "s2", "excerpt": "b"}], "v1")
+        with (
+            patch.object(module, "COLLECTOR", collector),
+            patch.object(module.storage, "lexical_search_snapshot", side_effect=[first, second]) as mock,
+        ):
+            restore = module._install_hooks()
+            try:
+                self.assertIs(module.storage.lexical_search_snapshot("one", "en", 5), first)
+                self.assertIs(module.storage.lexical_search_snapshot("two", "en", 5), second)
+            finally:
+                restore()
+            self.assertIs(module.storage.lexical_search_snapshot, mock)
+
+        calls = [call for call in collector.report([])["calls"] if call["key"] == "fts"]
+        self.assertEqual([call["order"] for call in calls], [1, 2])
+        self.assertEqual([call["items"][0]["text"] for call in calls], ["a" * 400, "b"])
+        self.assertEqual([call["first_rank"] for call in calls], [1, None])
 
 
 class TemplateTest(unittest.TestCase):

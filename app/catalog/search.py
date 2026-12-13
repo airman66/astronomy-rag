@@ -106,7 +106,10 @@ def search_with_mode(
             for record_id, local in zip(record_ids, scope_hits):
                 ranked = vector.rank(index, embedding, locale, 8, -1.0, record_id=record_id)
                 scope_semantic.append(ranked)
-                within_articles.append(_scoped_rank(local, ranked))
+                if passage_candidates and len(record_ids) > 1:
+                    within_articles.append(_scoped_passages(local, ranked))
+                else:
+                    within_articles.append(_scoped_rank(local, ranked))
             if include_glossary:
                 semantic = vector.rank(index, embedding, locale, SEMANTIC_POOL, -1.0)
                 glossary = [
@@ -156,6 +159,12 @@ def _scoped_rank(lexical: list[dict[str, Any]], semantic: list[dict[str, Any]]) 
     return [exact.get(hit["section_id"], hit) for hit in lexical] + [
         hit for hit in semantic if hit["section_id"] not in seen
     ]
+
+
+def _scoped_passages(lexical: list[dict[str, Any]], semantic: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Keep ranked semantic chunks per document in order, then lexical-only sections."""
+    seen = {hit["section_id"] for hit in semantic}
+    return list(semantic) + [hit for hit in lexical if hit["section_id"] not in seen]
 
 
 def rerank_candidates(query: str, hits: list[dict[str, Any]]) -> list[dict[str, Any]]:

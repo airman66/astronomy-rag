@@ -172,6 +172,25 @@ def _select_blocks(
             continue
         blocks.append((block.text, list(dict.fromkeys(ids))))
 
+    # A complete article-only answer may be labelled explain. Recover it before
+    # the glossary fallback discards every block, without changing scoped policy.
+    if (
+        article_to_explain
+        and fallback == "default"
+        and not scope
+        and isinstance(reply, ModelReply)
+        and not reply.article_reference
+        and reply.coverage == "complete"
+        and blocks
+        and len(blocks) == len(proposed)
+        and all(
+            evidence[key].kind == "article" and evidence[key].record["id"].startswith("article:")
+            for _, keys in blocks
+            for key in keys
+        )
+    ):
+        return "article", reply.coverage, blocks
+
     if article_first:
         article_blocks = [
             (text, keys)

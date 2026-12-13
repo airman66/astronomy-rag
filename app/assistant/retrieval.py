@@ -134,7 +134,12 @@ def _image_for(
 EVIDENCE_LIMIT = 8
 FRAGMENT_LIMIT = 1800
 CONTEXT_LIMIT = 8500
-PACKING_VERSION = "2026-12-12.5"
+ARTICLE_CONTEXT_LIMIT = 12500
+ARTICLE_EVIDENCE_LIMIT = 10
+COMPARISON_CONTEXT_LIMIT = 16000
+COMPARISON_EVIDENCE_LIMIT = 12
+COMPARISON_FRAGMENT_LIMIT = 3200
+PACKING_VERSION = "2026-12-12.6"
 # Offline ablation switch for Sol: edit one constant, rerun, no environment reads.
 EXTRA_PASSAGES_ENABLED = True
 ARTICLE_PASSAGES_REQUEST = re.compile(
@@ -383,7 +388,9 @@ def _evidence_for(
                     by_chunk[(item.record["id"], item.chunk_id)] = item
             continue
         if section and section["type"] != "media_collection":
-            item = _section_evidence(record, localized, section, hit)
+            item = _section_evidence(
+                record, localized, section, hit, comparison=len(targets) > 1 and record_id in targets
+            )
         else:
             item = (
                 _caption_evidence(record, localized, media[section_id], locale, hit)
@@ -401,6 +408,11 @@ def _evidence_for(
             elif key not in chosen_texts:
                 extras.setdefault(key, item)
                 chosen_texts.add(key)
+        # Multi-article retrieval already emits every ranked chunk as its own hit.
+        # Replaying section neighbours here could duplicate a later hit or
+        # emit both a truncated version and its full indexed text.
+        if len(targets) > 1 and record_id in targets:
+            continue
         for passage in hit.get("passages") or ():
             if isinstance(passage.get("rank"), int):
                 passage_pool.setdefault(record_id, {}).setdefault(
@@ -515,7 +527,29 @@ def _evidence_for(
     if prefer_article and article and not any(item.kind == "term" for item in packed.values()):
         glossary = next((item for item in ordered if item.kind == "term"), None)
         if glossary is not None:
-            return _pack_context([lead[0], glossary, *(item for item in lead[1:] if item is not glossary)])
+            packed = _pack_context([lead[0], glossary, *(item for item in lead[1:] if item is not glossary)])
+    if prefer_article and article and not context_record_id:
+        # Extend only after the normal ranking and glossary reservation.
+        # Earlier citations keep their original IDs even if a large passage
+        # had to be skipped during the first pass.
+        extended = list(packed.values())
+        for item in packable:
+            if item.kind != "article" or not item.chunk_id:
+                continue
+            if any(
+                other.record["id"] == item.record["id"]
+                and other.section["id"] == item.section["id"]
+                and item.text in other.text
+                for other in extended
+            ):
+                continue
+            extended.append(item)
+        if len(extended) > len(packed):
+            return _pack_context(
+                extended,
+                context_limit=ARTICLE_CONTEXT_LIMIT,
+                evidence_limit=ARTICLE_EVIDENCE_LIMIT,
+            )
     return packed
 
 
@@ -695,20 +729,21 @@ def _pack_scoped_context(
     follow ``primary`` and ``extras`` in their first-seen order.
     """
     tail = list(later or ())
+    comparison = sum(any(item.chunk_id and item.kind == "article" for item in group) for group in groups) >= 2
+    context_limit = COMPARISON_CONTEXT_LIMIT if comparison else CONTEXT_LIMIT
+    evidence_limit = COMPARISON_EVIDENCE_LIMIT if comparison else EVIDENCE_LIMIT
     budgets = [min(_cost(item) for item in group) for group in groups if group]
     firsts = [group[0] for group in groups if group]
-    if not budgets:
-        return _pack_context([*candidates, *tail])
-    if sum(budgets) > CONTEXT_LIMIT or sum(_cost(item) for item in firsts) <= CONTEXT_LIMIT:
-        return _pack_context([*candidates, *tail])
-    remaining = CONTEXT_LIMIT
+    if sum(budgets) > context_limit or sum(_cost(item) for item in firsts) <= context_limit:
+        return _pack_context([*candidates, *tail], context_limit=context_limit, evidence_limit=evidence_limit)
+    remaining = context_limit
     pending = list(budgets)
     chosen: list[Evidence] = []
     for group in groups:
         if not group:
             continue
         required = pending.pop(0)
-        if required > remaining or len(chosen) >= EVIDENCE_LIMIT:
+        if required > remaining or len(chosen) >= evidence_limit:
             continue
         reserved = sum(pending)
         pick = next((item for item in group if _cost(item) <= remaining - reserved), None)
@@ -724,25 +759,34 @@ def _pack_scoped_context(
             *chosen,
             *extras,
             *(item for item in tail if (item.record["id"], item.section["id"], item.text) not in covered),
-        ]
+        ],
+        context_limit=context_limit,
+        evidence_limit=evidence_limit,
     )
 
 
-def _pack_context(candidates: list[Evidence]) -> dict[str, Evidence]:
+def _pack_context(
+    candidates: list[Evidence], *, context_limit: int = CONTEXT_LIMIT, evidence_limit: int = EVIDENCE_LIMIT
+) -> dict[str, Evidence]:
     packed: dict[str, Evidence] = {}
-    remaining = CONTEXT_LIMIT
+    remaining = context_limit
     for item in candidates:
         size = len(item.text) + len(item.title) + len(item.heading)
         if size <= remaining:
             packed[f"e{len(packed) + 1}"] = item
             remaining -= size
-        if len(packed) == EVIDENCE_LIMIT:
+        if len(packed) == evidence_limit:
             break
     return packed
 
 
 def _section_evidence(
-    record: Mapping[str, Any], localized: Mapping[str, Any], section: Mapping[str, Any], hit: dict[str, Any]
+    record: Mapping[str, Any],
+    localized: Mapping[str, Any],
+    section: Mapping[str, Any],
+    hit: dict[str, Any],
+    *,
+    comparison: bool = False,
 ) -> Evidence | None:
     block = localized["blocks"].get(section["id"], {})
     canonical = (block.get("body") or "").strip()
@@ -758,7 +802,9 @@ def _section_evidence(
         if kind == "article"
         else f"/api/v1/terms/{record['source']['term_number']}"
     )
-    return _evidence(record, localized["title"], section, canonical, kind, url, hit, heading=heading)
+    return _evidence(
+        record, localized["title"], section, canonical, kind, url, hit, heading=heading, comparison=comparison
+    )
 
 
 def _caption_evidence(
@@ -803,6 +849,7 @@ def _evidence(
     *,
     heading: str,
     review_status: str | None = None,
+    comparison: bool = False,
 ) -> Evidence | None:
     exact = hit.get("evidence_text") or ""
     is_definition = section["type"] == "definition"
@@ -811,7 +858,8 @@ def _evidence(
     matches = bool(indexed and (indexed == normalized if is_definition else indexed in normalized))
     fragment = exact if matches and not is_definition else canonical
     chunk_id = hit.get("chunk_id") if matches else None
-    if len(fragment) > FRAGMENT_LIMIT and section["type"] == "source_block":
+    intact = comparison and chunk_id and len(fragment) <= COMPARISON_FRAGMENT_LIMIT
+    if not intact and len(fragment) > FRAGMENT_LIMIT and section["type"] == "source_block":
         paragraphs = re.split(r"\n\s*\n", fragment)
         kept: list[str] = []
         size = 0

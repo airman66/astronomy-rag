@@ -88,6 +88,37 @@ class ExactPassageTests(unittest.TestCase):
         self.assertEqual(fragments["e3"].text, "Поздний найденный фрагмент.")
         self.assertEqual(fragments["e3"].chunk_id, "second")
 
+    def test_explicit_article_appends_only_verified_chunks_after_the_glossary_reservation(self):
+        article = _record("article:sample")
+        term = storage.get_term(1)
+        assert term is not None
+        term["locales"]["ru"].setdefault("blocks", {})["definition"]["body"] = "звезда " * 180
+        pages = []
+        for i in range(3):
+            text = f"Section {i}. " + "x" * 2500
+            section = _section(article, f"page-{i}", text)
+            section["type"] = "article_body"
+            pages.append(
+                {
+                    "record_id": article["id"],
+                    "section_id": section["id"],
+                    "chunk_id": f"c{i}",
+                    "evidence_text": text,
+                }
+            )
+        records = {article["id"]: article, term["id"]: term}
+        hits = [*pages, {"record_id": term["id"], "section_id": "definition"}]
+        with (
+            patch.object(retrieval, "search_with_mode", return_value=(hits, "hybrid")),
+            patch.object(retrieval, "_hydrate", side_effect=lambda _, rid: records[rid]),
+            patch.object(retrieval, "_within_record", return_value=pages),
+        ):
+            packed = retrieval.evidence_for("Есть статья о звезде?", "ru", prefer_article=True)
+        self.assertEqual([item.chunk_id for item in packed.values()], ["c0", None, "c1", "c2"])
+        self.assertEqual(packed["e2"].kind, "term")
+        self.assertGreater(sum(map(_cost, packed.values())), 8500)
+        self.assertLessEqual(sum(map(_cost, packed.values())), 12500)
+
     def test_packing_respects_eight_slots_and_the_recorded_character_sum(self):
         record = storage.get_term(1)
         assert record is not None
@@ -230,6 +261,49 @@ class ScopedPackingTests(unittest.TestCase):
         with storage.snapshot() as catalogue, patch.object(retrieval, "_page_evidence", return_value=None):
             fragments = retrieval._pack_scoped(scope, primary, extras, "ru", catalogue)
         return list(fragments.values())
+
+    def test_comparison_reserves_both_articles_without_replaying_neighbours(self):
+        records = {rid: _record(rid, rid) for rid in ("article:a", "article:b")}
+        hits = []
+        for rid, record in records.items():
+            texts = [f"{rid}-{i} " + "x" * (1810 if i == 0 else 900) for i in range(8)]
+            _section(record, "p", "\n\n".join(texts))
+            passages = [
+                {"chunk_id": f"{rid}-{i}", "evidence_text": text, "rank": i + 1, "score": 0.9}
+                for i, text in enumerate(texts)
+            ]
+            hits.extend(
+                {"record_id": rid, "section_id": "p", **hit, "passages": passages[:2]} for hit in passages
+            )
+        with (
+            patch.object(retrieval, "search_with_mode", return_value=(hits, "hybrid")),
+            patch.object(retrieval, "_hydrate", side_effect=lambda _, rid: records[rid]),
+        ):
+            packed = retrieval.evidence_for("Compare.", "ru", article_scope=ArticleScope(tuple(records)))
+        self.assertEqual(len(packed), 12)
+        self.assertEqual(
+            [item.chunk_id for item in packed.values()], [f"{rid}-{i}" for i in range(6) for rid in records]
+        )
+        self.assertLessEqual(sum(map(_cost, packed.values())), 16000)
+
+    def test_comparison_preserves_only_exact_bounded_source_blocks(self):
+        record = _record("article:a")
+        for size, exact, comparison, expected in (
+            (3200, True, True, True),
+            (3201, True, True, False),
+            (1801, False, True, False),
+            (1801, True, False, False),
+        ):
+            with self.subTest(size=size, exact=exact, comparison=comparison):
+                body = "x" * size
+                section = _section(record, f"page-{len(record['sections'])}", body)
+                hit = {"chunk_id": "c1", "evidence_text": body if exact else "foreign"}
+                item = retrieval._section_evidence(
+                    record, record["locales"]["ru"], section, hit, comparison=comparison
+                )
+                self.assertEqual(item is not None, expected)
+                if item:
+                    self.assertEqual((item.chunk_id, item.text), ("c1", body))
 
     def test_reservation_keeps_the_second_document_when_first_passages_overflow(self):
         first = _record("article:first", "Первый")
