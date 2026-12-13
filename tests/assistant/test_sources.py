@@ -197,6 +197,56 @@ class AssistantSourceTests(AssistantApiCase):
                     ["term:1"] if coverage == "complete" else [],
                 )
 
+    def test_explicit_article_recovers_only_fully_valid_article_explanation(self):
+        term = next(
+            item for item in service.evidence_for("Star", "en").values() if item.record["id"] == "term:1"
+        )
+        article = next(
+            item
+            for item in service.evidence_for("exoplanet transits", "en").values()
+            if item.kind == "article"
+        )
+        excluded = service.ArticleScope(excluded_ids=(article.record["id"],))
+        block = {"text": "Transits affect brightness.", "evidence_ids": ["e2"]}
+        for case, changes, scope in (
+            ("valid", {}, None),
+            ("partial", {"coverage": "partial"}, None),
+            ("unknown", {"blocks": [block, {**block, "evidence_ids": ["e999"]}]}, None),
+            ("mixed", {"blocks": [{**block, "evidence_ids": ["e1", "e2"]}]}, None),
+            ("unsafe", {"blocks": [block, {**block, "text": "https://invalid.example"}]}, None),
+            ("title", {"article_reference": "Unrelated title"}, None),
+            ("excluded", {}, excluded),
+        ):
+            with self.subTest(case=case):
+                reply = service.ModelReply.model_validate(
+                    {
+                        "mode": "explain",
+                        "article_fallback": "default",
+                        "coverage": "complete",
+                        "article_reference": None,
+                        "definition_id": None,
+                        "blocks": [block],
+                        **changes,
+                    }
+                )
+                answer = service.render(
+                    reply,
+                    reply.blocks,
+                    "article",
+                    "en",
+                    {"e1": term, "e2": article},
+                    "test",
+                    question="How are transits detected?",
+                    article_scope=scope,
+                )
+                if case == "valid":
+                    self.assertEqual((answer["mode"], answer["coverage"]), ("article", "complete"))
+                    self.assertEqual(answer["primary_url"], article.url)
+                    self.assertEqual(answer["blocks"], [{"text": block["text"], "source_indices": [0]}])
+                else:
+                    self.assertEqual(answer["coverage"], "insufficient")
+                    self.assertEqual(answer["sources"], [])
+
     def test_glossary_fallback_drops_blocks_from_another_article(self):
         term = next(
             item for item in service.evidence_for("Star", "en").values() if item.record["id"] == "term:1"
