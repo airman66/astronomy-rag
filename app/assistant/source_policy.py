@@ -19,6 +19,8 @@ GENERIC_ARTICLE = re.compile(r"(?:(?:the |an? )?article|(?:по |из )?стат
 TITLE_CUE = re.compile(
     rf"(?P<counted>\b(?:(?:use|using|cite|consult)\s+)?(?:the\s+|these\s+|two\s+|three\s+)?{ARTICLE_LABEL}\s*:\s*)"
     rf"|{TITLE_PREFIX}"
+    rf"|\b(?:based on|as stated in|(?:из|по|в)\s+(?:материал[аеу]|публикации|работ[ые])|"
+    rf"(?:from|in) (?:the )?(?:publication|paper))\s+(?={QUOTED_TEXT})"
     rf"|(?P<implicit>\b(?:use|using|compare|сравни(?:те)?|сопоставь(?:те)?|in|в)\s+)(?={QUOTED_TEXT})"
     r"|\b(?:according to|согласно)\s+",
     re.IGNORECASE,
@@ -320,8 +322,15 @@ def explicit_articles(question: str, page: str | None, snapshot: Catalogue | Non
             if quote is not None:
                 span = (cue.end() + quote.start(), cue.end() + quote.end())
                 implicit = (cue["implicit"] or "").strip().casefold()
-                if implicit in {"in", "в"} and not _title_key(quote[0][1:-1])[1]:
-                    continue
+                if implicit in {"in", "в"}:
+                    # An isolated quoted term is not a request for a topic page.
+                    title, mini = _title_key(quote[0][1:-1])
+                    if not mini and (
+                        len(title.split()) < 2
+                        or (title, mini) not in titles
+                        or glossary_only(question, requested_article=False)
+                    ):
+                        continue
                 if implicit.startswith(("compare", "сравни", "сопоставь")):
                     sep = SEPARATOR.match(tail, quote.end())
                     other = QUOTES.match(tail, sep.end()) if sep else None

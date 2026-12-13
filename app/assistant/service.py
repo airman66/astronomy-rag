@@ -216,7 +216,9 @@ def _select_blocks(
             coverage = (
                 "partial" if incomplete_scope or len(article_blocks) < len(proposed) else reply.coverage
             )
-            return ("article" if requested_mode == "article" else mode), coverage, article_blocks
+            if requested_mode == "article" or (requested_mode == "auto" and scope and scope.record_ids):
+                mode = "article"
+            return mode, coverage, article_blocks
         if fallback != "allow_glossary":
             return "explain", "insufficient", []
 
@@ -241,6 +243,28 @@ def _select_blocks(
     ):
         return mode, "partial", blocks
     return mode, reply.coverage, blocks
+
+
+# Restrict absence cues to the provenance of the answer. Negative scientific
+# claims (e.g. "the planet does not emit visible light") are not omissions.
+_MISSING_REPORT = re.compile(
+    r"\b(?:article|passages?|sources?|materials?|text|glossary|example|excerpt|review)"
+    r"\b[^.!?\n]{0,80}?\b(?:(?:does|do|did) not (?:specify|provide|state|mention|report|give|list)"
+    r"|(?:has|have) not (?:specified|stated|provided|reported)|contains? no (?:information|data|details))\b"
+    r"|\b(?:is|are|was|were) not (?:specified|provided|stated|mentioned|reported|given|listed) "
+    r"in (?:the |these )?(?:supplied |provided |available )?(?:article|passages?|sources?|materials?|text|glossary|excerpt|review)\b"
+    r"|\bв (?:данн\w+ |доступн\w+ |предоставленн\w+ |приведённ\w+ )?"
+    r"(?:статье|источник(?:е|ах)|материал(?:е|ах)|тексте|обзоре|справочнике|фрагмент(?:е|ах))\b[^.!?\n]{0,80}?"
+    r"\b(?:не (?:указан\w*|сказано|привед[её]н\w*|сообща\w+|упомянут\w*|назван\w*)|нет (?:данных|сведений|информации))\b",
+    re.IGNORECASE,
+)
+_ONLY_GAP = re.compile(
+    r"(?:the (?:provided |available )?(?:article|passages?|sources?|text|glossary) "
+    r"(?:does|do) not (?:specify|provide|state|mention|report|give|list)"
+    r"|в (?:статье|справочнике|материалах|источнике|тексте) (?:нет (?:данных|информации|сведений)|не указано|не сказано))"
+    r"(?!.*\b(?:but|however|although|yet|но|однако|зато|хотя|а)\b)[^.!?;\n]*[.!?]?",
+    re.IGNORECASE,
+)
 
 
 def render(
@@ -318,6 +342,16 @@ def render(
         fallback=fallback,
         scope=article_scope,
     )
+    if mode in {"article", "explain"} and coverage == "complete" and passages:
+        # A permitted glossary response may correctly explain that an article
+        # was unavailable. That notice does not make the fallback incomplete.
+        fallback_used = fallback == "allow_glossary" and all(
+            evidence[key].record["id"].startswith("term:") for _, keys in passages for key in keys
+        )
+        if not fallback_used and any(_MISSING_REPORT.search(text) for text, _ in passages):
+            coverage = "partial"
+            if len(passages) == 1 and _ONLY_GAP.fullmatch(passages[0][0]):
+                mode, coverage, passages = "explain", "insufficient", []
     source_ids = list(dict.fromkeys(key for _, keys in passages for key in keys))
     indices = {key: index for index, key in enumerate(source_ids)}
     used = [evidence[key] for key in source_ids]

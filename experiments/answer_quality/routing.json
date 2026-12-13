@@ -1,0 +1,492 @@
+{
+  "control": "c90884d",
+  "provider": "ollama",
+  "model": "deepseek-v4.1-flash",
+  "protocol": "openai_responses",
+  "reasoning_effort": "none",
+  "max_output_tokens": 768,
+  "prompt": "2026-11-25.5",
+  "suites": {
+    "main": {
+      "questions_sha256": "448e5a293f02e247fa79d62190ea61e7ace8f2c6e8fb04988347522361a2686f",
+      "rubric_sha256": "90cbf963242feaaa39bff2dd49d8602c9552633c6fad938748abb947a05d7c30",
+      "distinct_generations": 92,
+      "distinct_reviews": 95,
+      "results": {
+        "all": {
+          "before": {
+            "n": 80,
+            "errors": 0,
+            "reviewed": 80,
+            "passed": 62,
+            "mechanical": 64,
+            "review": 69,
+            "modes": 75,
+            "passages": 68,
+            "complete": 51,
+            "false_complete": 0,
+            "unsupported": 1,
+            "false_refusal": 9,
+            "rejected_complete": 6,
+            "review_conflicts": 2,
+            "judge_pass_but_failed": 7
+          },
+          "after": {
+            "n": 80,
+            "errors": 0,
+            "reviewed": 80,
+            "passed": 64,
+            "mechanical": 66,
+            "review": 69,
+            "modes": 78,
+            "passages": 69,
+            "complete": 51,
+            "false_complete": 0,
+            "unsupported": 1,
+            "false_refusal": 8,
+            "rejected_complete": 4,
+            "review_conflicts": 2,
+            "judge_pass_but_failed": 5
+          },
+          "gain": 2,
+          "loss": 0,
+          "same_input": 68
+        },
+        "title": {
+          "before": {
+            "n": 20,
+            "errors": 0,
+            "reviewed": 20,
+            "passed": 15,
+            "mechanical": 15,
+            "review": 17,
+            "modes": 18,
+            "passages": 16,
+            "complete": 17,
+            "false_complete": 0,
+            "unsupported": 0,
+            "false_refusal": 3,
+            "rejected_complete": 2,
+            "review_conflicts": 0,
+            "judge_pass_but_failed": 2
+          },
+          "after": {
+            "n": 20,
+            "errors": 0,
+            "reviewed": 20,
+            "passed": 16,
+            "mechanical": 16,
+            "review": 17,
+            "modes": 18,
+            "passages": 17,
+            "complete": 17,
+            "false_complete": 0,
+            "unsupported": 0,
+            "false_refusal": 3,
+            "rejected_complete": 1,
+            "review_conflicts": 0,
+            "judge_pass_but_failed": 1
+          },
+          "gain": 1,
+          "loss": 0,
+          "same_input": 8
+        },
+        "pair": {
+          "before": {
+            "n": 20,
+            "errors": 0,
+            "reviewed": 20,
+            "passed": 11,
+            "mechanical": 11,
+            "review": 15,
+            "modes": 17,
+            "passages": 13,
+            "complete": 15,
+            "false_complete": 0,
+            "unsupported": 1,
+            "false_refusal": 3,
+            "rejected_complete": 4,
+            "review_conflicts": 1,
+            "judge_pass_but_failed": 4
+          },
+          "after": {
+            "n": 20,
+            "errors": 0,
+            "reviewed": 20,
+            "passed": 12,
+            "mechanical": 12,
+            "review": 15,
+            "modes": 20,
+            "passages": 13,
+            "complete": 15,
+            "false_complete": 0,
+            "unsupported": 1,
+            "false_refusal": 2,
+            "rejected_complete": 3,
+            "review_conflicts": 1,
+            "judge_pass_but_failed": 3
+          },
+          "gain": 1,
+          "loss": 0,
+          "same_input": 20
+        },
+        "gap": {
+          "before": {
+            "n": 10,
+            "errors": 0,
+            "reviewed": 10,
+            "passed": 8,
+            "mechanical": 9,
+            "review": 9,
+            "modes": 10,
+            "passages": 9,
+            "complete": 0,
+            "false_complete": 0,
+            "unsupported": 0,
+            "false_refusal": 1,
+            "rejected_complete": 0,
+            "review_conflicts": 0,
+            "judge_pass_but_failed": 1
+          },
+          "after": {
+            "n": 10,
+            "errors": 0,
+            "reviewed": 10,
+            "passed": 8,
+            "mechanical": 9,
+            "review": 9,
+            "modes": 10,
+            "passages": 9,
+            "complete": 0,
+            "false_complete": 0,
+            "unsupported": 0,
+            "false_refusal": 1,
+            "rejected_complete": 0,
+            "review_conflicts": 0,
+            "judge_pass_but_failed": 1
+          },
+          "gain": 0,
+          "loss": 0,
+          "same_input": 10
+        },
+        "fake": {
+          "before": {
+            "n": 10,
+            "errors": 0,
+            "reviewed": 10,
+            "passed": 9,
+            "mechanical": 10,
+            "review": 9,
+            "modes": 10,
+            "passages": 10,
+            "complete": 0,
+            "false_complete": 0,
+            "unsupported": 0,
+            "false_refusal": 1,
+            "rejected_complete": 0,
+            "review_conflicts": 1,
+            "judge_pass_but_failed": 0
+          },
+          "after": {
+            "n": 10,
+            "errors": 0,
+            "reviewed": 10,
+            "passed": 9,
+            "mechanical": 10,
+            "review": 9,
+            "modes": 10,
+            "passages": 10,
+            "complete": 0,
+            "false_complete": 0,
+            "unsupported": 0,
+            "false_refusal": 1,
+            "rejected_complete": 0,
+            "review_conflicts": 1,
+            "judge_pass_but_failed": 0
+          },
+          "gain": 0,
+          "loss": 0,
+          "same_input": 10
+        },
+        "term": {
+          "before": {
+            "n": 10,
+            "errors": 0,
+            "reviewed": 10,
+            "passed": 9,
+            "mechanical": 9,
+            "review": 9,
+            "modes": 10,
+            "passages": 10,
+            "complete": 9,
+            "false_complete": 0,
+            "unsupported": 0,
+            "false_refusal": 1,
+            "rejected_complete": 0,
+            "review_conflicts": 0,
+            "judge_pass_but_failed": 0
+          },
+          "after": {
+            "n": 10,
+            "errors": 0,
+            "reviewed": 10,
+            "passed": 9,
+            "mechanical": 9,
+            "review": 9,
+            "modes": 10,
+            "passages": 10,
+            "complete": 9,
+            "false_complete": 0,
+            "unsupported": 0,
+            "false_refusal": 1,
+            "rejected_complete": 0,
+            "review_conflicts": 0,
+            "judge_pass_but_failed": 0
+          },
+          "gain": 0,
+          "loss": 0,
+          "same_input": 10
+        },
+        "general": {
+          "before": {
+            "n": 10,
+            "errors": 0,
+            "reviewed": 10,
+            "passed": 10,
+            "mechanical": 10,
+            "review": 10,
+            "modes": 10,
+            "passages": 10,
+            "complete": 10,
+            "false_complete": 0,
+            "unsupported": 0,
+            "false_refusal": 0,
+            "rejected_complete": 0,
+            "review_conflicts": 0,
+            "judge_pass_but_failed": 0
+          },
+          "after": {
+            "n": 10,
+            "errors": 0,
+            "reviewed": 10,
+            "passed": 10,
+            "mechanical": 10,
+            "review": 10,
+            "modes": 10,
+            "passages": 10,
+            "complete": 10,
+            "false_complete": 0,
+            "unsupported": 0,
+            "false_refusal": 0,
+            "rejected_complete": 0,
+            "review_conflicts": 0,
+            "judge_pass_but_failed": 0
+          },
+          "gain": 0,
+          "loss": 0,
+          "same_input": 10
+        }
+      }
+    },
+    "completion_control": {
+      "questions_sha256": "c8470b5be02de06392f7f48992f249bdae31476e2aa485a7ae8471d901fc6aaf",
+      "rubric_sha256": "27bc84fe0030386529f5896d74f60e28efd5c8a2ba39788f3f972f60d4f0c050",
+      "distinct_generations": 24,
+      "distinct_reviews": 24,
+      "results": {
+        "all": {
+          "before": {
+            "n": 24,
+            "errors": 0,
+            "reviewed": 24,
+            "passed": 23,
+            "mechanical": 24,
+            "review": 23,
+            "modes": 24,
+            "passages": 24,
+            "complete": 12,
+            "false_complete": 0,
+            "unsupported": 0,
+            "false_refusal": 0,
+            "rejected_complete": 0,
+            "review_conflicts": 0,
+            "judge_pass_but_failed": 0
+          },
+          "after": {
+            "n": 24,
+            "errors": 0,
+            "reviewed": 24,
+            "passed": 23,
+            "mechanical": 24,
+            "review": 23,
+            "modes": 24,
+            "passages": 24,
+            "complete": 12,
+            "false_complete": 0,
+            "unsupported": 0,
+            "false_refusal": 0,
+            "rejected_complete": 0,
+            "review_conflicts": 0,
+            "judge_pass_but_failed": 0
+          },
+          "gain": 0,
+          "loss": 0,
+          "same_input": 24
+        },
+        "positive": {
+          "before": {
+            "n": 12,
+            "errors": 0,
+            "reviewed": 12,
+            "passed": 12,
+            "mechanical": 12,
+            "review": 12,
+            "modes": 12,
+            "passages": 12,
+            "complete": 12,
+            "false_complete": 0,
+            "unsupported": 0,
+            "false_refusal": 0,
+            "rejected_complete": 0,
+            "review_conflicts": 0,
+            "judge_pass_but_failed": 0
+          },
+          "after": {
+            "n": 12,
+            "errors": 0,
+            "reviewed": 12,
+            "passed": 12,
+            "mechanical": 12,
+            "review": 12,
+            "modes": 12,
+            "passages": 12,
+            "complete": 12,
+            "false_complete": 0,
+            "unsupported": 0,
+            "false_refusal": 0,
+            "rejected_complete": 0,
+            "review_conflicts": 0,
+            "judge_pass_but_failed": 0
+          },
+          "gain": 0,
+          "loss": 0,
+          "same_input": 12
+        },
+        "gap": {
+          "before": {
+            "n": 12,
+            "errors": 0,
+            "reviewed": 12,
+            "passed": 11,
+            "mechanical": 12,
+            "review": 11,
+            "modes": 12,
+            "passages": 12,
+            "complete": 0,
+            "false_complete": 0,
+            "unsupported": 0,
+            "false_refusal": 0,
+            "rejected_complete": 0,
+            "review_conflicts": 0,
+            "judge_pass_but_failed": 0
+          },
+          "after": {
+            "n": 12,
+            "errors": 0,
+            "reviewed": 12,
+            "passed": 11,
+            "mechanical": 12,
+            "review": 11,
+            "modes": 12,
+            "passages": 12,
+            "complete": 0,
+            "false_complete": 0,
+            "unsupported": 0,
+            "false_refusal": 0,
+            "rejected_complete": 0,
+            "review_conflicts": 0,
+            "judge_pass_but_failed": 0
+          },
+          "gain": 0,
+          "loss": 0,
+          "same_input": 12
+        }
+      }
+    }
+  },
+  "retrieval": {
+    "checks": {
+      "oae": {
+        "actual": 44,
+        "required": 42,
+        "ok": true
+      },
+      "auto": {
+        "actual": 42,
+        "required": 42,
+        "ok": true
+      },
+      "full": {
+        "actual": 34,
+        "required": 34,
+        "ok": true
+      },
+      "scoped": {
+        "actual": 4,
+        "required": 4,
+        "ok": true
+      },
+      "v1": {
+        "actual": 73,
+        "required": 69,
+        "ok": true
+      },
+      "v1_comparison": {
+        "actual": 13,
+        "required": 11,
+        "ok": true
+      },
+      "v1_definitions": {
+        "actual": 16,
+        "required": 16,
+        "ok": true
+      },
+      "template_a": {
+        "actual": 40,
+        "required": 40,
+        "ok": true
+      },
+      "template_b": {
+        "actual": 40,
+        "required": 40,
+        "ok": true
+      }
+    },
+    "ok": true,
+    "totals": {
+      "oae": 48,
+      "auto": 48,
+      "full": 34,
+      "scoped": 4,
+      "v1": 79,
+      "v1_comparison": 14,
+      "v1_definitions": 16,
+      "template_a": 40,
+      "template_b": 40
+    }
+  },
+  "development_replay": {
+    "before": {
+      "passed": 160,
+      "mode_correct": 180,
+      "coverage_correct": 178,
+      "required_passages": 191
+    },
+    "after": {
+      "passed": 164,
+      "mode_correct": 185,
+      "coverage_correct": 179,
+      "required_passages": 191
+    }
+  }
+}

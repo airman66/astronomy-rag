@@ -44,6 +44,25 @@ class ExplicitArticlesTest(unittest.TestCase):
     def setUp(self) -> None:
         self.catalogue = cast(Catalogue, FakeCatalogue(ARTICLES))
 
+    def test_source_phrases_and_implicit_titles_resolve_only_exact_catalogue_entries(self) -> None:
+        for question in (
+            "In “Doppler effect in astronomy”, which lines move?",
+            "Based on “Doppler effect in astronomy”, how do we measure speed?",
+            "В «Эффект Доплера в астрономии» есть формула?",
+            "Из публикации «Эффект Доплера в астрономии» приведи пример.",
+        ):
+            with self.subTest(question=question):
+                scope = source_policy.explicit_articles(question, None, self.catalogue)
+                self.assertEqual(scope.record_ids, ("article:doppler-effect",))
+                self.assertFalse(scope.unresolved)
+        unknown = source_policy.explicit_articles(
+            "From the paper “Doppler effect in astronomy 2045”, what changed?", None, self.catalogue
+        )
+        self.assertTrue(unknown.unresolved)
+        self.assertFalse(unknown.record_ids)
+        for q in ("What does the word in “blue shift” mean?", "В «яркости» сколько букв?"):
+            self.assertFalse(source_policy.explicit_articles(q, None, self.catalogue))
+
     def test_q057_resolves_both_quoted_titles_in_order(self) -> None:
         scope = source_policy.explicit_articles(Q057, None, self.catalogue)
         self.assertEqual(

@@ -114,13 +114,27 @@ def valid_sources(result: Mapping[str, Any], evidence: Iterable[Mapping[str, Any
     mode = str(result["mode"])
     sources = list(cast(Sequence[Mapping[str, Any]], result["sources"]))
     blocks = list(cast(Sequence[Mapping[str, Any]], result["blocks"]))
-    linked = {index for block in blocks for index in block["source_indices"]}
-    known = {_source_key(row, where="evidence"): row for row in evidence}
+    indices = [index for block in blocks for index in block["source_indices"]]
+    if any(type(index) is not int for index in indices):
+        return False
+    linked = set(indices)
+    cited = {_source_key(source, where="answer source") for source in sources}
+    if len(cited) != len(sources):
+        return False
+    known: dict[tuple[str, str, str | None], Mapping[str, Any]] = {}
+    for row in evidence:
+        key = _source_key(row, where="evidence")
+        if key not in cited:
+            continue
+        previous = known.get(key)
+        if previous is not None and (previous.get("text"), previous["url"]) != (row.get("text"), row["url"]):
+            return False
+        known[key] = row
     expected_grounding = {"out_of_scope": "policy", "general": "model"}.get(mode, "knowledge_base")
     if mode == "out_of_scope" or result["coverage"] == "insufficient":
         source_shape = not (sources or result["primary_url"] or result["images"] or blocks)
     elif mode == "general":
-        source_shape = not (sources or result["primary_url"] or result["images"])
+        source_shape = bool(blocks) and not (sources or result["primary_url"] or result["images"])
     else:
         source_shape = result["primary_url"] in {source["url"] for source in sources} and all(
             block["source_indices"] for block in blocks

@@ -15,6 +15,7 @@ from app.catalog.corpus import corpus_digest
 from app.infra.config import ROOT
 from app.infra.files import checksum, write_json
 from app.llm.transport import LLMTransport
+from experiments.answer_quality.grounding import score_review
 from experiments.bge_m3_migration.retrieval import load_questions
 from scripts.catalog_release import publish
 from scripts.evaluation import scope
@@ -114,6 +115,73 @@ class AssistantEvaluationReportTests(unittest.TestCase):
                     identifier, _, section = selector.partition("#")
                     self.assertIn(identifier, records)
                     self.assertIn(section, records[identifier])
+
+    def test_passage_must_be_in_the_cited_chunk_of_the_correct_block(self):
+        src = {"record_id": "article:a", "section_id": "p", "url": "/a"}
+        a, b = [{**src, "chunk_id": value} for value in ("a", "b")]
+        rows = [{**a, "text": "first\n fact"}, {**b, "text": "second fact"}]
+        first = {"source": "article:a#p", "quote": "first fact"}
+        second = {"source": "article:a#p", "quote": "second fact"}
+        case = {
+            "expected_modes": ["article"],
+            "passages": [first, second],
+            "facts": [
+                {"id": "a", "patterns": ["one"], "passages": [first]},
+                {"id": "b", "patterns": ["two"], "passages": [second]},
+            ],
+        }
+        blocks = [{"text": "one", "source_indices": [0]}, {"text": "two", "source_indices": [1]}]
+        answer = {
+            "mode": "article",
+            "coverage": "complete",
+            "grounding": "knowledge_base",
+            "primary_url": "/a",
+            "answer": "one two",
+            "images": [],
+            "blocks": blocks,
+            "sources": [a, b],
+        }
+        self.assertTrue(evaluate_response(case, answer, rows)["passed"])
+        rubric = {**case, "parts": [first, second]}
+        ok = {"block": 0, "correct": True}
+        review = {
+            "parts": [ok, {**ok, "block": 1}],
+            "adequate": True,
+            "unsupported": False,
+            "false_complete": False,
+            "false_refusal": False,
+        }
+        self.assertTrue(score_review(rubric, answer, rows, review)["passed"])
+        for bad in ([ok], [ok, ok], [ok, {**ok, "block": True}], [ok, {**ok, "block": -1}]):
+            self.assertFalse(score_review(rubric, answer, rows, {**review, "parts": bad})["passed"])
+        for flag in ("unsupported", "false_complete", "false_refusal"):
+            self.assertFalse(score_review(rubric, answer, rows, {**review, flag: True})["passed"])
+        self.assertFalse(score_review(rubric, {**answer, "coverage": "partial"}, rows, review)["passed"])
+        duplicate = evaluate_response(case, {**answer, "sources": [a, a]}, rows)
+        self.assertFalse(duplicate["source_valid"])
+        swapped = evaluate_response(case, {**answer, "sources": [b, a]}, rows)
+        self.assertTrue(swapped["required_passages"])
+        self.assertEqual(swapped["facts"], {"a": False, "b": False})
+        self.assertFalse(swapped["passed"])
+        missing = {**answer, "blocks": blocks[:1], "sources": [{**a, "text": "first fact second fact"}]}
+        self.assertFalse(evaluate_response(case, missing, rows)["required_passages"])
+        self.assertFalse(evaluate_response(case, answer, [*rows, {**a, "text": "other"}])["passed"])
+        for bad in (False, 0.0, -1, 2):
+            with self.subTest(bad=bad):
+                invalid = [{**blocks[0], "source_indices": [bad]}, blocks[1]]
+                self.assertFalse(evaluate_response(case, {**answer, "blocks": invalid}, rows)["passed"])
+
+        partial = {**answer, "coverage": "partial"}
+        conflict = score_review(rubric, partial, rows, {**review, "false_complete": True})
+        self.assertTrue(conflict["review_conflict"])
+        self.assertFalse(conflict["unexpected_complete"])
+        self.assertFalse(conflict["passed"])
+        self.assertTrue(
+            score_review({**rubric, "expected_coverages": ["partial"]}, answer, rows, review)[
+                "unexpected_complete"
+            ]
+        )
+        self.assertFalse(score_review(rubric, {**answer, "answer": "one"}, rows, review)["passed"])
 
     def test_valid_existing_citation_to_the_wrong_section_fails_fact_coverage(self):
         case = {

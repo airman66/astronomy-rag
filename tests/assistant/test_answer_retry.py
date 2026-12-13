@@ -289,6 +289,46 @@ class RenderStructureTests(unittest.TestCase):
             )
             self.assertEqual(result["coverage"], expected)
 
+    def test_auto_respects_resolved_source_without_overriding_explicit_explain(self) -> None:
+        evidence = {"e1": article()}
+        data = reply(blocks=[{"text": "Result.", "evidence_ids": ["e1"]}])
+        scope = ArticleScope(("article:alpha",))
+        self.assertEqual(self._render(data, evidence, scope=scope, mode="auto")["mode"], "article")
+        self.assertEqual(self._render(data, evidence, scope=scope, mode="explain")["mode"], "explain")
+        self.assertEqual(self._render(data, evidence, mode="auto")["mode"], "explain")
+
+    def test_source_disclaimers_limit_coverage_without_dropping_supported_claims(self) -> None:
+        for text, expected in (
+            ("The article does not specify the date.", "insufficient"),
+            ("В справочнике нет сведений о дате.", "insufficient"),
+            ("It was bright. The article does not state the time.", "partial"),
+            ("The article does not specify the date, but the year was 1980.", "partial"),
+            ("В доступных фрагментах номер не указан.", "partial"),
+            ("The period is two days. The source contains no data on the mass.", "partial"),
+            ("В статье не сказано, когда было затмение.", "insufficient"),
+            ("В статье не сказано, где, а время известно.", "partial"),
+            ("The planet does not emit visible light.", "complete"),
+            ("В атмосфере не обнаружено воды.", "complete"),
+        ):
+            with self.subTest(text=text):
+                ans = self._render(reply(blocks=[{"text": text, "evidence_ids": ["e1"]}]), {"e1": article()})
+                self.assertEqual(ans["coverage"], expected)
+                self.assertEqual(bool(ans["sources"]), expected != "insufficient")
+
+        result = self._render(
+            reply(
+                blocks=[
+                    {"text": "The period is two years.", "evidence_ids": ["e1"]},
+                    {"text": "The second date is not reported in the article.", "evidence_ids": ["e1"]},
+                ]
+            ),
+            {"e1": article()},
+            mode="auto",
+            scope=ArticleScope(("article:alpha",)),
+        )
+        self.assertEqual((result["mode"], result["coverage"]), ("article", "partial"))
+        self.assertEqual(len(result["blocks"]), 2)
+
     def test_canonical_term_is_cited_verbatim(self) -> None:
         evidence: dict[str, Evidence] = evidence_map({"e1": term(text="Точное определение.")})
         result = self._render(reply(mode="term", definition_id="e1"), evidence, mode="auto")
