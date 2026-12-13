@@ -13,7 +13,12 @@ TITLE_PREFIX = rf"\b(?P<kind>{ARTICLE_LABEL})\s+(?:OAE\s+)?(?:(?P<named>named|ti
 QUOTED_TEXT = r"""«[^«»]*»|“[^“”]*”|"[^"]*"|‘[^‘’]*’|(?<!\w)'[^'\n]+'(?!\w)"""
 QUOTES = re.compile(QUOTED_TEXT)
 MINI_REVIEW = re.compile(r"\b(?:mini review|мини обзор\w*)\b")
-OPEN_ARTICLE = re.compile(r"\b(?:this article|эт[аоуй]\s+стать\w*)\b", re.IGNORECASE)
+OPEN_ARTICLE = re.compile(r"\b(?:this article|эт(?:а|у|ой|ою)\s+стать\w*)\b", re.IGNORECASE)
+READ_TITLE = re.compile(
+    r"(?:^|[.!?]\s+)\s*(?:(?:I|we)\s+(?:(?:am|was|were|are|have)\s+)?(?:just\s+)?read(?:ing)?"
+    r"|(?:just\s+)?finished reading|(?:я\s+|мы\s+)?(?:чита(?:ю|ем|л[аи]?)|прочита(?:л[аи]?)|проч[её]л))\s+$",
+    re.IGNORECASE,
+)
 ARTICLE_TOPIC = re.compile(r"\b(?:articles?\s+(?:on|about)|стать\w*\s+(?:о|об|про))\s+", re.IGNORECASE)
 GENERIC_ARTICLE = re.compile(r"(?:(?:the |an? )?article|(?:по |из )?стать\w*)", re.IGNORECASE)
 TITLE_CUE = re.compile(
@@ -377,7 +382,30 @@ def explicit_articles(question: str, page: str | None, snapshot: Catalogue | Non
         if page and ARTICLE_ID.fullmatch(page):
             remember(page.casefold(), opened.start())
         else:
-            unresolved = True
+            # Without a page, "this article" can refer back to a single
+            # named work. Never substitute a topical or excluded match.
+            earlier = [span for span in spans if span[1] <= opened.start()]
+            if not positions and not unresolved and len(earlier) == 1 and not excluded_spans:
+                start, end = earlier[0]
+                if READ_TITLE.search(question[:start]) and not glossary_only(
+                    question, requested_article=False
+                ):
+                    name = _title_key(question[start + 1 : end - 1])
+                    matches = {
+                        rid
+                        for rid, en, ru in snapshot.article_titles()
+                        if name in {_title_key(en), _title_key(ru)}
+                    }
+                    if len(matches) == 1:
+                        remember(next(iter(matches)), start)
+            # In "compare X with this article" the second source is missing.
+            # Only link back across a sentence boundary outside the title.
+            if len(positions) == 1 and len(earlier) <= 1 and positions.keys().isdisjoint(excluded):
+                position = next(iter(positions.values()))
+                if not re.search(r"[.!?]", _plain(question)[position : opened.start()]):
+                    unresolved = True
+            else:
+                unresolved = True
     ordered = tuple(sorted(positions, key=lambda record_id: positions[record_id]))
     return ArticleScope(
         ordered, unresolved, excluded_ids=tuple(sorted(excluded, key=lambda key: excluded[key]))

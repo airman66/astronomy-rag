@@ -106,6 +106,39 @@ class ExplicitArticlesTest(unittest.TestCase):
         scope = source_policy.explicit_articles(question, None, self.catalogue)
         self.assertEqual(scope.record_ids, ("article:doppler-effect",))
 
+    def test_this_article_uses_one_earlier_title_only_without_a_page(self) -> None:
+        for question in (
+            "I read “Doppler effect in astronomy”. What does this article say?",
+            "Читаю «Эффект Доплера в астрономии». Как в этой статье объясняют сдвиг?",
+            "Use the article “Doppler effect in astronomy”. Summarize this article.",
+        ):
+            with self.subTest(question=question):
+                scope = source_policy.explicit_articles(question, None, self.catalogue)
+                self.assertEqual(scope, source_policy.ArticleScope(("article:doppler-effect",)))
+        q = "I read “Doppler effect in astronomy”. Explain this article."
+        opened = source_policy.explicit_articles(q, "article:lunar-tides", self.catalogue)
+        self.assertEqual(opened, source_policy.ArticleScope(("article:lunar-tides",)))
+        for question in (
+            "I read “Doppler effect in astronomy 2045”. Explain this article.",
+            "I read “Doppler effect in astronomy” and “Other”. Explain this article.",
+            "Do not cite “Doppler effect in astronomy”. Explain this article.",
+            "The example mentions “Doppler effect in astronomy”. Explain this article.",
+            "Do not read “Doppler effect in astronomy”. Explain this article.",
+            "Я не читал «Эффект Доплера в астрономии». Что в этой статье?",
+            "В этой статье есть формула?",
+        ):
+            with self.subTest(question=question):
+                scope = source_policy.explicit_articles(question, None, self.catalogue)
+                self.assertTrue(scope.unresolved)
+                self.assertFalse(scope.record_ids)
+
+    def test_comparison_does_not_bind_missing_page_to_first_title(self) -> None:
+        scope = source_policy.explicit_articles(
+            "Compare the article “Doppler effect in astronomy” with this article.", None, self.catalogue
+        )
+        self.assertEqual(scope.record_ids, ("article:doppler-effect",))
+        self.assertTrue(scope.unresolved)
+
     def test_open_article_uses_page(self) -> None:
         scope = source_policy.explicit_articles(
             "Explain this article in one paragraph.",
