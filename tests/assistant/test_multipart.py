@@ -83,6 +83,12 @@ class FactTests(unittest.TestCase):
         self.assertIsNotNone(service._MISSING_REPORT.search("В примере объект не назван."))
         self.assertIsNone(service._MISSING_REPORT.search("В примере объект не светится."))
 
+    def test_punctuation_runs_are_single_boundaries_only_before_whitespace_or_end(self):
+        run = "?" * 30000
+        self.assertEqual(question_parts(f"Почему{run}так? Когда?!"), (f"Почему{run}так?", "Когда?!"))
+        self.assertEqual(question_parts("Где!? Сколько???"), ("Где!?", "Сколько???"))
+        self.assertEqual(question_parts("Где! Сколько?"), ())
+
     def render(self, blocks):
         model = service.ModelReply.model_validate(reply(blocks=blocks))
         return service.render(

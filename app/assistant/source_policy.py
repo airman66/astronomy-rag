@@ -221,7 +221,12 @@ def requested_term(question: str) -> str | None:
 def question_parts(question: str) -> tuple[str, ...]:
     """Split explicit questions only. Quoted titles may themselves contain '?'."""
     masked = QUOTES.sub(lambda m: "x" * len(m[0]), question)
-    ends = list(re.finditer(r"\?[?!]*(?=\s|$)", masked))
+    # Consume each punctuation run once, even when it is followed by a letter.
+    ends = [
+        mark
+        for mark in re.finditer(r"[?!]+", masked)
+        if "?" in mark[0] and (mark.end() == len(masked) or masked[mark.end()].isspace())
+    ]
     if not 2 <= len(ends) <= 4:
         return ()
     start = 0
